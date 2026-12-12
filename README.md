@@ -16,6 +16,7 @@
   - **Core & Agent**: read-only Kubernetes discovery (declared edges from Kubernetes resources; optional `metrics.k8s.io/v1beta1` exposed as an availability gauge only), bounded store/replay, L3/L4 observed flow endpoints with UID-owner-chain rollups and confidence (no per-entity confidence outside 59-entry asset classification), TLS + OIDC/JWKS-authenticated gRPC v1 ingest, HTTP/REST + WebSocket `/api/v1/stream`, Prometheus `/metrics`, and Linux `cgroup_skb/egress` eBPF loader with `discovery-only` fallback.
   - **Live read-only Kind verification**: read-only discovery and WebSocket sync verified twice against Kubernetes `v1.32.2` local Kind (`14` types synced, `6` namespaces, `10` pods, `12` workload records, `3` services, `45` entities / `76` edges / `10` placements, WebSocket resume/gap recovery) plus a scoped `WATCH_NAMESPACE=kube-system` run; `clusterium-agent` also verified in `discovery-only` fallback mode.
   - **Live Kind eBPF & Helm verification (2026-12-13, local Kind `v1.32.2`, Linux `6.8`)**: Agent DaemonSet attached `cgroup_skb/egress` BPF with `BPF` and `NET_ADMIN` capabilities (`privileged=false`), and Helm Revision 3 observed and mapped `10/10` unprivileged `Job` test `TCP/8080` flows; direct host unprivileged `CLUSTERIUM_LIVE_BPF=1` still fails with `EPERM`. See [docs/telemetry-limitations.md](docs/telemetry-limitations.md#7-verification-scope) for full evidence.
+  - **Read-only Web UI (`frontend/`) & Embedded Build (2026-12-13)**: Verified in a clean archive with Node 22 `npm ci`, `typecheck`, `16` unit tests, Next 15 static export via `make images` (includes `make build-webui`), both Go suites (`gofmt`, `go vet`, `go test -race`), and Helm lint/template. Deployed on Kind release `clusterium` revision 4 with embedded UI: Core and Agent rolled `Ready` (same agent image), and eBPF `cgroup_skb` sender recorded `18/18` ACK (`0` lost at sample). Over `kubectl port-forward` (`http://127.0.0.1:18080`), Chromium received live WebSocket `snapshot`/`deltas`, loaded `11` unique GLBs, matched API node/pod/service counts, sampled `600` pod-level aggregates, paged to `121-240`, and verified selection/filter/group/zoom at `390`/`768`/`1024`/`1440` widths. With WebSocket blocked and WebGL disabled, `HTTP 200 GET /api/v1/topology` and Inventory worked. Scene caps (`120` buildings / `180` links) are verified by unit tests only.
 - **Pending verification gates** (see [TODO.md](TODO.md)): Helm uninstall, live workload scale/rollout, token rotation, multi-node soak, production-scale performance/idle targets, and remote CI execution.
 
 ## Contracts & Documentation
@@ -30,27 +31,32 @@
 - [Asset Manifest](assets/manifest.json) — embedded 59-entry asset catalog for deterministic classification
 - [Telemetry Protobuf v1](api/proto/v1/telemetry.proto) — agent-to-core gRPC batch contract
 
-## Building (Go 1.26)
+## Building (Go 1.26 & Node 22 Web UI)
 
-Requires Go `1.26.0` (as declared in [go.mod](go.mod)).
+Requires Go `1.26.0` (as declared in [go.mod](go.mod)). Building the embedded read-only Web UI (`frontend/`, Next 15) additionally requires Node `22` and `npm`.
 
 ```bash
-# Build static Linux binaries into bin/clusterium-core and bin/clusterium-agent
+# Build Go-only static Linux binaries into bin/clusterium-core and bin/clusterium-agent (no UI)
 make build
 
-# Or build all Go packages for the host platform
+# Install frontend deps (npm ci), run UI tests/typecheck/Next 15 build, and embed UI into bin/clusterium-core (-tags webui)
+make build-webui
+
+# Or build all Go packages for the host platform (no UI)
 go build ./...
 ```
 
 ## Local Read-Only Run (`KUBECONFIG`)
 
-`clusterium-core` can run locally against the current `KUBECONFIG` context in discovery-only mode (`GRPC_ADDR` unset disables gRPC ingest; discovery uses read-only `get`/`list`/`watch` and never accesses `Secret` resources):
+`clusterium-core` can run locally against an explicit `KUBECONFIG` in discovery-only mode (`GRPC_ADDR` unset disables gRPC ingest; discovery uses read-only `get`/`list`/`watch` and never accesses `Secret` resources):
 
 ```bash
-KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config}" ./bin/clusterium-core
+HTTP_ADDR=127.0.0.1:8080 KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config}" ./bin/clusterium-core
 ```
 
-By default, `HTTP_ADDR` binds to `127.0.0.1:8080` and `WATCH_NAMESPACE` watches all namespaces.
+By default, `HTTP_ADDR` binds to `127.0.0.1:8080` and `WATCH_NAMESPACE` watches all namespaces. Keep `HTTP_ADDR` bound to loopback for local runs: the read-only API and UI have no user authentication.
+
+When built with `make build-webui`, `clusterium-core` serves the read-only UI on same-origin `/` using WebSocket `/api/v1/stream` with REST `/api/v1/...` fallback. The UI enforces `120`/`180` scene caps, `120` rows/page table pagination, pod flow inspection, camera grouping controls, and a GLB WebGL fallback.
 
 ## HTTP Verification (`curl`) & WebSocket Stream
 
@@ -123,13 +129,13 @@ Both binaries are configured exclusively via environment variables (no CLI flags
 
 ### OCI Image Layouts (`make images`)
 
-Clusterium does **not** publish or claim prebuilt images on any public container registry. `make images` builds the static Linux binaries and runs `go run ./build` to write local scratch OCI image layouts to `bin/oci-core` and `bin/oci-agent`:
+Clusterium does **not** publish or claim prebuilt images on any public container registry. `make images` runs `make build-webui` (so `bin/clusterium-core` includes the embedded Next 15 UI) and `go run ./build` to write local scratch OCI image layouts to `bin/oci-core` and `bin/oci-agent`:
 
 ```bash
 make images IMAGE_TAG=dev
 ```
 
-Before installing the Helm chart on a cluster, import those OCI layouts into your node runtime / local registry or push them to a registry accessible by your cluster, and set `core.image.repository`/`core.image.tag` and `agent.image.repository`/`agent.image.tag` accordingly.
+Deploying to a cluster requires loading or publishing the built images separately by the owner (import those OCI layouts into your node runtime / local registry or push them to a registry accessible by your cluster, and set `core.image.repository`/`core.image.tag` and `agent.image.repository`/`agent.image.tag` accordingly).
 
 ### Helm Installation (`deploy/helm/clusterium`)
 
@@ -150,16 +156,24 @@ helm install clusterium ./deploy/helm/clusterium \
 
 Optional RBAC toggles in `values.yaml`: `--set rbac.gatewayAPI.enabled=true` and `--set rbac.rollouts.enabled=true`.
 
+To reach the same-origin UI and read-only API on a cluster without adding any extra Service or external exposure (the read-only API lacks user authentication), port-forward to the existing `clusterium-core` Service and open `http://127.0.0.1:18080`:
+
+```bash
+KUBECTL_PORT_FORWARD_WEBSOCKETS=false kubectl --context kind-kubereel-dev -n clusterium port-forward --address 127.0.0.1 svc/clusterium-core 18080:8080
+```
+
 ## Testing & Performance
 
 ```bash
 # Format check, go vet, static Linux build, and race-enabled unit tests
 make check
 
-# Unit tests / race tests / Helm lint & template
+# Unit tests / race tests / Helm lint & template / Web UI typecheck & tests
 make test
 make race
 make helm
+npm --prefix frontend run typecheck
+npm --prefix frontend test
 
 # In-memory store and sender benchmarks (100 nodes / 1,000 services / 5,000 pods / 100,000 flows)
 go test -bench=. -benchmem ./tests/integration/...
