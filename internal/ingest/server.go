@@ -1,0 +1,412 @@
+package ingest
+
+import (
+	"container/list"
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net/netip"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	v1 "github.com/tnqbao/clusterium/api/proto/v1"
+	"github.com/tnqbao/clusterium/internal/model"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+)
+
+const (
+	protoVersion      = 1
+	maxFlowsPerBatch  = 4096
+	maxIDLen          = 256
+	maxIPLen          = 64
+	maxShortLen       = 32
+	maxTokenLen       = 16384
+	maxPort           = 65535
+	maxPastSkew       = 24 * time.Hour
+	maxFutureSkew     = 5 * time.Minute
+	defaultMaxSession = 4096
+	defaultSessionTTL = 15 * time.Minute
+)
+
+// VerifyFunc validates a bearer token for the given node and agent ID.
+type VerifyFunc func(ctx context.Context, token, node, agentID string) error
+
+// IngestFunc consumes a validated, non-duplicate agent heartbeat and its flows.
+type IngestFunc func(agent model.Agent, flows []model.Flow)
+
+// Server implements v1.TelemetryServer for clusterium-core gRPC ingestion.
+type Server struct {
+	v1.UnimplementedTelemetryServer
+
+	verify   VerifyFunc
+	ingest   IngestFunc
+	sessions *sessionCache
+	accepted atomic.Uint64
+	gaps     atomic.Uint64
+	now      func() time.Time
+}
+
+// New constructs a TelemetryServer with explicit auth verification and ingest callbacks.
+func New(verify func(context.Context, string, string, string) error, ingest func(model.Agent, []model.Flow)) *Server {
+	return &Server{
+		verify:   verify,
+		ingest:   ingest,
+		sessions: newSessionCache(defaultMaxSession, defaultSessionTTL),
+		now:      func() time.Time { return time.Now().UTC() },
+	}
+}
+
+// Accepted returns the total number of accepted flow records.
+func (s *Server) Accepted() uint64 {
+	return s.accepted.Load()
+}
+
+// Gaps returns the total number of detected sequence gaps.
+func (s *Server) Gaps() uint64 {
+	return s.gaps.Load()
+}
+
+// StreamFlows handles bidirectional agent telemetry streams.
+func (s *Server) StreamFlows(stream v1.Telemetry_StreamFlowsServer) error {
+	var (
+		initialized   bool
+		streamAgentID string
+		streamNode    string
+		streamSession string
+	)
+
+	for {
+		batch, err := stream.Recv()
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return err
+		}
+		if batch == nil {
+			return status.Error(codes.InvalidArgument, "empty batch")
+		}
+
+		ctx := stream.Context()
+		token, err := extractBearerToken(ctx)
+		if err != nil {
+			return err
+		}
+
+		if !validateBoundString(batch.AgentId, maxIDLen, false) || !validateBoundString(batch.Node, maxIDLen, false) {
+			return status.Error(codes.InvalidArgument, "invalid agent_id or node")
+		}
+
+		if s.verify == nil {
+			return status.Error(codes.Unauthenticated, "verifier not configured")
+		}
+		if err := s.verify(ctx, token, batch.Node, batch.AgentId); err != nil {
+			slog.Warn("telemetry batch authentication failed",
+				"node", batch.Node,
+				"agent_id", batch.AgentId,
+			)
+			return status.Error(codes.Unauthenticated, "unauthorized")
+		}
+
+		now := s.now()
+		if err := validateBatch(batch, now); err != nil {
+			return status.Error(codes.InvalidArgument, err.Error())
+		}
+
+		if !initialized {
+			initialized = true
+			streamAgentID = batch.AgentId
+			streamNode = batch.Node
+			streamSession = batch.Session
+		} else if batch.AgentId != streamAgentID || batch.Node != streamNode || batch.Session != streamSession {
+			return status.Error(codes.InvalidArgument, "stream identity mismatch")
+		}
+
+		dup, gap, totalLost := s.sessions.record(
+			sessionKey{agentID: batch.AgentId, session: batch.Session},
+			batch.Sequence,
+			batch.Lost,
+			now,
+		)
+		if gap > 0 {
+			s.gaps.Add(gap)
+		}
+
+		if !dup {
+			flows := mapFlows(batch.Node, batch.Flows)
+			agent := model.Agent{
+				ID:         batch.AgentId,
+				Node:       batch.Node,
+				Session:    batch.Session,
+				Capability: batch.Capability,
+				Lost:       totalLost,
+				Sequence:   batch.Sequence,
+				LastSeen:   now,
+			}
+			s.accepted.Add(uint64(len(flows)))
+			if s.ingest != nil {
+				s.ingest(agent, flows)
+			}
+		}
+
+		if err := stream.Send(&v1.Ack{Sequence: batch.Sequence}); err != nil {
+			return err
+		}
+	}
+}
+
+func extractBearerToken(ctx context.Context) (string, error) {
+	md, ok := metadata.FromIncomingContext(ctx)
+	if !ok {
+		return "", status.Error(codes.Unauthenticated, "missing authorization metadata")
+	}
+	vals := md.Get("authorization")
+	if len(vals) == 0 {
+		return "", status.Error(codes.Unauthenticated, "missing authorization header")
+	}
+	raw := vals[0]
+	const prefix = "bearer "
+	if len(raw) <= len(prefix) || !strings.EqualFold(raw[:len(prefix)], prefix) {
+		return "", status.Error(codes.Unauthenticated, "invalid authorization scheme")
+	}
+	token := strings.TrimSpace(raw[len(prefix):])
+	if token == "" || len(token) > maxTokenLen {
+		return "", status.Error(codes.Unauthenticated, "invalid bearer token")
+	}
+	return token, nil
+}
+
+func validateBatch(batch *v1.Batch, now time.Time) error {
+	if batch.Version != protoVersion {
+		return errInvalid("unsupported version")
+	}
+	if !validateBoundString(batch.Session, maxIDLen, false) {
+		return errInvalid("invalid session")
+	}
+	if !validateBoundString(batch.Capability, maxIDLen, true) {
+		return errInvalid("invalid capability")
+	}
+	if batch.Sequence == 0 {
+		return errInvalid("sequence must be nonzero")
+	}
+	if len(batch.Flows) > maxFlowsPerBatch {
+		return errInvalid("too many flows in batch")
+	}
+	if !validateTime(batch.SentUnixNano, now) {
+		return errInvalid("invalid sent_unix_nano")
+	}
+	for _, f := range batch.Flows {
+		if err := validateFlow(f, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateFlow(f *v1.Flow, now time.Time) error {
+	if f == nil {
+		return errInvalid("nil flow")
+	}
+	if !validateBoundString(f.SrcIp, maxIPLen, false) || !isValidIP(f.SrcIp) {
+		return errInvalid("invalid src_ip")
+	}
+	if !validateBoundString(f.DstIp, maxIPLen, false) || !isValidIP(f.DstIp) {
+		return errInvalid("invalid dst_ip")
+	}
+	if f.BackendIp != "" {
+		if !validateBoundString(f.BackendIp, maxIPLen, false) || !isValidIP(f.BackendIp) {
+			return errInvalid("invalid backend_ip")
+		}
+	} else if f.BackendPort != 0 {
+		return errInvalid("backend_port without backend_ip")
+	}
+
+	if f.Direction != "egress" && f.Direction != "ingress" {
+		return errInvalid("invalid direction")
+	}
+	if !validateBoundString(f.Protocol, maxShortLen, false) {
+		return errInvalid("invalid protocol")
+	}
+	if !strings.EqualFold(f.Protocol, "tcp") && !strings.EqualFold(f.Protocol, "udp") {
+		return errInvalid("unsupported protocol")
+	}
+	if f.SrcPort == 0 || f.SrcPort > maxPort || f.DstPort == 0 || f.DstPort > maxPort {
+		return errInvalid("invalid tcp/udp port")
+	}
+	if f.BackendPort > maxPort {
+		return errInvalid("backend_port out of range")
+	}
+	if !validateTime(f.ObservedUnixNano, now) {
+		return errInvalid("invalid observed_unix_nano")
+	}
+	return nil
+}
+
+func isValidIP(s string) bool {
+	addr, err := netip.ParseAddr(s)
+	return err == nil && addr.Zone() == ""
+}
+
+func validateTime(unixNano int64, now time.Time) bool {
+	if unixNano <= 0 {
+		return false
+	}
+	t := time.Unix(0, unixNano)
+	return !t.Before(now.Add(-maxPastSkew)) && !t.After(now.Add(maxFutureSkew))
+}
+
+func validateBoundString(s string, maxLen int, allowEmpty bool) bool {
+	if !allowEmpty && len(s) == 0 {
+		return false
+	}
+	if len(s) > maxLen {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+func mapFlows(node string, in []*v1.Flow) []model.Flow {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]model.Flow, len(in))
+	for i, f := range in {
+		out[i] = model.Flow{
+			SrcIP:       f.SrcIp,
+			DstIP:       f.DstIp,
+			Protocol:    strings.ToUpper(f.Protocol),
+			Direction:   f.Direction,
+			Node:        node,
+			BackendIP:   f.BackendIp,
+			SrcPort:     f.SrcPort,
+			DstPort:     f.DstPort,
+			BackendPort: f.BackendPort,
+			Bytes:       f.Bytes,
+			Packets:     f.Packets,
+			CgroupID:    f.CgroupId,
+			Observed:    time.Unix(0, f.ObservedUnixNano).UTC(),
+		}
+	}
+	return out
+}
+
+type errInvalid string
+
+func (e errInvalid) Error() string { return string(e) }
+
+type sessionKey struct {
+	agentID string
+	session string
+}
+
+type sessionState struct {
+	key      sessionKey
+	lastSeq  uint64
+	seenMask uint64
+	lost     uint64
+	lastSeen time.Time
+}
+
+type sessionCache struct {
+	mu      sync.Mutex
+	maxCap  int
+	ttl     time.Duration
+	lru     *list.List
+	entries map[sessionKey]*list.Element
+}
+
+func newSessionCache(maxCap int, ttl time.Duration) *sessionCache {
+	return &sessionCache{
+		maxCap:  maxCap,
+		ttl:     ttl,
+		lru:     list.New(),
+		entries: make(map[sessionKey]*list.Element, maxCap),
+	}
+}
+
+func (c *sessionCache) record(key sessionKey, seq, batchLost uint64, now time.Time) (dup bool, gap uint64, totalLost uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.evictExpiredLocked(now)
+
+	elem, ok := c.entries[key]
+	if !ok {
+		if c.lru.Len() >= c.maxCap {
+			c.evictOldestLocked()
+		}
+		st := &sessionState{
+			key:      key,
+			lastSeq:  seq,
+			seenMask: 1,
+			lost:     batchLost,
+			lastSeen: now,
+		}
+		elem = c.lru.PushFront(st)
+		c.entries[key] = elem
+		return false, 0, st.lost
+	}
+
+	st := elem.Value.(*sessionState)
+	c.lru.MoveToFront(elem)
+	st.lastSeen = now
+
+	if seq > st.lastSeq {
+		shift := seq - st.lastSeq
+		gap = shift - 1
+		if shift >= 64 {
+			st.seenMask = 1
+		} else {
+			st.seenMask = (st.seenMask << shift) | 1
+		}
+		st.lastSeq = seq
+		if batchLost > st.lost {
+			st.lost = batchLost
+		}
+		return false, gap, st.lost
+	}
+
+	diff := st.lastSeq - seq
+	if diff >= 64 {
+		return true, 0, st.lost
+	}
+	bit := uint64(1) << diff
+	if (st.seenMask & bit) != 0 {
+		return true, 0, st.lost
+	}
+	st.seenMask |= bit
+	if batchLost > st.lost {
+		st.lost = batchLost
+	}
+	return false, 0, st.lost
+}
+
+func (c *sessionCache) evictExpiredLocked(now time.Time) {
+	for c.lru.Len() > 0 {
+		back := c.lru.Back()
+		st := back.Value.(*sessionState)
+		if now.Sub(st.lastSeen) <= c.ttl {
+			break
+		}
+		c.lru.Remove(back)
+		delete(c.entries, st.key)
+	}
+}
+
+func (c *sessionCache) evictOldestLocked() {
+	if back := c.lru.Back(); back != nil {
+		st := back.Value.(*sessionState)
+		c.lru.Remove(back)
+		delete(c.entries, st.key)
+	}
+}
