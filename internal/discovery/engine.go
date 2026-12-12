@@ -12,49 +12,11 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/tools/cache"
 )
-
-type resourceSpec struct {
-	gvr        schema.GroupVersionResource
-	namespaced bool
-}
-
-var builtinResources = []resourceSpec{
-	{gvr: schema.GroupVersionResource{Group: "", Version: "v1", Resource: "nodes"}, namespaced: false},
-	{gvr: schema.GroupVersionResource{Group: "", Version: "v1", Resource: "namespaces"}, namespaced: false},
-	{gvr: schema.GroupVersionResource{Group: "", Version: "v1", Resource: "pods"}, namespaced: true},
-	{gvr: schema.GroupVersionResource{Group: "", Version: "v1", Resource: "services"}, namespaced: true},
-	{gvr: schema.GroupVersionResource{Group: "", Version: "v1", Resource: "events"}, namespaced: true},
-	{gvr: schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}, namespaced: true},
-	{gvr: schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "replicasets"}, namespaced: true},
-	{gvr: schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "statefulsets"}, namespaced: true},
-	{gvr: schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "daemonsets"}, namespaced: true},
-	{gvr: schema.GroupVersionResource{Group: "batch", Version: "v1", Resource: "jobs"}, namespaced: true},
-	{gvr: schema.GroupVersionResource{Group: "batch", Version: "v1", Resource: "cronjobs"}, namespaced: true},
-	{gvr: schema.GroupVersionResource{Group: "discovery.k8s.io", Version: "v1", Resource: "endpointslices"}, namespaced: true},
-	{gvr: schema.GroupVersionResource{Group: "networking.k8s.io", Version: "v1", Resource: "ingresses"}, namespaced: true},
-	{gvr: schema.GroupVersionResource{Group: "autoscaling", Version: "v2", Resource: "horizontalpodautoscalers"}, namespaced: true},
-}
-
-var optionalAllowlist = []struct {
-	group      string
-	versions   []string
-	resource   string
-	namespaced bool
-}{
-	{group: "gateway.networking.k8s.io", versions: []string{"v1", "v1beta1"}, resource: "gateways", namespaced: true},
-	{group: "gateway.networking.k8s.io", versions: []string{"v1", "v1beta1"}, resource: "httproutes", namespaced: true},
-	{group: "gateway.networking.k8s.io", versions: []string{"v1", "v1beta1"}, resource: "grpcroutes", namespaced: true},
-	{group: "gateway.networking.k8s.io", versions: []string{"v1", "v1alpha2"}, resource: "tcproutes", namespaced: true},
-	{group: "gateway.networking.k8s.io", versions: []string{"v1", "v1alpha2"}, resource: "tlsroutes", namespaced: true},
-	{group: "gateway.networking.k8s.io", versions: []string{"v1", "v1alpha2"}, resource: "udproutes", namespaced: true},
-	{group: "argoproj.io", versions: []string{"v1alpha1"}, resource: "rollouts", namespaced: true},
-}
 
 // Engine watches allowlisted Kubernetes resources via dynamic SharedIndexInformers.
 type Engine struct {
@@ -65,10 +27,11 @@ type Engine struct {
 	remove    func(string)
 	log       *slog.Logger
 
-	mu        sync.RWMutex
-	informers map[string]cache.SharedIndexInformer
-	tracked   map[string]bool
-	errors    atomic.Uint64
+	mu               sync.RWMutex
+	informers        map[string]cache.SharedIndexInformer
+	tracked          map[string]bool
+	errors           atomic.Uint64
+	metricsAvailable atomic.Bool
 }
 
 // New constructs a discovery Engine with injected dynamic and discovery clients.
@@ -108,7 +71,8 @@ func (e *Engine) Run(ctx context.Context) error {
 		return errors.New("discovery: dynamic client is required")
 	}
 
-	specs := e.resolveResources()
+	specs, metricsAvailable := e.resolveResources()
+	e.metricsAvailable.Store(metricsAvailable)
 	active := make(map[string]cache.SharedIndexInformer, len(specs))
 
 	for _, spec := range specs {
@@ -154,74 +118,9 @@ func (e *Engine) Errors() uint64 {
 	return e.errors.Load()
 }
 
-func (e *Engine) resolveResources() []resourceSpec {
-	if e.api == nil {
-		return slicesCopy(builtinResources)
-	}
-
-	_, lists, err := e.api.ServerGroupsAndResources()
-	if err != nil {
-		e.errors.Add(1)
-		e.log.Warn("discovery server resources error", "err", err)
-	}
-	if len(lists) == 0 {
-		return slicesCopy(builtinResources)
-	}
-
-	available := make(map[string]map[string]struct{}, len(lists))
-	for _, list := range lists {
-		if list == nil {
-			continue
-		}
-		resSet := make(map[string]struct{}, len(list.APIResources))
-		for _, ar := range list.APIResources {
-			if ar.Name == "secrets" {
-				continue
-			}
-			resSet[ar.Name] = struct{}{}
-		}
-		available[list.GroupVersion] = resSet
-	}
-
-	var specs []resourceSpec
-	for _, r := range builtinResources {
-		if hasResource(available, r.gvr.Group, r.gvr.Version, r.gvr.Resource) {
-			specs = append(specs, r)
-			continue
-		}
-		if r.gvr.Resource == "horizontalpodautoscalers" && hasResource(available, "autoscaling", "v1", "horizontalpodautoscalers") {
-			specs = append(specs, resourceSpec{
-				gvr:        schema.GroupVersionResource{Group: "autoscaling", Version: "v1", Resource: "horizontalpodautoscalers"},
-				namespaced: r.namespaced,
-			})
-			continue
-		}
-		e.log.Info("resource absent from discovery, skipping informer", "resource", r.gvr.Resource)
-	}
-
-	for _, opt := range optionalAllowlist {
-		for _, ver := range opt.versions {
-			if hasResource(available, opt.group, ver, opt.resource) {
-				specs = append(specs, resourceSpec{
-					gvr:        schema.GroupVersionResource{Group: opt.group, Version: ver, Resource: opt.resource},
-					namespaced: opt.namespaced,
-				})
-				break
-			}
-		}
-	}
-
-	return specs
-}
-
-func hasResource(available map[string]map[string]struct{}, group, version, resource string) bool {
-	gv := schema.GroupVersion{Group: group, Version: version}.String()
-	resSet, ok := available[gv]
-	if !ok {
-		return false
-	}
-	_, exists := resSet[resource]
-	return exists
+// MetricsAvailable reports whether the optional metrics.k8s.io/v1beta1 API was present in discovery.
+func (e *Engine) MetricsAvailable() bool {
+	return e.metricsAvailable.Load()
 }
 
 func (e *Engine) newInformer(ctx context.Context, spec resourceSpec) cache.SharedIndexInformer {
@@ -313,70 +212,4 @@ func (e *Engine) handleDelete(obj any) {
 	if uid != "" && e.remove != nil {
 		e.remove(uid)
 	}
-}
-
-// scrubUnstructured strips sensitive or bulky fields before storing objects in the informer cache.
-func scrubUnstructured(obj any) (any, error) {
-	u, ok := obj.(*unstructured.Unstructured)
-	if !ok || u == nil {
-		return obj, nil
-	}
-
-	u.SetManagedFields(nil)
-
-	if ann := u.GetAnnotations(); len(ann) > 0 {
-		if hint, exists := ann[assetAnnotationKey]; exists {
-			u.SetAnnotations(map[string]string{assetAnnotationKey: hint})
-		} else {
-			u.SetAnnotations(nil)
-		}
-	}
-
-	switch u.GetKind() {
-	case "Pod":
-		scrubPodSpec(u.Object, "spec")
-	case "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "Rollout":
-		scrubPodSpec(u.Object, "spec", "template", "spec")
-	case "CronJob":
-		scrubPodSpec(u.Object, "spec", "jobTemplate", "spec", "template", "spec")
-	case "Event":
-		unstructured.RemoveNestedField(u.Object, "message")
-		unstructured.RemoveNestedField(u.Object, "note")
-	}
-
-	return u, nil
-}
-
-func scrubPodSpec(obj map[string]any, path ...string) {
-	rawSpec, ok, _ := unstructured.NestedFieldNoCopy(obj, path...)
-	if !ok {
-		return
-	}
-	specMap, ok := rawSpec.(map[string]any)
-	if !ok {
-		return
-	}
-	delete(specMap, "volumes")
-	for _, key := range []string{"containers", "initContainers", "ephemeralContainers"} {
-		raw, ok := specMap[key].([]any)
-		if !ok {
-			continue
-		}
-		for _, item := range raw {
-			cm, ok := item.(map[string]any)
-			if !ok {
-				continue
-			}
-			delete(cm, "env")
-			delete(cm, "envFrom")
-			delete(cm, "args")
-			delete(cm, "command")
-		}
-	}
-}
-
-func slicesCopy(in []resourceSpec) []resourceSpec {
-	out := make([]resourceSpec, len(in))
-	copy(out, in)
-	return out
 }

@@ -505,6 +505,86 @@ func TestEngine_PartialAvailabilityAndRBAC(t *testing.T) {
 	}
 }
 
+func TestEngine_MetricsAvailable(t *testing.T) {
+	runWithResources := func(t *testing.T, resources []*metav1.APIResourceList, want bool) {
+		t.Helper()
+		scheme := runtime.NewScheme()
+		dynClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme, map[schema.GroupVersionResource]string{
+			{Group: "", Version: "v1", Resource: "pods"}: "PodList",
+		})
+		clientset := fake.NewSimpleClientset()
+		clientset.Resources = resources
+
+		eng := New(dynClient, clientset.Discovery(), "", nil, nil, nil)
+		if eng.MetricsAvailable() {
+			t.Fatal("expected MetricsAvailable() to be false before Run")
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		done := make(chan error, 1)
+		go func() {
+			done <- eng.Run(ctx)
+		}()
+
+		waitForCondition(t, 3*time.Second, func() bool {
+			return eng.Status()["pods"] && eng.MetricsAvailable() == want
+		})
+
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if eng.MetricsAvailable() != want {
+					t.Errorf("unexpected concurrent MetricsAvailable() = %v, want %v", !want, want)
+				}
+			}()
+		}
+		wg.Wait()
+
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("unexpected Run error: %v", err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("Engine.Run did not exit promptly after context cancellation")
+		}
+	}
+
+	t.Run("present", func(t *testing.T) {
+		runWithResources(t, []*metav1.APIResourceList{
+			{
+				GroupVersion: "v1",
+				APIResources: []metav1.APIResource{
+					{Name: "pods", Namespaced: true, Kind: "Pod"},
+				},
+			},
+			{
+				GroupVersion: "metrics.k8s.io/v1beta1",
+				APIResources: []metav1.APIResource{
+					{Name: "pods", Namespaced: true, Kind: "PodMetrics"},
+					{Name: "nodes", Namespaced: false, Kind: "NodeMetrics"},
+				},
+			},
+		}, true)
+	})
+
+	t.Run("absent", func(t *testing.T) {
+		runWithResources(t, []*metav1.APIResourceList{
+			{
+				GroupVersion: "v1",
+				APIResources: []metav1.APIResource{
+					{Name: "pods", Namespaced: true, Kind: "Pod"},
+				},
+			},
+		}, false)
+	})
+}
+
 func waitForCondition(t *testing.T, timeout time.Duration, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)

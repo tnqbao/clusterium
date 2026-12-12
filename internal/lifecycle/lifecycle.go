@@ -114,95 +114,127 @@ func workloadChanges(previous, current *model.Entity, now time.Time) []model.Eve
 	return events
 }
 
+type podState struct {
+	phase       string
+	nodeName    string
+	ready       *bool
+	terminating bool
+	containers  map[string]model.Container
+}
+
+func previousPodState(previous *model.Entity) podState {
+	if previous == nil {
+		return podState{}
+	}
+	containers := make(map[string]model.Container, len(previous.Containers))
+	for _, c := range previous.Containers {
+		containers[c.Name] = c
+	}
+	return podState{
+		phase:       previous.Phase,
+		nodeName:    previous.NodeName,
+		ready:       previous.Ready,
+		terminating: previous.Terminating,
+		containers:  containers,
+	}
+}
+
 func podChanges(previous, current *model.Entity, now time.Time) []model.Event {
+	if previous == nil && current == nil {
+		return nil
+	}
 	if current == nil {
 		return []model.Event{
 			newEvent(previous.UID, "pod.deleted", sourceLifecycle, nonEmpty(previous.Phase, "present"), "deleted", now),
 		}
 	}
 
+	prev := previousPodState(previous)
 	var events []model.Event
-	var prevPhase, prevNodeName string
-	var prevReady *bool
-	var prevTerminating bool
-	var prevContainers map[string]model.Container
 
-	if previous != nil {
-		prevPhase = previous.Phase
-		prevNodeName = previous.NodeName
-		prevReady = previous.Ready
-		prevTerminating = previous.Terminating
-		prevContainers = make(map[string]model.Container, len(previous.Containers))
-		for _, c := range previous.Containers {
-			prevContainers[c.Name] = c
-		}
+	if current.Phase == "Pending" && prev.phase != "Pending" {
+		events = append(events, newEvent(current.UID, "pod.pending", sourceLifecycle, prev.phase, "Pending", now))
 	}
-
-	if current.Phase == "Pending" && prevPhase != "Pending" {
-		events = append(events, newEvent(current.UID, "pod.pending", sourceLifecycle, prevPhase, "Pending", now))
+	if current.NodeName != "" && current.NodeName != prev.nodeName {
+		events = append(events, newEvent(current.UID, "pod.scheduled", sourceLifecycle, prev.nodeName, current.NodeName, now))
 	}
-
-	if current.NodeName != "" && current.NodeName != prevNodeName {
-		events = append(events, newEvent(current.UID, "pod.scheduled", sourceLifecycle, prevNodeName, current.NodeName, now))
+	if ev, ok := podActivePhaseEvent(current.UID, prev.phase, current.Phase, now); ok {
+		events = append(events, ev)
 	}
-
-	if current.Phase == "Running" && prevPhase != "Running" {
-		events = append(events, newEvent(current.UID, "pod.running", sourceLifecycle, prevPhase, "Running", now))
-	} else if current.Phase != "" && current.Phase != "Pending" && current.Phase != "Running" && current.Phase != prevPhase {
-		events = append(events, newEvent(current.UID, "pod.phase_changed", sourceLifecycle, prevPhase, current.Phase, now))
+	if ev, ok := podReadyEvent(current.UID, prev.ready, current.Ready, previous != nil, now); ok {
+		events = append(events, ev)
 	}
-
-	prevReadyStr, prevReadyOK := boolPtrStr(prevReady)
-	currReadyStr, currReadyOK := boolPtrStr(current.Ready)
-	if currReadyOK && (!prevReadyOK || prevReadyStr != currReadyStr) {
-		if previous != nil || *current.Ready {
-			events = append(events, newEvent(current.UID, "pod.ready", sourceLifecycle, prevReadyStr, currReadyStr, now))
-		}
-	} else if prevReadyOK && !currReadyOK {
-		events = append(events, newEvent(current.UID, "pod.ready", sourceLifecycle, prevReadyStr, "", now))
-	}
-
-	if current.Terminating && !prevTerminating {
+	if current.Terminating && !prev.terminating {
 		events = append(events, newEvent(current.UID, "pod.terminating", sourceLifecycle, "false", "true", now))
 	}
 
-	events = append(events, containerChanges(current.UID, prevContainers, current.Containers, now)...)
-	return events
+	return append(events, containerChanges(current.UID, prev.containers, current.Containers, now)...)
+}
+
+func podActivePhaseEvent(uid, prevPhase, currPhase string, now time.Time) (model.Event, bool) {
+	if currPhase == "" || currPhase == "Pending" || currPhase == prevPhase {
+		return model.Event{}, false
+	}
+	if currPhase == "Running" {
+		return newEvent(uid, "pod.running", sourceLifecycle, prevPhase, "Running", now), true
+	}
+	return newEvent(uid, "pod.phase_changed", sourceLifecycle, prevPhase, currPhase, now), true
+}
+
+func podReadyEvent(uid string, prevReady, currReady *bool, hadPrevious bool, now time.Time) (model.Event, bool) {
+	prevStr, prevOK := boolPtrStr(prevReady)
+	currStr, currOK := boolPtrStr(currReady)
+	if currOK {
+		if prevOK && prevStr == currStr {
+			return model.Event{}, false
+		}
+		if !hadPrevious && !*currReady {
+			return model.Event{}, false
+		}
+		return newEvent(uid, "pod.ready", sourceLifecycle, prevStr, currStr, now), true
+	}
+	if prevOK {
+		return newEvent(uid, "pod.ready", sourceLifecycle, prevStr, "", now), true
+	}
+	return model.Event{}, false
 }
 
 func containerChanges(podUID string, previous map[string]model.Container, current []model.Container, now time.Time) []model.Event {
 	var events []model.Event
 	for _, c := range current {
 		prev, existed := previous[c.Name]
-		prevState := ""
-		var prevRestarts int32
-		if existed {
-			prevState = prev.State
-			prevRestarts = prev.Restarts
-		}
-
-		startingTransition := (existed && isStartingOrRunning(c.State) && !strings.EqualFold(prevState, c.State)) ||
-			(!existed && strings.EqualFold(c.State, "starting"))
-		if startingTransition {
-			prevVal := ""
-			if prevState != "" {
-				prevVal = c.Name + ":" + prevState
-			}
-			events = append(events, newEvent(podUID, "container.starting", sourceLifecycle, prevVal, c.Name+":"+c.State, now))
-		}
-
-		if existed && c.Restarts > prevRestarts {
-			events = append(events, newEvent(
-				podUID,
-				"container.restarted",
-				sourceLifecycle,
-				fmt.Sprintf("%s:%d", c.Name, prevRestarts),
-				fmt.Sprintf("%s:%d", c.Name, c.Restarts),
-				now,
-			))
-		}
+		events = append(events, containerTransitionEvents(podUID, prev, existed, c, now)...)
 	}
 	return events
+}
+
+func containerTransitionEvents(podUID string, prev model.Container, existed bool, curr model.Container, now time.Time) []model.Event {
+	var events []model.Event
+	if isContainerStarting(prev.State, existed, curr.State) {
+		prevVal := ""
+		if existed && prev.State != "" {
+			prevVal = curr.Name + ":" + prev.State
+		}
+		events = append(events, newEvent(podUID, "container.starting", sourceLifecycle, prevVal, curr.Name+":"+curr.State, now))
+	}
+	if existed && curr.Restarts > prev.Restarts {
+		events = append(events, newEvent(
+			podUID,
+			"container.restarted",
+			sourceLifecycle,
+			fmt.Sprintf("%s:%d", curr.Name, prev.Restarts),
+			fmt.Sprintf("%s:%d", curr.Name, curr.Restarts),
+			now,
+		))
+	}
+	return events
+}
+
+func isContainerStarting(prevState string, existed bool, currState string) bool {
+	if !existed {
+		return strings.EqualFold(currState, "starting")
+	}
+	return isStartingOrRunning(currState) && !strings.EqualFold(prevState, currState)
 }
 
 func isStartingOrRunning(state string) bool {

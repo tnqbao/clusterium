@@ -98,6 +98,24 @@ type k8sClaims struct {
 // Verify validates the JWT signature, standard claims, Kubernetes claims, and
 // live Pod UID, node, and ServiceAccount binding. It fails closed on any error.
 func (v *Verifier) Verify(ctx context.Context, token, node, agentID string) error {
+	if err := v.validateVerifyInputs(ctx, token, node, agentID); err != nil {
+		return err
+	}
+
+	issuer, keys, err := v.getMetadata(ctx)
+	if err != nil {
+		return err
+	}
+
+	claims, err := v.parseToken(token, issuer, keys)
+	if err != nil {
+		return err
+	}
+
+	return v.validateBinding(claims, node, agentID)
+}
+
+func (v *Verifier) validateVerifyInputs(ctx context.Context, token, node, agentID string) error {
 	if v == nil || v.apiURL == "" || v.namespace == "" || v.serviceAccount == "" || v.bind == nil {
 		return errors.New("auth: verifier not configured")
 	}
@@ -110,12 +128,10 @@ func (v *Verifier) Verify(ctx context.Context, token, node, agentID string) erro
 	if token == "" || node == "" || agentID == "" {
 		return errors.New("auth: missing token, node, or agentID")
 	}
+	return nil
+}
 
-	issuer, keys, err := v.getMetadata(ctx)
-	if err != nil {
-		return err
-	}
-
+func (v *Verifier) parseToken(token, issuer string, keys map[string]*rsa.PublicKey) (*k8sClaims, error) {
 	expectedSubject := "system:serviceaccount:" + v.namespace + ":" + v.serviceAccount
 	parser := jwt.NewParser(
 		jwt.WithValidMethods([]string{jwt.SigningMethodRS256.Alg()}),
@@ -128,26 +144,33 @@ func (v *Verifier) Verify(ctx context.Context, token, node, agentID string) erro
 
 	var claims k8sClaims
 	parsed, err := parser.ParseWithClaims(token, &claims, func(t *jwt.Token) (any, error) {
-		if t.Method.Alg() != jwt.SigningMethodRS256.Alg() {
-			return nil, errors.New("auth: unexpected signing algorithm")
-		}
-		kid, ok := t.Header["kid"].(string)
-		if !ok || kid == "" {
-			return nil, errors.New("auth: missing kid header")
-		}
-		key, ok := keys[kid]
-		if !ok {
-			return nil, errors.New("auth: unknown key id")
-		}
-		return key, nil
+		return resolveRS256Key(t, keys)
 	})
 	if err != nil {
-		return fmt.Errorf("auth: invalid token: %w", err)
+		return nil, fmt.Errorf("auth: invalid token: %w", err)
 	}
 	if !parsed.Valid {
-		return errors.New("auth: invalid token")
+		return nil, errors.New("auth: invalid token")
 	}
+	return &claims, nil
+}
 
+func resolveRS256Key(t *jwt.Token, keys map[string]*rsa.PublicKey) (*rsa.PublicKey, error) {
+	if t.Method.Alg() != jwt.SigningMethodRS256.Alg() {
+		return nil, errors.New("auth: unexpected signing algorithm")
+	}
+	kid, ok := t.Header["kid"].(string)
+	if !ok || kid == "" {
+		return nil, errors.New("auth: missing kid header")
+	}
+	key, ok := keys[kid]
+	if !ok {
+		return nil, errors.New("auth: unknown key id")
+	}
+	return key, nil
+}
+
+func (v *Verifier) validateBinding(claims *k8sClaims, node, agentID string) error {
 	if claims.KubernetesIO.Namespace != v.namespace {
 		return errors.New("auth: namespace claim mismatch")
 	}
@@ -195,13 +218,13 @@ func (v *Verifier) getMetadata(ctx context.Context) (string, map[string]*rsa.Pub
 }
 
 func (v *Verifier) fetchMetadata(ctx context.Context) (string, map[string]*rsa.PublicKey, error) {
-	u, err := url.Parse(v.apiURL)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return "", nil, errors.New("auth: invalid apiURL")
+	baseURL, err := validateAPIBaseURL(v.apiURL)
+	if err != nil {
+		return "", nil, err
 	}
 
 	var cfg oidcConfig
-	if err := v.fetchJSON(ctx, v.apiURL+"/.well-known/openid-configuration", &cfg); err != nil {
+	if err := v.fetchJSON(ctx, endpointURL(baseURL, "/.well-known/openid-configuration"), &cfg); err != nil {
 		return "", nil, err
 	}
 	if cfg.Issuer == "" {
@@ -209,34 +232,62 @@ func (v *Verifier) fetchMetadata(ctx context.Context) (string, map[string]*rsa.P
 	}
 
 	var jwks jwkSet
-	if err := v.fetchJSON(ctx, v.apiURL+"/openid/v1/jwks", &jwks); err != nil {
+	if err := v.fetchJSON(ctx, endpointURL(baseURL, "/openid/v1/jwks"), &jwks); err != nil {
 		return "", nil, err
 	}
+
+	keys, err := parseJWKS(jwks)
+	if err != nil {
+		return "", nil, err
+	}
+	return cfg.Issuer, keys, nil
+}
+
+func validateAPIBaseURL(raw string) (*url.URL, error) {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return nil, errors.New("auth: invalid apiURL")
+	}
+	return u, nil
+}
+
+func endpointURL(base *url.URL, suffix string) string {
+	u := *base
+	u.Path = strings.TrimRight(base.Path, "/") + suffix
+	u.RawPath = ""
+	return u.String()
+}
+
+func parseJWKS(jwks jwkSet) (map[string]*rsa.PublicKey, error) {
 	if len(jwks.Keys) > maxJWKSKeys {
-		return "", nil, errors.New("auth: jwks key count exceeds limit")
+		return nil, errors.New("auth: jwks key count exceeds limit")
 	}
 
 	keys := make(map[string]*rsa.PublicKey, len(jwks.Keys))
 	for _, k := range jwks.Keys {
-		if k.Kty != "RSA" || k.Kid == "" {
-			continue
-		}
-		if k.Use != "" && k.Use != "sig" {
-			continue
-		}
-		if k.Alg != "" && k.Alg != jwt.SigningMethodRS256.Alg() {
+		if !isEligibleRS256JWK(k) {
 			continue
 		}
 		pub, err := parseRSAJWK(k)
 		if err != nil {
-			return "", nil, err
+			return nil, err
 		}
 		keys[k.Kid] = pub
 	}
 	if len(keys) == 0 {
-		return "", nil, errors.New("auth: no valid RS256 keys in jwks")
+		return nil, errors.New("auth: no valid RS256 keys in jwks")
 	}
-	return cfg.Issuer, keys, nil
+	return keys, nil
+}
+
+func isEligibleRS256JWK(k jwkKey) bool {
+	if k.Kty != "RSA" || k.Kid == "" {
+		return false
+	}
+	if k.Use != "" && k.Use != "sig" {
+		return false
+	}
+	return k.Alg == "" || k.Alg == jwt.SigningMethodRS256.Alg()
 }
 
 func (v *Verifier) fetchJSON(ctx context.Context, targetURL string, dst any) error {
