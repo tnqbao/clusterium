@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,14 +17,16 @@ import (
 )
 
 type fakeStore struct {
-	mu      sync.RWMutex
-	snap    model.Snapshot
-	deltas  []model.Delta
-	minSeq  uint64
-	forceOK *bool
+	mu        sync.RWMutex
+	snap      model.Snapshot
+	deltas    []model.Delta
+	minSeq    uint64
+	forceOK   *bool
+	snapCalls atomic.Int64
 }
 
 func (f *fakeStore) Snapshot() model.Snapshot {
+	f.snapCalls.Add(1)
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 	return f.snap
@@ -505,6 +508,50 @@ func TestStreamSubscriberCapAndSlowConsumer(t *testing.T) {
 		<-done
 		t.Fatalf("timed out waiting for resync snapshot after drop")
 	}
+	cancel()
+	<-done
+}
+
+func TestStreamAvoidsResnapshotWhileQueueFull(t *testing.T) {
+	store := &fakeStore{snap: sampleSnapshot()}
+	srv := New(store, nil, nil, nil, 5*time.Millisecond)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	fullCh := make(chan wsMessage, 1)
+	fullCh <- wsMessage{Type: "blocker"}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		srv.runStreamLoop(ctx, fullCh, "", 0)
+	}()
+
+	deadline := time.Now().Add(300 * time.Millisecond)
+	for srv.wsDrops.Load() < 5 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if drops := srv.wsDrops.Load(); drops < 5 {
+		t.Fatalf("expected multiple drops while queue full, got %d", drops)
+	}
+	if calls := store.snapCalls.Load(); calls != 0 {
+		t.Fatalf("expected 0 Snapshot() calls while queue full, got %d", calls)
+	}
+
+	<-fullCh
+	select {
+	case msg := <-fullCh:
+		if msg.Type != "snapshot" || msg.Snapshot == nil {
+			t.Fatalf("expected snapshot after draining queue, got %+v", msg)
+		}
+	case <-time.After(300 * time.Millisecond):
+		t.Fatalf("timed out waiting for resync snapshot")
+	}
+	if calls := store.snapCalls.Load(); calls != 1 {
+		t.Fatalf("expected 1 Snapshot() call after queue drained, got %d", calls)
+	}
+
 	cancel()
 	<-done
 }

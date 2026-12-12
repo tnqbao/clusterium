@@ -248,9 +248,8 @@ func (s *Sender) Metrics() string {
 // Run streams aggregated flow batches and heartbeats until ctx is cancelled.
 func (s *Sender) Run(ctx context.Context) error {
 	var (
-		pending        *v1.Batch
-		pendingRetries int
-		attempt        int
+		pending pendingBatch
+		attempt int
 	)
 
 	for {
@@ -264,9 +263,7 @@ func (s *Sender) Run(ctx context.Context) error {
 				return ctx.Err()
 			}
 			s.log.Warn("sender dial failed", "error", err, "attempt", attempt+1)
-			if pending != nil {
-				s.recordBatchFailure(&pending, &pendingRetries)
-			}
+			s.recordBatchFailure(&pending)
 			if err := sleepBackoff(ctx, attempt); err != nil {
 				return err
 			}
@@ -275,7 +272,7 @@ func (s *Sender) Run(ctx context.Context) error {
 			continue
 		}
 
-		acked, streamErr := s.runStream(ctx, conn, &pending, &pendingRetries)
+		acked, streamErr := s.runStream(ctx, conn, &pending)
 		_ = conn.Close()
 
 		if ctx.Err() != nil {
@@ -335,39 +332,52 @@ func (s *Sender) dial(ctx context.Context) (*grpc.ClientConn, error) {
 	}
 }
 
+type pendingBatch struct {
+	batch   *v1.Batch
+	retries int
+}
+
+func (p *pendingBatch) clear() {
+	p.batch = nil
+	p.retries = 0
+}
+
 type recvResult struct {
 	ack *v1.Ack
 	err error
 }
 
-func (s *Sender) runStream(ctx context.Context, conn *grpc.ClientConn, pending **v1.Batch, pendingRetries *int) (bool, error) {
-	streamCtx, streamCancel := context.WithCancel(ctx)
-	client := v1.NewTelemetryClient(conn)
-	stream, err := client.StreamFlows(streamCtx)
-	if err != nil {
-		streamCancel()
-		if *pending != nil {
-			s.recordBatchFailure(pending, pendingRetries)
-		}
-		return false, err
-	}
-
+func startRecvLoop(ctx context.Context, stream v1.Telemetry_StreamFlowsClient) (<-chan recvResult, <-chan struct{}) {
 	recvCh := make(chan recvResult, 1)
 	recvDone := make(chan struct{})
 	go func() {
 		defer close(recvDone)
 		for {
-			ack, rErr := stream.Recv()
+			ack, err := stream.Recv()
 			select {
-			case recvCh <- recvResult{ack: ack, err: rErr}:
-			case <-streamCtx.Done():
+			case recvCh <- recvResult{ack: ack, err: err}:
+			case <-ctx.Done():
 				return
 			}
-			if rErr != nil {
+			if err != nil {
 				return
 			}
 		}
 	}()
+	return recvCh, recvDone
+}
+
+func (s *Sender) runStream(ctx context.Context, conn *grpc.ClientConn, pending *pendingBatch) (bool, error) {
+	streamCtx, streamCancel := context.WithCancel(ctx)
+	client := v1.NewTelemetryClient(conn)
+	stream, err := client.StreamFlows(streamCtx)
+	if err != nil {
+		streamCancel()
+		s.recordBatchFailure(pending)
+		return false, err
+	}
+
+	recvCh, recvDone := startRecvLoop(streamCtx, stream)
 	defer func() {
 		streamCancel()
 		<-recvDone
@@ -377,19 +387,14 @@ func (s *Sender) runStream(ctx context.Context, conn *grpc.ClientConn, pending *
 	stopTimer(ackTimer)
 	defer ackTimer.Stop()
 
-	ackedAny := false
-	if *pending != nil {
-		s.batchesSent.Add(1)
-		if err := stream.Send(*pending); err != nil {
-			s.recordBatchFailure(pending, pendingRetries)
-			return false, err
-		}
-		ackTimer.Reset(ackTimeout)
+	if err := s.sendPendingBatch(stream, ackTimer, pending); err != nil {
+		return false, err
 	}
 
 	ticker := time.NewTicker(s.cfg.Interval)
 	defer ticker.Stop()
 
+	ackedAny := false
 	for {
 		select {
 		case <-ctx.Done():
@@ -397,42 +402,70 @@ func (s *Sender) runStream(ctx context.Context, conn *grpc.ClientConn, pending *
 			return ackedAny, ctx.Err()
 
 		case res := <-recvCh:
-			if res.err != nil {
-				if *pending != nil {
-					s.recordBatchFailure(pending, pendingRetries)
-				}
-				return ackedAny, res.err
+			acked, err := s.handleRecvResult(res, ackTimer, pending)
+			if err != nil {
+				return ackedAny, err
 			}
-			if *pending != nil && res.ack != nil && res.ack.Sequence == (*pending).Sequence {
-				stopTimer(ackTimer)
-				s.batchesAcked.Add(1)
-				*pending = nil
-				*pendingRetries = 0
+			if acked {
 				ackedAny = true
 			}
 
 		case <-ackTimer.C:
-			if *pending != nil {
-				s.recordBatchFailure(pending, pendingRetries)
-				return ackedAny, errors.New("ack timeout")
+			if err := s.handleAckTimeout(pending); err != nil {
+				return ackedAny, err
 			}
 
 		case <-ticker.C:
-			if *pending != nil {
-				continue
-			}
-			batch := s.buildBatch()
-			*pending = batch
-			*pendingRetries = 0
-			s.batchesSent.Add(1)
-			if err := stream.Send(batch); err != nil {
-				s.recordBatchFailure(pending, pendingRetries)
+			if err := s.sendNextBatch(stream, ackTimer, pending); err != nil {
 				return ackedAny, err
 			}
-			stopTimer(ackTimer)
-			ackTimer.Reset(ackTimeout)
 		}
 	}
+}
+
+func (s *Sender) sendPendingBatch(stream v1.Telemetry_StreamFlowsClient, ackTimer *time.Timer, pending *pendingBatch) error {
+	if pending.batch == nil {
+		return nil
+	}
+	s.batchesSent.Add(1)
+	if err := stream.Send(pending.batch); err != nil {
+		s.recordBatchFailure(pending)
+		return err
+	}
+	stopTimer(ackTimer)
+	ackTimer.Reset(ackTimeout)
+	return nil
+}
+
+func (s *Sender) sendNextBatch(stream v1.Telemetry_StreamFlowsClient, ackTimer *time.Timer, pending *pendingBatch) error {
+	if pending.batch != nil {
+		return nil
+	}
+	pending.batch = s.buildBatch()
+	pending.retries = 0
+	return s.sendPendingBatch(stream, ackTimer, pending)
+}
+
+func (s *Sender) handleRecvResult(res recvResult, ackTimer *time.Timer, pending *pendingBatch) (bool, error) {
+	if res.err != nil {
+		s.recordBatchFailure(pending)
+		return false, res.err
+	}
+	if pending.batch != nil && res.ack != nil && res.ack.Sequence == pending.batch.Sequence {
+		stopTimer(ackTimer)
+		s.batchesAcked.Add(1)
+		pending.clear()
+		return true, nil
+	}
+	return false, nil
+}
+
+func (s *Sender) handleAckTimeout(pending *pendingBatch) error {
+	if pending.batch == nil {
+		return nil
+	}
+	s.recordBatchFailure(pending)
+	return errors.New("ack timeout")
 }
 
 func (s *Sender) buildBatch() *v1.Batch {
@@ -475,24 +508,23 @@ func (s *Sender) buildBatch() *v1.Batch {
 	}
 }
 
-func (s *Sender) recordBatchFailure(pending **v1.Batch, retries *int) {
-	if *pending == nil {
+func (s *Sender) recordBatchFailure(pending *pendingBatch) {
+	if pending.batch == nil {
 		return
 	}
-	*retries++
-	if *retries >= maxBatchRetries {
-		droppedFlows := uint64(len((*pending).Flows))
+	pending.retries++
+	if pending.retries >= maxBatchRetries {
+		droppedFlows := uint64(len(pending.batch.Flows))
 		if droppedFlows > 0 {
 			s.lost.Add(droppedFlows)
 		}
 		s.batchesDropped.Add(1)
 		s.log.Warn("dropping unacknowledged batch after retry exhaustion",
-			"sequence", (*pending).Sequence,
+			"sequence", pending.batch.Sequence,
 			"flows", droppedFlows,
-			"retries", *retries,
+			"retries", pending.retries,
 		)
-		*pending = nil
-		*retries = 0
+		pending.clear()
 	}
 }
 

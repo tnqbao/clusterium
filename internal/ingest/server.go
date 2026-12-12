@@ -71,14 +71,31 @@ func (s *Server) Gaps() uint64 {
 	return s.gaps.Load()
 }
 
+type streamIdentity struct {
+	initialized bool
+	agentID     string
+	node        string
+	session     string
+}
+
+func (id *streamIdentity) checkOrBind(batch *v1.Batch) error {
+	if !id.initialized {
+		id.initialized = true
+		id.agentID = batch.AgentId
+		id.node = batch.Node
+		id.session = batch.Session
+		return nil
+	}
+	if batch.AgentId != id.agentID || batch.Node != id.node || batch.Session != id.session {
+		return status.Error(codes.InvalidArgument, "stream identity mismatch")
+	}
+	return nil
+}
+
 // StreamFlows handles bidirectional agent telemetry streams.
 func (s *Server) StreamFlows(stream v1.Telemetry_StreamFlowsServer) error {
-	var (
-		initialized   bool
-		streamAgentID string
-		streamNode    string
-		streamSession string
-	)
+	var id streamIdentity
+	ctx := stream.Context()
 
 	for {
 		batch, err := stream.Recv()
@@ -88,75 +105,73 @@ func (s *Server) StreamFlows(stream v1.Telemetry_StreamFlowsServer) error {
 			}
 			return err
 		}
-		if batch == nil {
-			return status.Error(codes.InvalidArgument, "empty batch")
-		}
-
-		ctx := stream.Context()
-		token, err := extractBearerToken(ctx)
-		if err != nil {
+		if err := s.processBatch(ctx, batch, &id); err != nil {
 			return err
 		}
-
-		if !validateBoundString(batch.AgentId, maxIDLen, false) || !validateBoundString(batch.Node, maxIDLen, false) {
-			return status.Error(codes.InvalidArgument, "invalid agent_id or node")
-		}
-
-		if s.verify == nil {
-			return status.Error(codes.Unauthenticated, "verifier not configured")
-		}
-		if err := s.verify(ctx, token, batch.Node, batch.AgentId); err != nil {
-			slog.Warn("telemetry batch authentication failed",
-				"node", batch.Node,
-				"agent_id", batch.AgentId,
-			)
-			return status.Error(codes.Unauthenticated, "unauthorized")
-		}
-
-		now := s.now()
-		if err := validateBatch(batch, now); err != nil {
-			return status.Error(codes.InvalidArgument, err.Error())
-		}
-
-		if !initialized {
-			initialized = true
-			streamAgentID = batch.AgentId
-			streamNode = batch.Node
-			streamSession = batch.Session
-		} else if batch.AgentId != streamAgentID || batch.Node != streamNode || batch.Session != streamSession {
-			return status.Error(codes.InvalidArgument, "stream identity mismatch")
-		}
-
-		dup, gap, totalLost := s.sessions.record(
-			sessionKey{agentID: batch.AgentId, session: batch.Session},
-			batch.Sequence,
-			batch.Lost,
-			now,
-		)
-		if gap > 0 {
-			s.gaps.Add(gap)
-		}
-
-		if !dup {
-			flows := mapFlows(batch.Node, batch.Flows)
-			agent := model.Agent{
-				ID:         batch.AgentId,
-				Node:       batch.Node,
-				Session:    batch.Session,
-				Capability: batch.Capability,
-				Lost:       totalLost,
-				Sequence:   batch.Sequence,
-				LastSeen:   now,
-			}
-			s.accepted.Add(uint64(len(flows)))
-			if s.ingest != nil {
-				s.ingest(agent, flows)
-			}
-		}
-
 		if err := stream.Send(&v1.Ack{Sequence: batch.Sequence}); err != nil {
 			return err
 		}
+	}
+}
+
+func (s *Server) processBatch(ctx context.Context, batch *v1.Batch, id *streamIdentity) error {
+	if batch == nil {
+		return status.Error(codes.InvalidArgument, "empty batch")
+	}
+	if err := s.authenticateBatch(ctx, batch); err != nil {
+		return err
+	}
+
+	now := s.now()
+	if err := validateBatch(batch, now); err != nil {
+		return status.Error(codes.InvalidArgument, err.Error())
+	}
+	if err := id.checkOrBind(batch); err != nil {
+		return err
+	}
+
+	dup, gap, totalLost := s.sessions.record(
+		sessionKey{agentID: batch.AgentId, session: batch.Session},
+		batch.Sequence,
+		batch.Lost,
+		now,
+	)
+	if gap > 0 {
+		s.gaps.Add(gap)
+	}
+	if !dup {
+		s.ingestBatch(batch, totalLost, now)
+	}
+	return nil
+}
+
+func (s *Server) authenticateBatch(ctx context.Context, batch *v1.Batch) error {
+	token, err := extractBearerToken(ctx)
+	if err != nil {
+		return err
+	}
+	if !validateBoundString(batch.AgentId, maxIDLen, false) || !validateBoundString(batch.Node, maxIDLen, false) {
+		return status.Error(codes.InvalidArgument, "invalid agent_id or node")
+	}
+	if s.verify == nil {
+		return status.Error(codes.Unauthenticated, "verifier not configured")
+	}
+	if err := s.verify(ctx, token, batch.Node, batch.AgentId); err != nil {
+		slog.Warn("telemetry batch authentication failed",
+			"node", batch.Node,
+			"agent_id", batch.AgentId,
+		)
+		return status.Error(codes.Unauthenticated, "unauthorized")
+	}
+	return nil
+}
+
+func (s *Server) ingestBatch(batch *v1.Batch, totalLost uint64, now time.Time) {
+	flows := mapFlows(batch.Node, batch.Flows)
+	agent := mapAgent(batch, totalLost, now)
+	s.accepted.Add(uint64(len(flows)))
+	if s.ingest != nil {
+		s.ingest(agent, flows)
 	}
 }
 
@@ -212,20 +227,38 @@ func validateFlow(f *v1.Flow, now time.Time) error {
 	if f == nil {
 		return errInvalid("nil flow")
 	}
-	if !validateBoundString(f.SrcIp, maxIPLen, false) || !isValidIP(f.SrcIp) {
+	if err := validateFlowEndpoints(f); err != nil {
+		return err
+	}
+	if err := validateFlowTransport(f); err != nil {
+		return err
+	}
+	if !validateTime(f.ObservedUnixNano, now) {
+		return errInvalid("invalid observed_unix_nano")
+	}
+	return nil
+}
+
+func validateFlowEndpoints(f *v1.Flow) error {
+	if !isValidBoundIP(f.SrcIp) {
 		return errInvalid("invalid src_ip")
 	}
-	if !validateBoundString(f.DstIp, maxIPLen, false) || !isValidIP(f.DstIp) {
+	if !isValidBoundIP(f.DstIp) {
 		return errInvalid("invalid dst_ip")
 	}
-	if f.BackendIp != "" {
-		if !validateBoundString(f.BackendIp, maxIPLen, false) || !isValidIP(f.BackendIp) {
-			return errInvalid("invalid backend_ip")
+	if f.BackendIp == "" {
+		if f.BackendPort != 0 {
+			return errInvalid("backend_port without backend_ip")
 		}
-	} else if f.BackendPort != 0 {
-		return errInvalid("backend_port without backend_ip")
+		return nil
 	}
+	if !isValidBoundIP(f.BackendIp) {
+		return errInvalid("invalid backend_ip")
+	}
+	return nil
+}
 
+func validateFlowTransport(f *v1.Flow) error {
 	if f.Direction != "egress" && f.Direction != "ingress" {
 		return errInvalid("invalid direction")
 	}
@@ -235,16 +268,21 @@ func validateFlow(f *v1.Flow, now time.Time) error {
 	if !strings.EqualFold(f.Protocol, "tcp") && !strings.EqualFold(f.Protocol, "udp") {
 		return errInvalid("unsupported protocol")
 	}
-	if f.SrcPort == 0 || f.SrcPort > maxPort || f.DstPort == 0 || f.DstPort > maxPort {
+	if !isValidPort(f.SrcPort) || !isValidPort(f.DstPort) {
 		return errInvalid("invalid tcp/udp port")
 	}
 	if f.BackendPort > maxPort {
 		return errInvalid("backend_port out of range")
 	}
-	if !validateTime(f.ObservedUnixNano, now) {
-		return errInvalid("invalid observed_unix_nano")
-	}
 	return nil
+}
+
+func isValidBoundIP(s string) bool {
+	return validateBoundString(s, maxIPLen, false) && isValidIP(s)
+}
+
+func isValidPort(port uint32) bool {
+	return port > 0 && port <= maxPort
 }
 
 func isValidIP(s string) bool {
@@ -273,6 +311,18 @@ func validateBoundString(s string, maxLen int, allowEmpty bool) bool {
 		}
 	}
 	return true
+}
+
+func mapAgent(batch *v1.Batch, totalLost uint64, now time.Time) model.Agent {
+	return model.Agent{
+		ID:         batch.AgentId,
+		Node:       batch.Node,
+		Session:    batch.Session,
+		Capability: batch.Capability,
+		Lost:       totalLost,
+		Sequence:   batch.Sequence,
+		LastSeen:   now,
+	}
 }
 
 func mapFlows(node string, in []*v1.Flow) []model.Flow {

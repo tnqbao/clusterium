@@ -109,33 +109,39 @@ func filterEntities(entities []model.Entity, p filterParams, kindMatch func(mode
 }
 
 func matchesEntity(e model.Entity, p filterParams, byUID map[string]model.Entity) bool {
-	if p.namespace != "" {
-		if strings.EqualFold(e.Kind, "Namespace") {
-			if e.Name != p.namespace && e.Namespace != p.namespace {
-				return false
-			}
-		} else if e.Namespace != p.namespace {
-			return false
-		}
+	if !matchesScopedAttr(e.Kind, "Namespace", e.Name, e.Namespace, p.namespace) {
+		return false
 	}
-	if p.node != "" {
-		if strings.EqualFold(e.Kind, "Node") {
-			if e.Name != p.node && e.NodeName != p.node {
-				return false
-			}
-		} else if e.NodeName != p.node {
-			return false
-		}
+	if !matchesScopedAttr(e.Kind, "Node", e.Name, e.NodeName, p.node) {
+		return false
 	}
-	if p.typ != "" {
-		if !strings.EqualFold(e.Kind, p.typ) && (e.ResourceKind == "" || !strings.EqualFold(e.ResourceKind, p.typ)) {
-			return false
-		}
+	if !matchesEntityType(e, p.typ) {
+		return false
 	}
 	if p.workload != "" && !matchesWorkloadChain(e, p.workload, byUID) {
 		return false
 	}
 	return true
+}
+
+func matchesScopedAttr(kind, targetKind, name, attr, want string) bool {
+	if want == "" {
+		return true
+	}
+	if strings.EqualFold(kind, targetKind) {
+		return name == want || attr == want
+	}
+	return attr == want
+}
+
+func matchesEntityType(e model.Entity, typ string) bool {
+	if typ == "" {
+		return true
+	}
+	if strings.EqualFold(e.Kind, typ) {
+		return true
+	}
+	return e.ResourceKind != "" && strings.EqualFold(e.ResourceKind, typ)
 }
 
 func matchesWorkloadChain(e model.Entity, workload string, byUID map[string]model.Entity) bool {
@@ -181,51 +187,65 @@ func filterTopology(snap model.Snapshot, p filterParams) model.Snapshot {
 	}
 
 	byUID := indexEntities(snap.Entities)
-	entities := make([]model.Entity, 0)
+	entities, keptUIDs := filterTopologyEntities(snap.Entities, p, byUID)
+	return model.Snapshot{
+		Epoch:    snap.Epoch,
+		Sequence: snap.Sequence,
+		Entities: entities,
+		Edges:    filterTopologyEdges(snap.Edges, keptUIDs),
+		Flows:    filterTopologyFlows(snap.Flows, p, byUID, keptUIDs),
+		Agents:   filterTopologyAgents(snap.Agents, p),
+	}
+}
+
+func filterTopologyEntities(entities []model.Entity, p filterParams, byUID map[string]model.Entity) ([]model.Entity, map[string]bool) {
+	out := make([]model.Entity, 0)
 	keptUIDs := make(map[string]bool)
-	for _, e := range snap.Entities {
-		if matchesEntity(e, p, byUID) {
-			entities = append(entities, e)
-			if e.UID != "" {
-				keptUIDs[e.UID] = true
-			}
+	for _, e := range entities {
+		if !matchesEntity(e, p, byUID) {
+			continue
+		}
+		out = append(out, e)
+		if e.UID != "" {
+			keptUIDs[e.UID] = true
 		}
 	}
+	return out, keptUIDs
+}
 
-	edges := make([]model.Edge, 0)
-	for _, edge := range snap.Edges {
+func filterTopologyEdges(edges []model.Edge, keptUIDs map[string]bool) []model.Edge {
+	out := make([]model.Edge, 0)
+	for _, edge := range edges {
 		if keptUIDs[edge.From] && keptUIDs[edge.To] {
-			edges = append(edges, edge)
+			out = append(out, edge)
 		}
 	}
+	return out
+}
 
-	flows := make([]model.Aggregate, 0)
-	for _, fl := range snap.Flows {
+func filterTopologyFlows(flows []model.Aggregate, p filterParams, byUID map[string]model.Entity, keptUIDs map[string]bool) []model.Aggregate {
+	out := make([]model.Aggregate, 0)
+	for _, fl := range flows {
 		_, fromKnown := byUID[fl.From]
 		_, toKnown := byUID[fl.To]
 		if (fromKnown && !keptUIDs[fl.From]) || (toKnown && !keptUIDs[fl.To]) {
 			continue
 		}
 		if keptUIDs[fl.From] || keptUIDs[fl.To] || (p.node != "" && fl.Flow.Node == p.node) {
-			flows = append(flows, fl)
+			out = append(out, fl)
 		}
 	}
+	return out
+}
 
-	agents := snap.Agents
+func filterTopologyAgents(agents []model.Agent, p filterParams) []model.Agent {
 	if p.node != "" {
-		agents = filterAgents(snap.Agents, p)
-	} else if agents == nil {
-		agents = []model.Agent{}
+		return filterAgents(agents, p)
 	}
-
-	return model.Snapshot{
-		Epoch:    snap.Epoch,
-		Sequence: snap.Sequence,
-		Entities: entities,
-		Edges:    edges,
-		Flows:    flows,
-		Agents:   agents,
+	if agents == nil {
+		return []model.Agent{}
 	}
+	return agents
 }
 
 func normalizeSnapshotSlices(snap model.Snapshot) model.Snapshot {
