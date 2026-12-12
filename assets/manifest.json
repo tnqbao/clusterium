@@ -1,0 +1,914 @@
+[
+  {
+    "id": "application",
+    "file": "application.glb",
+    "sheet": "01 Buildings",
+    "bounds_m": [
+      7.97,
+      5.685,
+      6.08
+    ],
+    "base_triangles": 1332,
+    "pivot": "bottom-center",
+    "exported_nodes": 112,
+    "bytes": 175352,
+    "exported_triangles": 1332
+  },
+  {
+    "id": "database",
+    "file": "database.glb",
+    "sheet": "01 Buildings",
+    "bounds_m": [
+      9.0,
+      5.48,
+      4.14
+    ],
+    "base_triangles": 1212,
+    "pivot": "bottom-center",
+    "exported_nodes": 94,
+    "bytes": 171584,
+    "exported_triangles": 1212
+  },
+  {
+    "id": "message-broker",
+    "file": "message-broker.glb",
+    "sheet": "01 Buildings",
+    "bounds_m": [
+      10.0,
+      6.2,
+      2.6
+    ],
+    "base_triangles": 1296,
+    "pivot": "bottom-center",
+    "exported_nodes": 109,
+    "bytes": 194100,
+    "exported_triangles": 1296
+  },
+  {
+    "id": "control-plane",
+    "file": "control-plane.glb",
+    "sheet": "01 Buildings",
+    "bounds_m": [
+      9.4,
+      8.075,
+      7.065
+    ],
+    "base_triangles": 2125,
+    "pivot": "bottom-center",
+    "exported_nodes": 133,
+    "bytes": 233512,
+    "exported_triangles": 2125
+  },
+  {
+    "id": "ingress-controller",
+    "file": "ingress-controller.glb",
+    "sheet": "01 Buildings",
+    "bounds_m": [
+      9.0,
+      4.675,
+      4.45
+    ],
+    "base_triangles": 204,
+    "pivot": "bottom-center",
+    "exported_nodes": 18,
+    "bytes": 27820,
+    "exported_triangles": 204
+  },
+  {
+    "id": "redis",
+    "file": "redis.glb",
+    "sheet": "01 Buildings",
+    "bounds_m": [
+      8.3,
+      5.36,
+      2.7
+    ],
+    "base_triangles": 120,
+    "pivot": "bottom-center",
+    "exported_nodes": 11,
+    "bytes": 16628,
+    "exported_triangles": 120
+  },
+  {
+    "id": "vehicle-box",
+    "file": "vehicle-box.glb",
+    "sheet": "02 Vehicles",
+    "bounds_m": [
+      2.144,
+      5.01,
+      2.11
+    ],
+    "base_triangles": 644,
+    "pivot": "bottom-center",
+    "exported_nodes": 36,
+    "bytes": 65876,
+    "exported_triangles": 644
+  },
+  {
+    "id": "vehicle-semi",
+    "file": "vehicle-semi.glb",
+    "sheet": "02 Vehicles",
+    "bounds_m": [
+      9.88,
+      11.947,
+      2.21
+    ],
+    "base_triangles": 1416,
+    "pivot": "bottom-center",
+    "exported_nodes": 91,
+    "bytes": 166972,
+    "exported_triangles": 1416
+  },
+  {
+    "id": "vehicle-van",
+    "file": "vehicle-van.glb",
+    "sheet": "02 Vehicles",
+    "bounds_m": [
+      1.896,
+      3.88,
+      1.591
+    ],
+    "base_triangles": 452,
+    "pivot": "bottom-center",
+    "exported_nodes": 20,
+    "bytes": 41992,
+    "exported_triangles": 452
+  },
+  {
+    "id": "vehicle-pickup",
+    "file": "vehicle-pickup.glb",
+    "sheet": "02 Vehicles",
+    "bounds_m": [
+      1.896,
+      3.68,
+      1.485
+    ],
+    "base_triangles": 524,
+    "pivot": "bottom-center",
+    "exported_nodes": 26,
+    "bytes": 50644,
+    "exported_triangles": 524
+  },
+  {
+    "id": "vehicle-car",
+    "file": "vehicle-car.glb",
+    "sheet": "02 Vehicles",
+    "bounds_m": [
+      1.772,
+      3.18,
+      1.022
+    ],
+    "base_triangles": 476,
+    "pivot": "bottom-center",
+    "exported_nodes": 22,
+    "bytes": 45328,
+    "exported_triangles": 476
+  },
+  {
+    "id": "vehicle-flat",
+    "file": "vehicle-flat.glb",
+    "sheet": "02 Vehicles",
+    "bounds_m": [
+      2.082,
+      4.48,
+      1.485
+    ],
+    "base_triangles": 692,
+    "pivot": "bottom-center",
+    "exported_nodes": 40,
+    "bytes": 72136,
+    "exported_triangles": 692
+  },
+  {
+    "id": "island-1",
+    "file": "island-1.glb",
+    "sheet": "03 Terrain",
+    "bounds_m": [
+      19.691,
+      16.47,
+      1.615
+    ],
+    "base_triangles": 188,
+    "pivot": "bottom-center",
+    "exported_nodes": 2,
+    "bytes": 12056,
+    "exported_triangles": 188
+  },
+  {
+    "id": "island-2",
+    "file": "island-2.glb",
+    "sheet": "03 Terrain",
+    "bounds_m": [
+      19.208,
+      30.783,
+      1.615
+    ],
+    "base_triangles": 188,
+    "pivot": "bottom-center",
+    "exported_nodes": 2,
+    "bytes": 12048,
+    "exported_triangles": 188
+  },
+  {
+    "id": "island-3",
+    "file": "island-3.glb",
+    "sheet": "03 Terrain",
+    "bounds_m": [
+      20.264,
+      31.391,
+      1.615
+    ],
+    "base_triangles": 188,
+    "pivot": "bottom-center",
+    "exported_nodes": 2,
+    "bytes": 11952,
+    "exported_triangles": 188
+  },
+  {
+    "id": "island-4",
+    "file": "island-4.glb",
+    "sheet": "03 Terrain",
+    "bounds_m": [
+      20.181,
+      18.633,
+      1.615
+    ],
+    "base_triangles": 188,
+    "pivot": "bottom-center",
+    "exported_nodes": 2,
+    "bytes": 12044,
+    "exported_triangles": 188
+  },
+  {
+    "id": "tree",
+    "file": "tree.glb",
+    "sheet": "04 Environment and Port",
+    "bounds_m": [
+      1.367,
+      1.336,
+      2.25
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 8,
+    "exported_triangles": 200,
+    "bytes": 21388
+  },
+  {
+    "id": "street-lamp",
+    "file": "street-lamp.glb",
+    "sheet": "04 Environment and Port",
+    "bounds_m": [
+      0.288,
+      0.673,
+      2.74
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 4,
+    "exported_triangles": 68,
+    "bytes": 7768
+  },
+  {
+    "id": "road-marking",
+    "file": "road-marking.glb",
+    "sheet": "04 Environment and Port",
+    "bounds_m": [
+      0.85,
+      0.06,
+      0.015
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 2,
+    "exported_triangles": 12,
+    "bytes": 2336
+  },
+  {
+    "id": "crosswalk-marking",
+    "file": "crosswalk-marking.glb",
+    "sheet": "04 Environment and Port",
+    "bounds_m": [
+      0.37,
+      0.686,
+      0.025
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 2,
+    "exported_triangles": 12,
+    "bytes": 2416
+  },
+  {
+    "id": "curb",
+    "file": "curb.glb",
+    "sheet": "04 Environment and Port",
+    "bounds_m": [
+      2.093,
+      9.317,
+      0.176
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 2,
+    "exported_triangles": 12,
+    "bytes": 1932
+  },
+  {
+    "id": "shipping-container",
+    "file": "shipping-container.glb",
+    "sheet": "04 Environment and Port",
+    "bounds_m": [
+      2.6,
+      2.06,
+      1.5
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 16,
+    "exported_triangles": 180,
+    "bytes": 23376
+  },
+  {
+    "id": "cargo-ship",
+    "file": "cargo-ship.glb",
+    "sheet": "04 Environment and Port",
+    "bounds_m": [
+      5.1,
+      12.298,
+      1.88
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 48,
+    "exported_triangles": 564,
+    "bytes": 68000
+  },
+  {
+    "id": "port-equipment",
+    "file": "port-equipment.glb",
+    "sheet": "04 Environment and Port",
+    "bounds_m": [
+      11.2,
+      19.0,
+      7.24
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 128,
+    "exported_triangles": 1832,
+    "bytes": 206240
+  },
+  {
+    "id": "object-storage",
+    "file": "object-storage.glb",
+    "sheet": "05 Additional services",
+    "category": "object-storage",
+    "description": "Container archive and object depot",
+    "bounds_m": [
+      10.0,
+      7.0,
+      3.325
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 9,
+    "exported_triangles": 948,
+    "bytes": 57912
+  },
+  {
+    "id": "search-engine",
+    "file": "search-engine.glb",
+    "sheet": "05 Additional services",
+    "category": "search-engine",
+    "description": "Indexed archive with accessible shelf aisles",
+    "bounds_m": [
+      9.2,
+      7.0,
+      3.805
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 9,
+    "exported_triangles": 1764,
+    "bytes": 102496
+  },
+  {
+    "id": "background-worker",
+    "file": "background-worker.glb",
+    "sheet": "05 Additional services",
+    "category": "application",
+    "description": "Optional industrial application architecture for asynchronous processing",
+    "bounds_m": [
+      10.0,
+      7.0,
+      4.6
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 10,
+    "exported_triangles": 444,
+    "bytes": 31092
+  },
+  {
+    "id": "external-system",
+    "file": "external-system.glb",
+    "sheet": "05 Additional services",
+    "category": "external-system",
+    "description": "Remote service campus with communications equipment",
+    "bounds_m": [
+      9.0,
+      7.0,
+      4.485
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 9,
+    "exported_triangles": 796,
+    "bytes": 49792
+  },
+  {
+    "id": "application-compact",
+    "file": "application-compact.glb",
+    "sheet": "06 Application variants and civic HQ",
+    "category": "application",
+    "description": "Generic reusable application architecture",
+    "bounds_m": [
+      5.6,
+      4.9,
+      2.855
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 7,
+    "exported_triangles": 432,
+    "bytes": 28636
+  },
+  {
+    "id": "application-tower",
+    "file": "application-tower.glb",
+    "sheet": "06 Application variants and civic HQ",
+    "category": "application",
+    "description": "Generic reusable application architecture",
+    "bounds_m": [
+      5.9,
+      5.9,
+      7.605
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 7,
+    "exported_triangles": 1332,
+    "bytes": 77244
+  },
+  {
+    "id": "application-lowrise",
+    "file": "application-lowrise.glb",
+    "sheet": "06 Application variants and civic HQ",
+    "category": "application",
+    "description": "Generic reusable application architecture",
+    "bounds_m": [
+      9.5,
+      5.7,
+      2.855
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 8,
+    "exported_triangles": 660,
+    "bytes": 41888
+  },
+  {
+    "id": "application-campus",
+    "file": "application-campus.glb",
+    "sheet": "06 Application variants and civic HQ",
+    "category": "application",
+    "description": "Courtyard application campus",
+    "bounds_m": [
+      10.0,
+      8.0,
+      4.755
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 9,
+    "exported_triangles": 1524,
+    "bytes": 89164
+  },
+  {
+    "id": "control-plane-civic",
+    "file": "control-plane-civic.glb",
+    "sheet": "06 Application variants and civic HQ",
+    "category": "control-plane",
+    "description": "Civic town hall with command annex and clock tower; four tagged control-plane components",
+    "bounds_m": [
+      11.5,
+      9.2,
+      7.89
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 21,
+    "exported_triangles": 1118,
+    "bytes": 73496
+  },
+  {
+    "id": "kube-apiserver",
+    "file": "kube-apiserver.glb",
+    "sheet": "07 Kubernetes infrastructure",
+    "category": "infrastructure",
+    "description": "Control plane API endpoint",
+    "bounds_m": [
+      5.2,
+      4.6,
+      3.575
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 7,
+    "exported_triangles": 148,
+    "bytes": 13020
+  },
+  {
+    "id": "kube-scheduler",
+    "file": "kube-scheduler.glb",
+    "sheet": "07 Kubernetes infrastructure",
+    "category": "infrastructure",
+    "description": "Pod scheduling decisions",
+    "bounds_m": [
+      5.2,
+      4.6,
+      2.61
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 7,
+    "exported_triangles": 156,
+    "bytes": 13648
+  },
+  {
+    "id": "kube-controller-manager",
+    "file": "kube-controller-manager.glb",
+    "sheet": "07 Kubernetes infrastructure",
+    "category": "infrastructure",
+    "description": "Reconciliation control loops",
+    "bounds_m": [
+      5.2,
+      4.6,
+      3.19
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 7,
+    "exported_triangles": 188,
+    "bytes": 15124
+  },
+  {
+    "id": "etcd",
+    "file": "etcd.glb",
+    "sheet": "07 Kubernetes infrastructure",
+    "category": "infrastructure",
+    "description": "Persistent cluster state archive",
+    "bounds_m": [
+      5.2,
+      4.6,
+      2.875
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 7,
+    "exported_triangles": 252,
+    "bytes": 18652
+  },
+  {
+    "id": "kubelet",
+    "file": "kubelet.glb",
+    "sheet": "07 Kubernetes infrastructure",
+    "category": "infrastructure",
+    "description": "Node agent reconciles assigned Pods",
+    "bounds_m": [
+      5.2,
+      4.6,
+      3.575
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 7,
+    "exported_triangles": 148,
+    "bytes": 12916
+  },
+  {
+    "id": "kube-proxy",
+    "file": "kube-proxy.glb",
+    "sheet": "07 Kubernetes infrastructure",
+    "category": "infrastructure",
+    "description": "Node Service forwarding rules",
+    "bounds_m": [
+      5.2,
+      4.6,
+      3.19
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 7,
+    "exported_triangles": 188,
+    "bytes": 14936
+  },
+  {
+    "id": "cargo-ship-v2",
+    "file": "cargo-ship-v2.glb",
+    "sheet": "07 Kubernetes infrastructure",
+    "category": "external-traffic",
+    "description": "Closed cargo ship hull and integrated deck cargo",
+    "bounds_m": [
+      4.25,
+      11.564,
+      3.37
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 9,
+    "exported_triangles": 348,
+    "bytes": 24960
+  },
+  {
+    "id": "port-quay-v2",
+    "file": "port-quay-v2.glb",
+    "sheet": "07 Kubernetes infrastructure",
+    "category": "external-traffic",
+    "description": "Single quay with two gantry cranes, no embedded vessel",
+    "bounds_m": [
+      5.815,
+      11.6,
+      4.15
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 5,
+    "exported_triangles": 228,
+    "bytes": 16300
+  },
+  {
+    "id": "kubelet-depot",
+    "file": "kubelet-depot.glb",
+    "sheet": "08 Infrastructure functional designs",
+    "category": "infrastructure",
+    "description": "Node operations and workload lifecycle maintenance depot",
+    "bounds_m": [
+      8.0,
+      6.8,
+      3.19
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 10,
+    "exported_triangles": 508,
+    "bytes": 35124
+  },
+  {
+    "id": "kube-proxy-switchyard",
+    "file": "kube-proxy-switchyard.glb",
+    "sheet": "08 Infrastructure functional designs",
+    "category": "infrastructure",
+    "description": "Network forwarding rules visualized as a traffic switchyard",
+    "bounds_m": [
+      7.8,
+      6.2,
+      3.52
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 10,
+    "exported_triangles": 352,
+    "bytes": 26676
+  },
+  {
+    "id": "kube-scheduler-planning",
+    "file": "kube-scheduler-planning.glb",
+    "sheet": "08 Infrastructure functional designs",
+    "category": "infrastructure",
+    "description": "Open civic planning pavilion with placement map and scheduling consoles",
+    "bounds_m": [
+      7.4,
+      6.0,
+      3.12
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 8,
+    "exported_triangles": 240,
+    "bytes": 18988
+  },
+  {
+    "id": "kube-controller-operations",
+    "file": "kube-controller-operations.glb",
+    "sheet": "08 Infrastructure functional designs",
+    "category": "infrastructure",
+    "description": "Operations room with multiple reconciliation control desks",
+    "bounds_m": [
+      8.0,
+      6.3,
+      3.3
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 9,
+    "exported_triangles": 276,
+    "bytes": 22348
+  },
+  {
+    "id": "etcd-vault",
+    "file": "etcd-vault.glb",
+    "sheet": "08 Infrastructure functional designs",
+    "category": "infrastructure",
+    "description": "Secure cluster state archive with vault and server cabinets",
+    "bounds_m": [
+      7.4,
+      6.4,
+      3.3
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 7,
+    "exported_triangles": 348,
+    "bytes": 23736
+  },
+  {
+    "id": "external-lb-terminal",
+    "file": "external-lb-terminal.glb",
+    "sheet": "08 Infrastructure functional designs",
+    "category": "external-traffic",
+    "description": "External entry and load balancer terminal, distinct from in-cluster ingress",
+    "bounds_m": [
+      9.0,
+      7.0,
+      3.15
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 10,
+    "exported_triangles": 216,
+    "bytes": 19052
+  },
+  {
+    "id": "control-plane-dome",
+    "file": "control-plane-dome.glb",
+    "sheet": "09 Civic and industrial city",
+    "category": "control-plane",
+    "description": "Classical civic headquarters with patinated copper dome, colonnade and limestone facade",
+    "bounds_m": [
+      15.0,
+      10.0,
+      8.575
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 7,
+    "exported_triangles": 2314,
+    "bytes": 124208
+  },
+  {
+    "id": "application-urban-small",
+    "file": "application-urban-small.glb",
+    "sheet": "09 Civic and industrial city",
+    "category": "application",
+    "description": "Urban application office, warm masonry and inset window rhythm",
+    "bounds_m": [
+      7.0,
+      6.1,
+      4.185
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 9,
+    "exported_triangles": 1164,
+    "bytes": 70168
+  },
+  {
+    "id": "application-urban-tower",
+    "file": "application-urban-tower.glb",
+    "sheet": "09 Civic and industrial city",
+    "category": "application",
+    "description": "Urban application office, warm masonry and inset window rhythm",
+    "bounds_m": [
+      6.9,
+      6.6,
+      7.865
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 8,
+    "exported_triangles": 2532,
+    "bytes": 143252
+  },
+  {
+    "id": "application-industrial",
+    "file": "application-industrial.glb",
+    "sheet": "09 Civic and industrial city",
+    "category": "application",
+    "description": "Generic industrial application variant with sawtooth workshop and masonry office",
+    "bounds_m": [
+      9.0,
+      7.0,
+      3.5
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 8,
+    "exported_triangles": 420,
+    "bytes": 28840
+  },
+  {
+    "id": "harbor-logistics-warehouse",
+    "file": "harbor-logistics-warehouse.glb",
+    "sheet": "09 Civic and industrial city",
+    "category": "environment",
+    "description": "Harbor cargo sorting and truck transfer shed, decorative",
+    "bounds_m": [
+      11.0,
+      7.8,
+      4.0
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 9,
+    "exported_triangles": 452,
+    "bytes": 31448
+  },
+  {
+    "id": "harbor-container-yard",
+    "file": "harbor-container-yard.glb",
+    "sheet": "09 Civic and industrial city",
+    "category": "environment",
+    "description": "Compact cargo staging yard",
+    "bounds_m": [
+      9.0,
+      7.0,
+      1.67
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 8,
+    "exported_triangles": 888,
+    "bytes": 54284
+  },
+  {
+    "id": "ingress-dispatch-center",
+    "file": "ingress-dispatch-center.glb",
+    "sheet": "10 Network infrastructure",
+    "category": "ingress",
+    "description": "L7 application ingress dispatch center, route desks and shared canopy; not an external load balancer",
+    "bounds_m": [
+      8.6,
+      6.6,
+      3.7
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 10,
+    "exported_triangles": 612,
+    "bytes": 40536
+  },
+  {
+    "id": "kube-proxy-utility",
+    "file": "kube-proxy-utility.glb",
+    "sheet": "10 Network infrastructure",
+    "category": "infrastructure",
+    "description": "Compact node network utility compound with forwarding-rule switching cabinets; off the business vehicle path",
+    "bounds_m": [
+      5.6,
+      4.8,
+      2.435
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 11,
+    "exported_triangles": 628,
+    "bytes": 41808
+  },
+  {
+    "id": "container-runtime-workshop",
+    "file": "container-runtime-workshop.glb",
+    "sheet": "11 Kubernetes runtime and DNS",
+    "category": "infrastructure",
+    "description": "Node container runtime represented by container assembly bays",
+    "bounds_m": [
+      7.8,
+      6.2,
+      2.8
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 8,
+    "exported_triangles": 456,
+    "bytes": 30940
+  },
+  {
+    "id": "coredns-directory",
+    "file": "coredns-directory.glb",
+    "sheet": "11 Kubernetes runtime and DNS",
+    "category": "system-workload",
+    "description": "Cluster DNS directory service, represented as a schedulable workload",
+    "bounds_m": [
+      6.8,
+      5.7,
+      4.425
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 8,
+    "exported_triangles": 304,
+    "bytes": 22232
+  },
+  {
+    "id": "object-storage-animated",
+    "file": "object-storage-animated.glb",
+    "sheet": "12 Animated logistics",
+    "category": "object-storage",
+    "description": "Container yard with separately tagged moving gantry hoist, cable, hook and cargo",
+    "bounds_m": [
+      10.0,
+      8.0,
+      4.3
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 15,
+    "exported_triangles": 1104,
+    "bytes": 70172
+  },
+  {
+    "id": "container-runtime-animated",
+    "file": "container-runtime-animated.glb",
+    "sheet": "12 Animated logistics",
+    "category": "infrastructure",
+    "description": "Runtime assembly workshop with separately tagged movable container and crane",
+    "bounds_m": [
+      7.8,
+      6.2,
+      3.065
+    ],
+    "pivot": "bottom-center",
+    "exported_nodes": 13,
+    "exported_triangles": 468,
+    "bytes": 34576
+  }
+]
