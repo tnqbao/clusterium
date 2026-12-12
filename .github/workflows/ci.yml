@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - master
+      - develop
+  pull_request:
+    branches:
+      - master
+      - develop
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Format, Vet, Build, Race, Images, and Helm
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+
+      - name: Check Go formatting
+        run: make fmt
+
+      - name: Run go vet
+        run: make vet
+
+      - name: Build static binaries
+        run: make build
+
+      - name: Run unit tests with race detector
+        run: make race
+
+      - name: Build OCI runtime image layouts
+        run: make images
+
+      - name: Lint and template Helm chart
+        run: make helm
