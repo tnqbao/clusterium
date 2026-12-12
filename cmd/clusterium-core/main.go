@@ -19,6 +19,7 @@ import (
 
 	v1 "github.com/tnqbao/clusterium/api/proto/v1"
 	"github.com/tnqbao/clusterium/assets"
+	"github.com/tnqbao/clusterium/frontend"
 	"github.com/tnqbao/clusterium/internal/auth"
 	"github.com/tnqbao/clusterium/internal/classification"
 	discengine "github.com/tnqbao/clusterium/internal/discovery"
@@ -201,9 +202,13 @@ func listenCoreServers(
 	extraMetrics := func() string {
 		return formatExtraMetrics(engine, store, ingestSrv, aggDurationNanos)
 	}
-	apiSrv := httpapi.New(store, engine.Status, assets.Manifest(), extraMetrics, cfg.BatchInterval)
+	staticFS, err := frontend.DistFS()
+	if err != nil {
+		closeListeners(servers.grpcLis)
+		return nil, nil, fmt.Errorf("load embedded frontend: %w", err)
+	}
+	apiSrv := httpapi.NewWithStaticFS(store, engine.Status, assets.Manifest(), extraMetrics, cfg.BatchInterval, staticFS)
 
-	var err error
 	servers.httpLis, err = net.Listen("tcp", cfg.HTTPAddr)
 	if err != nil {
 		closeListeners(servers.grpcLis)

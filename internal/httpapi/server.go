@@ -1,9 +1,14 @@
 package httpapi
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
+	"io/fs"
+	"mime"
 	"net/http"
+	"path"
 	"runtime"
 	"sort"
 	"strings"
@@ -37,6 +42,7 @@ type Server struct {
 	manifest     []byte
 	extraMetrics func() string
 	interval     time.Duration
+	staticFS     fs.FS
 	mux          *http.ServeMux
 
 	wsSubscribers atomic.Int64
@@ -52,6 +58,11 @@ type Server struct {
 
 // New constructs a Server implementing http.Handler.
 func New(store Store, status func() map[string]bool, manifest []byte, extraMetrics func() string, interval time.Duration) *Server {
+	return NewWithStaticFS(store, status, manifest, extraMetrics, interval, nil)
+}
+
+// NewWithStaticFS constructs a Server implementing http.Handler with optional static frontend serving.
+func NewWithStaticFS(store Store, status func() map[string]bool, manifest []byte, extraMetrics func() string, interval time.Duration, staticFS fs.FS) *Server {
 	if interval <= 0 {
 		interval = defaultInterval
 	}
@@ -64,6 +75,7 @@ func New(store Store, status func() map[string]bool, manifest []byte, extraMetri
 		manifest:       manifestCopy,
 		extraMetrics:   extraMetrics,
 		interval:       interval,
+		staticFS:       staticFS,
 		mux:            http.NewServeMux(),
 		maxSubscribers: defaultMaxSubscribers,
 		sendBuffer:     defaultSendBuffer,
@@ -97,6 +109,11 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/capabilities", s.handleCapabilities)
 	s.mux.HandleFunc("GET /api/v1/assets/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /api/v1/stream", s.handleStream)
+	s.mux.HandleFunc("/api", http.NotFound)
+	s.mux.HandleFunc("/api/", http.NotFound)
+	if s.staticFS != nil {
+		s.mux.HandleFunc("/", s.handleStatic)
+	}
 }
 
 // StatusResponse represents health or readiness status.
@@ -379,4 +396,137 @@ func writeGauge(b *strings.Builder, name, help string, val float64) {
 
 func writeCounter(b *strings.Builder, name, help string, val float64) {
 	fmt.Fprintf(b, "# HELP %s %s\n# TYPE %s counter\n%s %g\n", name, help, name, name, val)
+}
+
+func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+		return
+	}
+	if strings.ContainsRune(r.URL.Path, '\\') {
+		http.NotFound(w, r)
+		return
+	}
+	clean := path.Clean("/" + r.URL.Path)
+	if isReservedPath(clean) {
+		http.NotFound(w, r)
+		return
+	}
+	rel := strings.TrimPrefix(clean, "/")
+	if hasDotSegment(rel) {
+		http.NotFound(w, r)
+		return
+	}
+
+	targetPath, file, info, ok := resolveStaticFile(s.staticFS, rel)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	defer func() { _ = file.Close() }()
+
+	rs, ok := file.(io.ReadSeeker)
+	if !ok {
+		data, err := io.ReadAll(file)
+		if err != nil {
+			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+			return
+		}
+		rs = bytes.NewReader(data)
+	}
+
+	w.Header().Set("Content-Type", staticContentType(targetPath))
+	w.Header().Set("Cache-Control", staticCacheControl(targetPath))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	http.ServeContent(w, r, targetPath, info.ModTime(), rs)
+}
+
+func isReservedPath(cleanPath string) bool {
+	for _, prefix := range []string{"/api", "/metrics", "/healthz", "/readyz"} {
+		if cleanPath == prefix || strings.HasPrefix(cleanPath, prefix+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func hasDotSegment(rel string) bool {
+	if rel == "" {
+		return false
+	}
+	for _, seg := range strings.Split(rel, "/") {
+		if strings.HasPrefix(seg, ".") {
+			return true
+		}
+	}
+	return false
+}
+
+func resolveStaticFile(staticFS fs.FS, rel string) (string, fs.File, fs.FileInfo, bool) {
+	if rel == "" {
+		return openRegularFile(staticFS, "index.html")
+	}
+	info, err := fs.Stat(staticFS, rel)
+	if err == nil {
+		if !info.IsDir() {
+			return openRegularFile(staticFS, rel)
+		}
+		return openRegularFile(staticFS, path.Join(rel, "index.html"))
+	}
+	if path.Ext(rel) == "" {
+		return openRegularFile(staticFS, rel+".html")
+	}
+	return "", nil, nil, false
+}
+
+func openRegularFile(staticFS fs.FS, target string) (string, fs.File, fs.FileInfo, bool) {
+	f, err := staticFS.Open(target)
+	if err != nil {
+		return "", nil, nil, false
+	}
+	info, err := f.Stat()
+	if err != nil || info.IsDir() {
+		_ = f.Close()
+		return "", nil, nil, false
+	}
+	return target, f, info, true
+}
+
+func staticCacheControl(targetPath string) string {
+	if strings.HasPrefix(targetPath, "_next/static/") {
+		return "public, max-age=31536000, immutable"
+	}
+	return "no-cache"
+}
+
+var staticMIMETypes = map[string]string{
+	".html":  "text/html; charset=utf-8",
+	".htm":   "text/html; charset=utf-8",
+	".js":    "application/javascript; charset=utf-8",
+	".mjs":   "application/javascript; charset=utf-8",
+	".css":   "text/css; charset=utf-8",
+	".json":  "application/json; charset=utf-8",
+	".map":   "application/json; charset=utf-8",
+	".svg":   "image/svg+xml",
+	".png":   "image/png",
+	".jpg":   "image/jpeg",
+	".jpeg":  "image/jpeg",
+	".webp":  "image/webp",
+	".ico":   "image/x-icon",
+	".woff2": "font/woff2",
+	".woff":  "font/woff",
+	".glb":   "model/gltf-binary",
+	".gltf":  "model/gltf+json",
+	".txt":   "text/plain; charset=utf-8",
+}
+
+func staticContentType(targetPath string) string {
+	ext := strings.ToLower(path.Ext(targetPath))
+	if ct, ok := staticMIMETypes[ext]; ok {
+		return ct
+	}
+	if ct := mime.TypeByExtension(ext); ct != "" {
+		return ct
+	}
+	return "application/octet-stream"
 }
