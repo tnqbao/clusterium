@@ -492,3 +492,39 @@ func TestFailureReason_ClassificationsAndUnwrap(t *testing.T) {
 		}
 	})
 }
+
+func TestVerify_JWKSAcceptHeader(t *testing.T) {
+	now := time.Date(2026, 12, 13, 2, 0, 0, 0, time.UTC)
+	priv := mustGenerateKey(t)
+	const kid = "key-1"
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Accept"); got != "application/json" {
+			w.WriteHeader(http.StatusNotAcceptable)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"issuer": "https://kubernetes.default.svc",
+		})
+	})
+	mux.HandleFunc("/openid/v1/jwks", func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Accept"); got != "application/jwk-set+json, application/json" {
+			w.WriteHeader(http.StatusNotAcceptable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/jwk-set+json")
+		_ = json.NewEncoder(w).Encode(jwkSet{Keys: []jwkKey{jwkFromPublicKey(kid, &priv.PublicKey)}})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	v := New(srv.Client(), srv.URL, "clusterium-system", "clusterium-agent", func(uid, node, sa string) bool {
+		return uid == "pod-uid-1" && node == "node-1" && sa == "clusterium-agent"
+	})
+	v.now = func() time.Time { return now }
+
+	if err := v.Verify(context.Background(), signToken(t, priv, kid, validClaims(now)), "node-1", "pod-uid-1"); err != nil {
+		t.Fatalf("Verify failed: %v", err)
+	}
+}

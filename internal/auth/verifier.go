@@ -284,7 +284,7 @@ func (v *Verifier) fetchMetadata(ctx context.Context) (string, map[string]*rsa.P
 	}
 
 	var cfg oidcConfig
-	if err := v.fetchJSON(ctx, endpointURL(baseURL, "/.well-known/openid-configuration"), "metadata_oidc_http", &cfg); err != nil {
+	if err := v.fetchJSON(ctx, endpointURL(baseURL, "/.well-known/openid-configuration"), "application/json", "metadata_oidc_http", &cfg); err != nil {
 		return "", nil, err
 	}
 	if cfg.Issuer == "" {
@@ -292,7 +292,7 @@ func (v *Verifier) fetchMetadata(ctx context.Context) (string, map[string]*rsa.P
 	}
 
 	var jwks jwkSet
-	if err := v.fetchJSON(ctx, endpointURL(baseURL, "/openid/v1/jwks"), "metadata_jwks_http", &jwks); err != nil {
+	if err := v.fetchJSON(ctx, endpointURL(baseURL, "/openid/v1/jwks"), "application/jwk-set+json, application/json", "metadata_jwks_http", &jwks); err != nil {
 		return "", nil, err
 	}
 
@@ -350,7 +350,7 @@ func isEligibleRS256JWK(k jwkKey) bool {
 	return k.Alg == "" || k.Alg == jwt.SigningMethodRS256.Alg()
 }
 
-func (v *Verifier) fetchJSON(ctx context.Context, targetURL, httpReasonPrefix string, dst any) error {
+func (v *Verifier) fetchJSON(ctx context.Context, targetURL, accept, httpReasonPrefix string, dst any) error {
 	reqCtx, cancel := context.WithTimeout(ctx, httpTimeout)
 	defer cancel()
 
@@ -358,7 +358,7 @@ func (v *Verifier) fetchJSON(ctx context.Context, targetURL, httpReasonPrefix st
 	if err != nil {
 		return withReason("metadata_request", fmt.Errorf("auth: build request: %w", err))
 	}
-	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Accept", accept)
 
 	resp, err := v.client.Do(req)
 	if err != nil {
