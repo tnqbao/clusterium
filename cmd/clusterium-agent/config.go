@@ -35,99 +35,82 @@ type Config struct {
 func loadConfig(getenv func(string) string) (Config, error) {
 	var errs []error
 
-	httpAddr := strings.TrimSpace(getenv("HTTP_ADDR"))
-	if httpAddr == "" {
-		httpAddr = defaultHTTPAddr
-	} else if err := validateListenAddr(httpAddr); err != nil {
-		errs = append(errs, fmt.Errorf("HTTP_ADDR: %w", err))
-	}
-
-	coreAddr := strings.TrimSpace(getenv("CORE_ADDR"))
-	if coreAddr == "" {
-		errs = append(errs, errors.New("CORE_ADDR is required"))
-	} else if err := validateDialAddr(coreAddr); err != nil {
-		errs = append(errs, fmt.Errorf("CORE_ADDR: %w", err))
-	}
-
-	caFile := strings.TrimSpace(getenv("CA_FILE"))
-	if caFile == "" {
-		errs = append(errs, errors.New("CA_FILE is required"))
-	}
-
-	tokenFile := strings.TrimSpace(getenv("TOKEN_FILE"))
-	if tokenFile == "" {
-		errs = append(errs, errors.New("TOKEN_FILE is required"))
-	}
-
-	podUID := strings.TrimSpace(getenv("POD_UID"))
-	if podUID == "" {
-		errs = append(errs, errors.New("POD_UID is required"))
-	}
-
-	nodeName := strings.TrimSpace(getenv("NODE_NAME"))
-	if nodeName == "" {
-		errs = append(errs, errors.New("NODE_NAME is required"))
-	}
-
-	cgroupRoot := strings.TrimSpace(getenv("CGROUP_ROOT"))
-	if cgroupRoot == "" {
-		cgroupRoot = defaultCgroupRoot
-	}
-
-	sampleEvery := defaultSampleEvery
-	if raw := strings.TrimSpace(getenv("SAMPLE_EVERY")); raw != "" {
-		v, err := strconv.ParseUint(raw, 10, 32)
-		if err != nil || v == 0 {
-			errs = append(errs, fmt.Errorf("SAMPLE_EVERY must be a positive integer >= 1, got %q", raw))
-		} else {
-			sampleEvery = uint32(v)
-		}
-	}
-
-	batchInterval := defaultBatchInterval
-	if raw := strings.TrimSpace(getenv("BATCH_INTERVAL")); raw != "" {
-		d, err := time.ParseDuration(raw)
-		if err != nil || d <= 0 {
-			errs = append(errs, fmt.Errorf("BATCH_INTERVAL must be a positive duration, got %q", raw))
-		} else {
-			batchInterval = d
-		}
-	}
-
-	maxKeys := defaultMaxKeys
-	if raw := strings.TrimSpace(getenv("MAX_KEYS")); raw != "" {
-		v, err := strconv.Atoi(raw)
-		if err != nil || v <= 0 {
-			errs = append(errs, fmt.Errorf("MAX_KEYS must be a positive integer, got %q", raw))
-		} else {
-			maxKeys = v
-		}
-	}
-
-	pprofAddr := strings.TrimSpace(getenv("PPROF_ADDR"))
-	if pprofAddr != "" {
-		if err := validateLoopbackAddr(pprofAddr); err != nil {
-			errs = append(errs, fmt.Errorf("PPROF_ADDR: %w", err))
-		}
+	cfg := Config{
+		HTTPAddr:      optionalEnv(getenv, "HTTP_ADDR", defaultHTTPAddr, validateListenAddr, &errs),
+		CoreAddr:      requiredEnv(getenv, "CORE_ADDR", validateDialAddr, &errs),
+		CAFile:        requireEnv(getenv, "CA_FILE", &errs),
+		TokenFile:     requireEnv(getenv, "TOKEN_FILE", &errs),
+		PodUID:        requireEnv(getenv, "POD_UID", &errs),
+		NodeName:      requireEnv(getenv, "NODE_NAME", &errs),
+		CgroupRoot:    optionalEnv(getenv, "CGROUP_ROOT", defaultCgroupRoot, nil, &errs),
+		SampleEvery:   parsePositiveSetting(getenv, "SAMPLE_EVERY", defaultSampleEvery, parseUint32, "a positive integer >= 1", &errs),
+		BatchInterval: parsePositiveSetting(getenv, "BATCH_INTERVAL", defaultBatchInterval, time.ParseDuration, "a positive duration", &errs),
+		MaxKeys:       parsePositiveSetting(getenv, "MAX_KEYS", defaultMaxKeys, strconv.Atoi, "a positive integer", &errs),
+		PprofAddr:     optionalEnv(getenv, "PPROF_ADDR", "", validateLoopbackAddr, &errs),
 	}
 
 	if len(errs) > 0 {
 		return Config{}, errors.Join(errs...)
 	}
 
-	return Config{
-		HTTPAddr:      httpAddr,
-		CoreAddr:      coreAddr,
-		CAFile:        caFile,
-		TokenFile:     tokenFile,
-		PodUID:        podUID,
-		NodeName:      nodeName,
-		CgroupRoot:    cgroupRoot,
-		SampleEvery:   sampleEvery,
-		BatchInterval: batchInterval,
-		MaxKeys:       maxKeys,
-		PprofAddr:     pprofAddr,
-	}, nil
+	return cfg, nil
+}
+
+func requireEnv(getenv func(string) string, name string, errs *[]error) string {
+	val := strings.TrimSpace(getenv(name))
+	if val == "" {
+		*errs = append(*errs, fmt.Errorf("%s is required", name))
+	}
+	return val
+}
+
+func requiredEnv(getenv func(string) string, name string, validate func(string) error, errs *[]error) string {
+	val := requireEnv(getenv, name, errs)
+	if val == "" || validate == nil {
+		return val
+	}
+	if err := validate(val); err != nil {
+		*errs = append(*errs, fmt.Errorf("%s: %w", name, err))
+	}
+	return val
+}
+
+func optionalEnv(getenv func(string) string, name, fallback string, validate func(string) error, errs *[]error) string {
+	val := strings.TrimSpace(getenv(name))
+	if val == "" {
+		return fallback
+	}
+	if validate != nil {
+		if err := validate(val); err != nil {
+			*errs = append(*errs, fmt.Errorf("%s: %w", name, err))
+		}
+	}
+	return val
+}
+
+func parsePositiveSetting[T ~int | ~uint32 | ~int64](
+	getenv func(string) string,
+	name string,
+	fallback T,
+	parse func(string) (T, error),
+	label string,
+	errs *[]error,
+) T {
+	raw := strings.TrimSpace(getenv(name))
+	if raw == "" {
+		return fallback
+	}
+	v, err := parse(raw)
+	if err != nil || v <= 0 {
+		*errs = append(*errs, fmt.Errorf("%s must be %s, got %q", name, label, raw))
+		return fallback
+	}
+	return v
+}
+
+func parseUint32(s string) (uint32, error) {
+	v, err := strconv.ParseUint(s, 10, 32)
+	return uint32(v), err
 }
 
 func validateListenAddr(addr string) error {

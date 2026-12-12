@@ -56,51 +56,151 @@ func readDropCounter(m *ebpf.Map) (uint64, bool) {
 	return total, true
 }
 
-func runPlatform(ctx context.Context, root string, sample uint32, emit func(Packet), lost func(uint64), ready func(string)) error {
-	if root == "" {
-		root = defaultCgroupRoot
+type captureSession struct {
+	objs      captureObjects
+	lnk       link.Link
+	rd        *ringbuf.Reader
+	sample    uint32
+	hasBTF    bool
+	closeOnce sync.Once
+}
+
+func (s *captureSession) closeReader() {
+	if s != nil && s.rd != nil {
+		_ = s.rd.Close()
 	}
+}
+
+func (s *captureSession) close() {
+	if s == nil {
+		return
+	}
+	s.closeOnce.Do(func() {
+		s.closeReader()
+		if s.lnk != nil {
+			_ = s.lnk.Close()
+		}
+		_ = s.objs.Close()
+	})
+}
+
+func openCaptureSession(root string, sample uint32) (*captureSession, error) {
 	if err := detectCgroupV2(root); err != nil {
-		return err
+		return nil, err
 	}
 	hasBTF, err := probeKernelFeatures()
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	var objs captureObjects
-	if err := loadCaptureObjects(&objs, nil); err != nil {
-		return fmt.Errorf("capture: load eBPF objects: %w", err)
+	sess := &captureSession{
+		sample: sample,
+		hasBTF: hasBTF,
 	}
-	defer objs.Close()
+	if sess.sample == 0 {
+		sess.sample = 1
+	}
 
-	sampleVal := sample
-	if sampleVal == 0 {
-		sampleVal = 1
+	if err := loadCaptureObjects(&sess.objs, nil); err != nil {
+		return nil, fmt.Errorf("capture: load eBPF objects: %w", err)
 	}
+
+	cleanup := true
+	defer func() {
+		if cleanup {
+			sess.close()
+		}
+	}()
+
 	var cfgKey uint32
-	if err := objs.ConfigMap.Update(cfgKey, sampleVal, ebpf.UpdateAny); err != nil {
-		return fmt.Errorf("capture: configure sample rate: %w", err)
+	if err := sess.objs.ConfigMap.Update(cfgKey, sess.sample, ebpf.UpdateAny); err != nil {
+		return nil, fmt.Errorf("capture: configure sample rate: %w", err)
 	}
 
 	lnk, err := link.AttachCgroup(link.CgroupOptions{
 		Path:    root,
 		Attach:  ebpf.AttachCGroupInetEgress,
-		Program: objs.CgroupSkbEgress,
+		Program: sess.objs.CgroupSkbEgress,
 	})
 	if err != nil {
-		return fmt.Errorf("capture: attach cgroup_skb/egress at %q: %w", root, err)
+		return nil, fmt.Errorf("capture: attach cgroup_skb/egress at %q: %w", root, err)
 	}
-	defer lnk.Close()
+	sess.lnk = lnk
 
-	rd, err := ringbuf.NewReader(objs.Events)
+	rd, err := ringbuf.NewReader(sess.objs.Events)
 	if err != nil {
-		return fmt.Errorf("capture: open ringbuf reader: %w", err)
+		return nil, fmt.Errorf("capture: open ringbuf reader: %w", err)
 	}
-	defer rd.Close()
+	sess.rd = rd
+
+	cleanup = false
+	return sess, nil
+}
+
+func flushDrops(dropMap *ebpf.Map, prev uint64, lost func(uint64)) uint64 {
+	if lost == nil {
+		return prev
+	}
+	cur, ok := readDropCounter(dropMap)
+	if !ok || cur <= prev {
+		return prev
+	}
+	lost(cur - prev)
+	return cur
+}
+
+func sampleDrops(ctx context.Context, stopCh <-chan struct{}, dropMap *ebpf.Map, closeReader func(), lost func(uint64)) {
+	var prevDrops uint64
+	ticker := time.NewTicker(dropPollInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			closeReader()
+			flushDrops(dropMap, prevDrops, lost)
+			return
+		case <-stopCh:
+			flushDrops(dropMap, prevDrops, lost)
+			return
+		case <-ticker.C:
+			prevDrops = flushDrops(dropMap, prevDrops, lost)
+		}
+	}
+}
+
+func readRingbufEvents(rd *ringbuf.Reader, emit func(Packet), lost func(uint64)) error {
+	for {
+		rec, err := rd.Read()
+		if err != nil {
+			if errors.Is(err, ringbuf.ErrClosed) {
+				return nil
+			}
+			return fmt.Errorf("capture: read ringbuf: %w", err)
+		}
+		pkt, err := decodeEventPacket(rec.RawSample)
+		if err != nil {
+			if lost != nil {
+				lost(1)
+			}
+			continue
+		}
+		emit(pkt)
+	}
+}
+
+func runPlatform(ctx context.Context, root string, sample uint32, emit func(Packet), lost func(uint64), ready func(string)) error {
+	if root == "" {
+		root = defaultCgroupRoot
+	}
+	sess, err := openCaptureSession(root, sample)
+	if err != nil {
+		return err
+	}
+	defer sess.close()
 
 	if ready != nil {
-		ready(fmt.Sprintf("cgroup_skb/egress attached at %s (btf=%t, sample=%d)", root, hasBTF, sampleVal))
+		ready(fmt.Sprintf("cgroup_skb/egress attached at %s (btf=%t, sample=%d)", root, sess.hasBTF, sess.sample))
 	}
 
 	stopCh := make(chan struct{})
@@ -108,53 +208,13 @@ func runPlatform(ctx context.Context, root string, sample uint32, emit func(Pack
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		var prevDrops uint64
-		flushDrops := func() {
-			if lost == nil {
-				return
-			}
-			if cur, ok := readDropCounter(objs.DropCounter); ok && cur > prevDrops {
-				lost(cur - prevDrops)
-				prevDrops = cur
-			}
-		}
-
-		ticker := time.NewTicker(dropPollInterval)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-ctx.Done():
-				_ = rd.Close()
-				flushDrops()
-				return
-			case <-stopCh:
-				flushDrops()
-				return
-			case <-ticker.C:
-				flushDrops()
-			}
-		}
+		sampleDrops(ctx, stopCh, sess.objs.DropCounter, sess.closeReader, lost)
 	}()
 
-	var readErr error
-	for {
-		rec, err := rd.Read()
-		if err != nil {
-			if !errors.Is(err, ringbuf.ErrClosed) {
-				readErr = fmt.Errorf("capture: read ringbuf: %w", err)
-			}
-			break
-		}
-		pkt, err := decodeEventPacket(rec.RawSample)
-		if err != nil {
-			continue
-		}
-		emit(pkt)
-	}
+	readErr := readRingbufEvents(sess.rd, emit, lost)
 
 	close(stopCh)
-	_ = rd.Close()
+	sess.closeReader()
 	wg.Wait()
 	return readErr
 }
