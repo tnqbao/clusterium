@@ -493,37 +493,76 @@ func openRegularFile(staticFS fs.FS, target string) (string, fs.File, fs.FileInf
 }
 
 func staticCacheControl(targetPath string) string {
-	if strings.HasPrefix(targetPath, "_next/static/") {
+	if !strings.HasPrefix(targetPath, "_next/static/") {
+		return "no-cache"
+	}
+	if isVersionedNextStatic(targetPath) {
 		return "public, max-age=31536000, immutable"
 	}
 	return "no-cache"
 }
 
-var staticMIMETypes = map[string]string{
-	".html":  "text/html; charset=utf-8",
-	".htm":   "text/html; charset=utf-8",
-	".js":    "application/javascript; charset=utf-8",
-	".mjs":   "application/javascript; charset=utf-8",
-	".css":   "text/css; charset=utf-8",
-	".json":  "application/json; charset=utf-8",
-	".map":   "application/json; charset=utf-8",
-	".svg":   "image/svg+xml",
-	".png":   "image/png",
-	".jpg":   "image/jpeg",
-	".jpeg":  "image/jpeg",
-	".webp":  "image/webp",
-	".ico":   "image/x-icon",
-	".woff2": "font/woff2",
-	".woff":  "font/woff",
-	".glb":   "model/gltf-binary",
-	".gltf":  "model/gltf+json",
-	".txt":   "text/plain; charset=utf-8",
+func isVersionedNextStatic(targetPath string) bool {
+	rel := strings.TrimPrefix(targetPath, "_next/static/")
+	base := path.Base(rel)
+	if (base == "_buildManifest.js" || base == "_ssgManifest.js") && strings.Count(rel, "/") == 1 {
+		return true
+	}
+
+	stem := strings.TrimSuffix(base, path.Ext(base))
+	if isHexHash(stem) {
+		return true
+	}
+	if idx := strings.LastIndexAny(stem, "-."); idx >= 0 {
+		return isHexHash(stem[idx+1:])
+	}
+	return false
+}
+
+func isHexHash(s string) bool {
+	if len(s) < 6 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
 }
 
 func staticContentType(targetPath string) string {
 	ext := strings.ToLower(path.Ext(targetPath))
-	if ct, ok := staticMIMETypes[ext]; ok {
-		return ct
+	switch ext {
+	case ".html", ".htm":
+		return "text/html; charset=utf-8"
+	case ".js", ".mjs":
+		return "application/javascript; charset=utf-8"
+	case ".css":
+		return "text/css; charset=utf-8"
+	case ".json", ".map":
+		return "application/json; charset=utf-8"
+	case ".svg":
+		return "image/svg+xml"
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".webp":
+		return "image/webp"
+	case ".ico":
+		return "image/x-icon"
+	case ".woff2":
+		return "font/woff2"
+	case ".woff":
+		return "font/woff"
+	case ".glb":
+		return "model/gltf-binary"
+	case ".gltf":
+		return "model/gltf+json"
+	case ".txt":
+		return "text/plain; charset=utf-8"
 	}
 	if ct := mime.TypeByExtension(ext); ct != "" {
 		return ct

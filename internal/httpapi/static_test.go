@@ -16,6 +16,7 @@ func newTestStaticFS() fstest.MapFS {
 		"topology.html":                     {Data: []byte("<!doctype html><html><body>topology</body></html>")},
 		"sub/index.html":                    {Data: []byte("<!doctype html><html><body>sub</body></html>")},
 		"_next/static/chunks/app-abc123.js": {Data: []byte("console.log('app');")},
+		"_next/static/chunks/app.js":        {Data: []byte("console.log('unversioned');")},
 		"_next/static/css/style-def456.css": {Data: []byte("body{margin:0}")},
 		"assets/pod.glb":                    {Data: []byte("glTF-binary-payload")},
 		".env":                              {Data: []byte("SECRET=nope")},
@@ -93,6 +94,15 @@ func TestStaticServingRoutesAndSecurity(t *testing.T) {
 			wantType:  "application/javascript; charset=utf-8",
 			wantCache: "public, max-age=31536000, immutable",
 			wantBody:  "console.log('app');",
+		},
+		{
+			name:      "next unversioned js no-cache",
+			method:    http.MethodGet,
+			path:      "/_next/static/chunks/app.js",
+			wantCode:  http.StatusOK,
+			wantType:  "application/javascript; charset=utf-8",
+			wantCache: "no-cache",
+			wantBody:  "console.log('unversioned');",
 		},
 		{
 			name:      "next hashed css immutable",
