@@ -253,48 +253,64 @@ func projectEntity(e model.Entity) *nodeState {
 			n.selector = maps.Clone(e.Selector)
 		}
 	case "EndpointSlice":
-		n.serviceName = e.ServiceName
-		if n.serviceName == "" && e.Labels != nil {
-			n.serviceName = e.Labels["kubernetes.io/service-name"]
-		}
-		if len(e.Endpoints) > 0 {
-			targets := make([]string, 0, len(e.Endpoints))
-			for _, ep := range e.Endpoints {
-				if ep.TargetUID != "" && ep.TargetUID != e.UID {
-					targets = append(targets, ep.TargetUID)
-				}
-			}
-			if len(targets) > 1 {
-				slices.Sort(targets)
-				targets = slices.Compact(targets)
-			}
-			if len(targets) > 0 {
-				n.targetUIDs = targets
-			}
-		}
+		projectEndpointSlice(e, n)
 	}
 
 	if ev, ok := routerEvidence(e.Kind, e.ResourceKind); ok {
 		n.isRouter = true
 		n.routeEvidence = ev
-		if len(e.Backends) > 0 {
-			backends := make([]nsName, 0, len(e.Backends))
-			for _, raw := range e.Backends {
-				if parsed, valid := parseBackend(e.Namespace, raw); valid {
-					backends = append(backends, parsed)
-				}
-			}
-			if len(backends) > 1 {
-				slices.SortFunc(backends, compareNSName)
-				backends = slices.Compact(backends)
-			}
-			if len(backends) > 0 {
-				n.backends = backends
-			}
-		}
+		n.backends = projectBackends(e.Namespace, e.Backends)
 	}
 
 	return n
+}
+
+func projectEndpointSlice(e model.Entity, n *nodeState) {
+	n.serviceName = e.ServiceName
+	if n.serviceName == "" && e.Labels != nil {
+		n.serviceName = e.Labels["kubernetes.io/service-name"]
+	}
+	n.targetUIDs = uniqueTargetUIDs(e.UID, e.Endpoints)
+}
+
+func uniqueTargetUIDs(selfUID string, endpoints []model.Endpoint) []string {
+	if len(endpoints) == 0 {
+		return nil
+	}
+	targets := make([]string, 0, len(endpoints))
+	for _, ep := range endpoints {
+		if ep.TargetUID != "" && ep.TargetUID != selfUID {
+			targets = append(targets, ep.TargetUID)
+		}
+	}
+	if len(targets) == 0 {
+		return nil
+	}
+	if len(targets) > 1 {
+		slices.Sort(targets)
+		targets = slices.Compact(targets)
+	}
+	return targets
+}
+
+func projectBackends(defaultNS string, rawBackends []string) []nsName {
+	if len(rawBackends) == 0 {
+		return nil
+	}
+	backends := make([]nsName, 0, len(rawBackends))
+	for _, raw := range rawBackends {
+		if parsed, valid := parseBackend(defaultNS, raw); valid {
+			backends = append(backends, parsed)
+		}
+	}
+	if len(backends) == 0 {
+		return nil
+	}
+	if len(backends) > 1 {
+		slices.SortFunc(backends, compareNSName)
+		backends = slices.Compact(backends)
+	}
+	return backends
 }
 
 func routerEvidence(kind, resourceKind string) (string, bool) {
@@ -362,102 +378,84 @@ func isAllDigits(s string) bool {
 }
 
 func (g *Graph) indexNode(n *nodeState) {
-	if n.kind == "Namespace" {
-		if n.name != "" {
-			addSet(g.namespacesByName, n.name, n.uid)
-		}
-	} else if n.namespace != "" {
-		addSet(g.byNamespace, n.namespace, n.uid)
-	}
+	g.syncNodeIndexes(n, true)
+}
 
-	if n.ownerUID != "" && n.ownerUID != n.uid {
-		addSet(g.byOwnerUID, n.ownerUID, n.uid)
-	}
+func (g *Graph) unindexNode(n *nodeState) {
+	g.syncNodeIndexes(n, false)
+}
+
+func (g *Graph) syncNodeIndexes(n *nodeState, add bool) {
+	g.syncNamespaceAndOwnerIndexes(n, add)
 
 	switch n.kind {
 	case "Node":
 		if n.name != "" {
-			addSet(g.nodesByName, n.name, n.uid)
+			updateSet(g.nodesByName, n.name, n.uid, add)
 		}
 	case "Pod":
-		if n.nodeName != "" {
-			addSet(g.podsByNodeName, n.nodeName, n.uid)
-		}
-		for k, v := range n.labels {
-			addSet(g.podsByLabel, nsLabel{namespace: n.namespace, key: k, value: v}, n.uid)
-		}
+		g.syncPodIndexes(n, add)
 	case "Service":
-		if n.name != "" {
-			addSet(g.servicesByName, nsName{namespace: n.namespace, name: n.name}, n.uid)
-		}
-		if len(n.selector) > 0 {
-			anchor := g.chooseSelectorAnchor(n.namespace, n.selector)
-			n.selectorAnchor = anchor
-			n.hasSelectorAnchor = true
-			addSet(g.servicesBySelector, anchor, n.uid)
-		}
+		g.syncServiceIndexes(n, add)
 	case "EndpointSlice":
-		if n.serviceName != "" {
-			addSet(g.slicesByService, nsName{namespace: n.namespace, name: n.serviceName}, n.uid)
-		}
-		for _, targetUID := range n.targetUIDs {
-			addSet(g.slicesByTargetUID, targetUID, n.uid)
-		}
+		g.syncEndpointSliceIndexes(n, add)
 	}
 
 	if n.isRouter {
 		for _, backend := range n.backends {
-			addSet(g.routesByBackend, backend, n.uid)
+			updateSet(g.routesByBackend, backend, n.uid, add)
 		}
 	}
 }
 
-func (g *Graph) unindexNode(n *nodeState) {
+func (g *Graph) syncNamespaceAndOwnerIndexes(n *nodeState, add bool) {
 	if n.kind == "Namespace" {
 		if n.name != "" {
-			delSet(g.namespacesByName, n.name, n.uid)
+			updateSet(g.namespacesByName, n.name, n.uid, add)
 		}
 	} else if n.namespace != "" {
-		delSet(g.byNamespace, n.namespace, n.uid)
+		updateSet(g.byNamespace, n.namespace, n.uid, add)
 	}
 
 	if n.ownerUID != "" && n.ownerUID != n.uid {
-		delSet(g.byOwnerUID, n.ownerUID, n.uid)
+		updateSet(g.byOwnerUID, n.ownerUID, n.uid, add)
 	}
+}
 
-	switch n.kind {
-	case "Node":
-		if n.name != "" {
-			delSet(g.nodesByName, n.name, n.uid)
-		}
-	case "Pod":
-		if n.nodeName != "" {
-			delSet(g.podsByNodeName, n.nodeName, n.uid)
-		}
-		for k, v := range n.labels {
-			delSet(g.podsByLabel, nsLabel{namespace: n.namespace, key: k, value: v}, n.uid)
-		}
-	case "Service":
-		if n.name != "" {
-			delSet(g.servicesByName, nsName{namespace: n.namespace, name: n.name}, n.uid)
-		}
+func (g *Graph) syncPodIndexes(n *nodeState, add bool) {
+	if n.nodeName != "" {
+		updateSet(g.podsByNodeName, n.nodeName, n.uid, add)
+	}
+	for k, v := range n.labels {
+		updateSet(g.podsByLabel, nsLabel{namespace: n.namespace, key: k, value: v}, n.uid, add)
+	}
+}
+
+func (g *Graph) syncServiceIndexes(n *nodeState, add bool) {
+	if n.name != "" {
+		updateSet(g.servicesByName, nsName{namespace: n.namespace, name: n.name}, n.uid, add)
+	}
+	if !add {
 		if n.hasSelectorAnchor {
 			delSet(g.servicesBySelector, n.selectorAnchor, n.uid)
 			n.hasSelectorAnchor = false
 		}
-	case "EndpointSlice":
-		if n.serviceName != "" {
-			delSet(g.slicesByService, nsName{namespace: n.namespace, name: n.serviceName}, n.uid)
-		}
-		for _, targetUID := range n.targetUIDs {
-			delSet(g.slicesByTargetUID, targetUID, n.uid)
-		}
+		return
 	}
+	if len(n.selector) > 0 {
+		anchor := g.chooseSelectorAnchor(n.namespace, n.selector)
+		n.selectorAnchor = anchor
+		n.hasSelectorAnchor = true
+		addSet(g.servicesBySelector, anchor, n.uid)
+	}
+}
 
-	if n.isRouter {
-		for _, backend := range n.backends {
-			delSet(g.routesByBackend, backend, n.uid)
-		}
+func (g *Graph) syncEndpointSliceIndexes(n *nodeState, add bool) {
+	if n.serviceName != "" {
+		updateSet(g.slicesByService, nsName{namespace: n.namespace, name: n.serviceName}, n.uid, add)
+	}
+	for _, targetUID := range n.targetUIDs {
+		updateSet(g.slicesByTargetUID, targetUID, n.uid, add)
 	}
 }
 
@@ -487,136 +485,210 @@ func (g *Graph) chooseSelectorAnchor(namespace string, selector map[string]strin
 }
 
 func (g *Graph) visitDesiredEdges(cur *nodeState, visit func(model.Edge)) {
-	uid := cur.uid
+	g.visitContainsEdges(cur, visit)
+	g.visitOwnedByEdges(cur, visit)
+	g.visitScheduledOnEdges(cur, visit)
+	g.visitSelectsEdges(cur, visit)
+	g.visitHasEndpointEdges(cur, visit)
+	g.visitRouteEdges(cur, visit)
+}
 
-	// 1. CONTAINS: Namespace -> namespaced resource
+func (g *Graph) visitContainsEdges(cur *nodeState, visit func(model.Edge)) {
 	if cur.kind == "Namespace" {
-		if cur.name != "" {
-			for resUID := range g.byNamespace[cur.name] {
-				if resUID != uid {
-					visit(declaredEdge(EdgeContains, uid, resUID, "metadata.namespace"))
-				}
-			}
-		}
-	} else if cur.namespace != "" {
-		for nsUID := range g.namespacesByName[cur.namespace] {
-			if nsUID != uid {
-				visit(declaredEdge(EdgeContains, nsUID, uid, "metadata.namespace"))
-			}
+		g.visitNamespaceContains(cur, visit)
+		return
+	}
+	if cur.namespace == "" {
+		return
+	}
+	for nsUID := range g.namespacesByName[cur.namespace] {
+		if nsUID != cur.uid {
+			visit(declaredEdge(EdgeContains, nsUID, cur.uid, "metadata.namespace"))
 		}
 	}
+}
 
-	// 2. OWNED_BY: child -> owner
-	if cur.ownerUID != "" && cur.ownerUID != uid {
+func (g *Graph) visitNamespaceContains(ns *nodeState, visit func(model.Edge)) {
+	if ns.name == "" {
+		return
+	}
+	for resUID := range g.byNamespace[ns.name] {
+		if resUID != ns.uid {
+			visit(declaredEdge(EdgeContains, ns.uid, resUID, "metadata.namespace"))
+		}
+	}
+}
+
+func (g *Graph) visitOwnedByEdges(cur *nodeState, visit func(model.Edge)) {
+	if cur.ownerUID != "" && cur.ownerUID != cur.uid {
 		if _, ok := g.nodes[cur.ownerUID]; ok {
-			visit(declaredEdge(EdgeOwnedBy, uid, cur.ownerUID, "metadata.ownerReferences"))
+			visit(declaredEdge(EdgeOwnedBy, cur.uid, cur.ownerUID, "metadata.ownerReferences"))
 		}
 	}
-	for childUID := range g.byOwnerUID[uid] {
-		if childUID != uid {
-			visit(declaredEdge(EdgeOwnedBy, childUID, uid, "metadata.ownerReferences"))
+	for childUID := range g.byOwnerUID[cur.uid] {
+		if childUID != cur.uid {
+			visit(declaredEdge(EdgeOwnedBy, childUID, cur.uid, "metadata.ownerReferences"))
 		}
 	}
+}
 
-	// 3. SCHEDULED_ON: Pod -> Node
+func (g *Graph) visitScheduledOnEdges(cur *nodeState, visit func(model.Edge)) {
 	switch cur.kind {
 	case "Pod":
-		if cur.nodeName != "" {
-			for nodeUID := range g.nodesByName[cur.nodeName] {
-				if nodeUID != uid {
-					visit(declaredEdge(EdgeScheduledOn, uid, nodeUID, "spec.nodeName"))
-				}
-			}
-		}
+		g.visitPodScheduledOn(cur, visit)
 	case "Node":
-		if cur.name != "" {
-			for podUID := range g.podsByNodeName[cur.name] {
-				if podUID != uid {
-					visit(declaredEdge(EdgeScheduledOn, podUID, uid, "spec.nodeName"))
-				}
-			}
+		g.visitNodeScheduledPods(cur, visit)
+	}
+}
+
+func (g *Graph) visitPodScheduledOn(pod *nodeState, visit func(model.Edge)) {
+	if pod.nodeName == "" {
+		return
+	}
+	for nodeUID := range g.nodesByName[pod.nodeName] {
+		if nodeUID != pod.uid {
+			visit(declaredEdge(EdgeScheduledOn, pod.uid, nodeUID, "spec.nodeName"))
 		}
 	}
+}
 
-	// 4. SELECTS: Service -> Pod (non-empty selector, same namespace)
+func (g *Graph) visitNodeScheduledPods(node *nodeState, visit func(model.Edge)) {
+	if node.name == "" {
+		return
+	}
+	for podUID := range g.podsByNodeName[node.name] {
+		if podUID != node.uid {
+			visit(declaredEdge(EdgeScheduledOn, podUID, node.uid, "spec.nodeName"))
+		}
+	}
+}
+
+func (g *Graph) visitSelectsEdges(cur *nodeState, visit func(model.Edge)) {
 	switch cur.kind {
 	case "Service":
-		if len(cur.selector) > 0 {
-			smallest := g.smallestPodBucket(cur.namespace, cur.selector)
-			for podUID := range smallest {
-				if podUID == uid {
-					continue
-				}
-				if pod := g.nodes[podUID]; pod != nil && matchesSelector(cur.selector, pod.labels) {
-					visit(declaredEdge(EdgeSelects, uid, podUID, "spec.selector"))
-				}
-			}
-		}
+		g.visitServiceSelectsPods(cur, visit)
 	case "Pod":
-		for k, v := range cur.labels {
-			for svcUID := range g.servicesBySelector[nsLabel{namespace: cur.namespace, key: k, value: v}] {
-				if svcUID == uid {
-					continue
-				}
-				if svc := g.nodes[svcUID]; svc != nil && matchesSelector(svc.selector, cur.labels) {
-					visit(declaredEdge(EdgeSelects, svcUID, uid, "spec.selector"))
-				}
-			}
-		}
+		g.visitPodSelectedByServices(cur, visit)
 	}
+}
 
-	// 5. HAS_ENDPOINT: Service -> EndpointSlice and EndpointSlice -> target UID
-	switch cur.kind {
-	case "Service":
-		if cur.name != "" {
-			for sliceUID := range g.slicesByService[nsName{namespace: cur.namespace, name: cur.name}] {
-				if sliceUID != uid {
-					visit(declaredEdge(EdgeHasEndpoint, uid, sliceUID, "endpointslice.service_name"))
-				}
-			}
-		}
-	case "EndpointSlice":
-		if cur.serviceName != "" {
-			for svcUID := range g.servicesByName[nsName{namespace: cur.namespace, name: cur.serviceName}] {
-				if svcUID != uid {
-					visit(declaredEdge(EdgeHasEndpoint, svcUID, uid, "endpointslice.service_name"))
-				}
-			}
-		}
-		for _, targetUID := range cur.targetUIDs {
-			if targetUID != uid {
-				if _, ok := g.nodes[targetUID]; ok {
-					visit(declaredEdge(EdgeHasEndpoint, uid, targetUID, "endpointslice.targetRef"))
-				}
-			}
-		}
+func (g *Graph) visitServiceSelectsPods(svc *nodeState, visit func(model.Edge)) {
+	if len(svc.selector) == 0 {
+		return
 	}
-	for sliceUID := range g.slicesByTargetUID[uid] {
-		if sliceUID != uid {
-			visit(declaredEdge(EdgeHasEndpoint, sliceUID, uid, "endpointslice.targetRef"))
+	smallest := g.smallestPodBucket(svc.namespace, svc.selector)
+	for podUID := range smallest {
+		if podUID == svc.uid {
+			continue
 		}
+		pod := g.nodes[podUID]
+		if pod == nil || !matchesSelector(svc.selector, pod.labels) {
+			continue
+		}
+		visit(declaredEdge(EdgeSelects, svc.uid, podUID, "spec.selector"))
 	}
+}
 
-	// 6. ROUTES_TO & EXPOSED_VIA: Ingress/Gateway <-> Service
-	if cur.isRouter {
-		for _, backend := range cur.backends {
-			for svcUID := range g.servicesByName[backend] {
-				if svcUID != uid {
-					visit(declaredEdge(EdgeRoutesTo, uid, svcUID, cur.routeEvidence))
-					visit(declaredEdge(EdgeExposedVia, svcUID, uid, cur.routeEvidence))
-				}
-			}
-		}
-	}
-	if cur.kind == "Service" && cur.name != "" {
-		for routerUID := range g.routesByBackend[nsName{namespace: cur.namespace, name: cur.name}] {
-			if routerUID == uid {
+func (g *Graph) visitPodSelectedByServices(pod *nodeState, visit func(model.Edge)) {
+	for k, v := range pod.labels {
+		bucket := g.servicesBySelector[nsLabel{namespace: pod.namespace, key: k, value: v}]
+		for svcUID := range bucket {
+			if svcUID == pod.uid {
 				continue
 			}
-			if router := g.nodes[routerUID]; router != nil {
-				visit(declaredEdge(EdgeRoutesTo, routerUID, uid, router.routeEvidence))
-				visit(declaredEdge(EdgeExposedVia, uid, routerUID, router.routeEvidence))
+			svc := g.nodes[svcUID]
+			if svc == nil || !matchesSelector(svc.selector, pod.labels) {
+				continue
 			}
+			visit(declaredEdge(EdgeSelects, svcUID, pod.uid, "spec.selector"))
+		}
+	}
+}
+
+func (g *Graph) visitHasEndpointEdges(cur *nodeState, visit func(model.Edge)) {
+	switch cur.kind {
+	case "Service":
+		g.visitServiceEndpointSlices(cur, visit)
+	case "EndpointSlice":
+		g.visitEndpointSliceServices(cur, visit)
+		g.visitEndpointSliceTargets(cur, visit)
+	}
+	g.visitTargetEndpointSlices(cur, visit)
+}
+
+func (g *Graph) visitServiceEndpointSlices(svc *nodeState, visit func(model.Edge)) {
+	if svc.name == "" {
+		return
+	}
+	for sliceUID := range g.slicesByService[nsName{namespace: svc.namespace, name: svc.name}] {
+		if sliceUID != svc.uid {
+			visit(declaredEdge(EdgeHasEndpoint, svc.uid, sliceUID, "endpointslice.service_name"))
+		}
+	}
+}
+
+func (g *Graph) visitEndpointSliceServices(slice *nodeState, visit func(model.Edge)) {
+	if slice.serviceName == "" {
+		return
+	}
+	for svcUID := range g.servicesByName[nsName{namespace: slice.namespace, name: slice.serviceName}] {
+		if svcUID != slice.uid {
+			visit(declaredEdge(EdgeHasEndpoint, svcUID, slice.uid, "endpointslice.service_name"))
+		}
+	}
+}
+
+func (g *Graph) visitEndpointSliceTargets(slice *nodeState, visit func(model.Edge)) {
+	for _, targetUID := range slice.targetUIDs {
+		if targetUID == slice.uid {
+			continue
+		}
+		if _, ok := g.nodes[targetUID]; ok {
+			visit(declaredEdge(EdgeHasEndpoint, slice.uid, targetUID, "endpointslice.targetRef"))
+		}
+	}
+}
+
+func (g *Graph) visitTargetEndpointSlices(target *nodeState, visit func(model.Edge)) {
+	for sliceUID := range g.slicesByTargetUID[target.uid] {
+		if sliceUID != target.uid {
+			visit(declaredEdge(EdgeHasEndpoint, sliceUID, target.uid, "endpointslice.targetRef"))
+		}
+	}
+}
+
+func (g *Graph) visitRouteEdges(cur *nodeState, visit func(model.Edge)) {
+	if cur.isRouter {
+		g.visitRouterToServices(cur, visit)
+	}
+	if cur.kind == "Service" {
+		g.visitServiceFromRouters(cur, visit)
+	}
+}
+
+func (g *Graph) visitRouterToServices(router *nodeState, visit func(model.Edge)) {
+	for _, backend := range router.backends {
+		for svcUID := range g.servicesByName[backend] {
+			if svcUID == router.uid {
+				continue
+			}
+			visit(declaredEdge(EdgeRoutesTo, router.uid, svcUID, router.routeEvidence))
+			visit(declaredEdge(EdgeExposedVia, svcUID, router.uid, router.routeEvidence))
+		}
+	}
+}
+
+func (g *Graph) visitServiceFromRouters(svc *nodeState, visit func(model.Edge)) {
+	if svc.name == "" {
+		return
+	}
+	for routerUID := range g.routesByBackend[nsName{namespace: svc.namespace, name: svc.name}] {
+		if routerUID == svc.uid {
+			continue
+		}
+		if router := g.nodes[routerUID]; router != nil {
+			visit(declaredEdge(EdgeRoutesTo, routerUID, svc.uid, router.routeEvidence))
+			visit(declaredEdge(EdgeExposedVia, svc.uid, routerUID, router.routeEvidence))
 		}
 	}
 }
@@ -700,6 +772,14 @@ func (g *Graph) incidentEdgeIDs(uid string) []string {
 		}
 	}
 	return ids
+}
+
+func updateSet[K comparable](m map[K]map[string]struct{}, key K, val string, add bool) {
+	if add {
+		addSet(m, key, val)
+		return
+	}
+	delSet(m, key, val)
 }
 
 func addSet[K comparable](m map[K]map[string]struct{}, key K, val string) {
