@@ -1,0 +1,75 @@
+syntax = "proto3";
+
+package clusterium.v1;
+
+option go_package = "github.com/tnqbao/clusterium/api/proto/v1;v1";
+
+// Telemetry is the v1 gRPC service used by clusterium-agent to stream
+// node-local passive flow observations and capability heartbeats to clusterium-core.
+service Telemetry {
+  // StreamFlows opens a bidirectional stream where the agent sends sequenced
+  // Batch messages (flow aggregates and/or periodic capability/loss heartbeats)
+  // and the core responds with Ack messages confirming accepted sequences.
+  rpc StreamFlows(stream Batch) returns (stream Ack);
+}
+
+// Batch carries a sequenced group of aggregated Flow observations or a
+// capability/loss heartbeat from a single node agent session.
+message Batch {
+  // Unique identifier of the reporting agent instance.
+  string agent_id = 1;
+  // Kubernetes node name where the agent is running.
+  string node = 2;
+  // Per-stream or per-process session identifier; changes on agent restart/reconnect
+  // so the receiver can reset per-session sequence expectations.
+  string session = 3;
+  // Agent observation capability state (for example, active eBPF vs degraded
+  // discovery-only mode) reported in flow batches and heartbeats.
+  string capability = 4;
+  // Monotonically increasing batch sequence number within the session.
+  uint64 sequence = 5;
+  // Count of flow events dropped on the agent due to ring/map overflow or
+  // bounded-queue backpressure.
+  uint64 lost = 6;
+  // Telemetry payload format version.
+  uint32 version = 7;
+  // Agent emission timestamp in Unix nanoseconds.
+  int64 sent_unix_nano = 8;
+  // Aggregated flow records in this batch; may be empty for heartbeat-only batches.
+  repeated Flow flows = 9;
+}
+
+// Ack acknowledges receipt and processing of a Batch on the Telemetry stream.
+message Ack {
+  // Sequence number of the acknowledged Batch within the active stream session.
+  uint64 sequence = 1;
+}
+
+// Flow represents an aggregated passive network flow metadata record observed
+// at the node socket/cgroup layer without inspecting packet payloads.
+message Flow {
+  // Source IP address (IPv4 or IPv6).
+  string src_ip = 1;
+  // Destination IP address (IPv4 or IPv6), such as a Service VIP or peer IP.
+  string dst_ip = 2;
+  // Transport protocol name (for example, "tcp", "udp", "icmp").
+  string protocol = 3;
+  // Flow direction relative to the observed cgroup/socket (for example, "ingress" or "egress").
+  string direction = 4;
+  // Resolved backend endpoint IP when service/DNAT translation is observed; empty otherwise.
+  string backend_ip = 5;
+  // Source transport port (0 when not applicable).
+  uint32 src_port = 6;
+  // Destination transport port (0 when not applicable).
+  uint32 dst_port = 7;
+  // Resolved backend endpoint port when translated (0 when not applicable).
+  uint32 backend_port = 8;
+  // Total bytes observed for this flow aggregate.
+  uint64 bytes = 9;
+  // Total packets observed for this flow aggregate.
+  uint64 packets = 10;
+  // Linux cgroup v2 ID associated with the socket/workload on the node.
+  uint64 cgroup_id = 11;
+  // Observation timestamp in Unix nanoseconds.
+  int64 observed_unix_nano = 12;
+}
