@@ -1,0 +1,299 @@
+package auth
+
+import (
+	"context"
+	"crypto/rsa"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math/big"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+)
+
+const (
+	defaultAudience  = "clusterium"
+	cacheTTL         = 5 * time.Minute
+	httpTimeout      = 10 * time.Second
+	maxResponseBytes = 1 << 20 // 1 MiB
+	maxJWKSKeys      = 64
+	minRSAKeyBits    = 2048
+)
+
+// Verifier validates Kubernetes ServiceAccount JWTs against the API server's
+// OIDC discovery and JWKS endpoints and enforces live Pod/node/SA binding.
+type Verifier struct {
+	client         *http.Client
+	apiURL         string
+	namespace      string
+	serviceAccount string
+	bind           func(uid, node, sa string) bool
+	now            func() time.Time
+
+	mu        sync.RWMutex
+	issuer    string
+	keys      map[string]*rsa.PublicKey
+	expiresAt time.Time
+}
+
+// New creates a Verifier using a preconfigured HTTP client (such as from
+// rest.HTTPClientFor) pointing at the fixed Kubernetes apiURL.
+func New(client *http.Client, apiURL, namespace, serviceAccount string, bind func(uid, node, sa string) bool) *Verifier {
+	if client == nil {
+		client = &http.Client{Timeout: httpTimeout}
+	}
+	return &Verifier{
+		client:         client,
+		apiURL:         strings.TrimRight(strings.TrimSpace(apiURL), "/"),
+		namespace:      namespace,
+		serviceAccount: serviceAccount,
+		bind:           bind,
+		now:            time.Now,
+	}
+}
+
+type oidcConfig struct {
+	Issuer string `json:"issuer"`
+}
+
+type jwkSet struct {
+	Keys []jwkKey `json:"keys"`
+}
+
+type jwkKey struct {
+	Kty string `json:"kty"`
+	Use string `json:"use"`
+	Alg string `json:"alg"`
+	Kid string `json:"kid"`
+	N   string `json:"n"`
+	E   string `json:"e"`
+}
+
+type k8sClaims struct {
+	jwt.RegisteredClaims
+	KubernetesIO struct {
+		Namespace string `json:"namespace"`
+		Pod       struct {
+			Name string `json:"name"`
+			UID  string `json:"uid"`
+		} `json:"pod"`
+		ServiceAccount struct {
+			Name string `json:"name"`
+			UID  string `json:"uid"`
+		} `json:"serviceaccount"`
+		Node struct {
+			Name string `json:"name"`
+			UID  string `json:"uid"`
+		} `json:"node"`
+	} `json:"kubernetes.io"`
+}
+
+// Verify validates the JWT signature, standard claims, Kubernetes claims, and
+// live Pod UID, node, and ServiceAccount binding. It fails closed on any error.
+func (v *Verifier) Verify(ctx context.Context, token, node, agentID string) error {
+	if v == nil || v.apiURL == "" || v.namespace == "" || v.serviceAccount == "" || v.bind == nil {
+		return errors.New("auth: verifier not configured")
+	}
+	if ctx == nil {
+		return errors.New("auth: nil context")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if token == "" || node == "" || agentID == "" {
+		return errors.New("auth: missing token, node, or agentID")
+	}
+
+	issuer, keys, err := v.getMetadata(ctx)
+	if err != nil {
+		return err
+	}
+
+	expectedSubject := "system:serviceaccount:" + v.namespace + ":" + v.serviceAccount
+	parser := jwt.NewParser(
+		jwt.WithValidMethods([]string{jwt.SigningMethodRS256.Alg()}),
+		jwt.WithIssuer(issuer),
+		jwt.WithAudience(defaultAudience),
+		jwt.WithSubject(expectedSubject),
+		jwt.WithExpirationRequired(),
+		jwt.WithTimeFunc(v.now),
+	)
+
+	var claims k8sClaims
+	parsed, err := parser.ParseWithClaims(token, &claims, func(t *jwt.Token) (any, error) {
+		if t.Method.Alg() != jwt.SigningMethodRS256.Alg() {
+			return nil, errors.New("auth: unexpected signing algorithm")
+		}
+		kid, ok := t.Header["kid"].(string)
+		if !ok || kid == "" {
+			return nil, errors.New("auth: missing kid header")
+		}
+		key, ok := keys[kid]
+		if !ok {
+			return nil, errors.New("auth: unknown key id")
+		}
+		return key, nil
+	})
+	if err != nil {
+		return fmt.Errorf("auth: invalid token: %w", err)
+	}
+	if !parsed.Valid {
+		return errors.New("auth: invalid token")
+	}
+
+	if claims.KubernetesIO.Namespace != v.namespace {
+		return errors.New("auth: namespace claim mismatch")
+	}
+	if claims.KubernetesIO.ServiceAccount.Name != v.serviceAccount {
+		return errors.New("auth: serviceaccount claim mismatch")
+	}
+	if claims.KubernetesIO.Pod.UID != agentID {
+		return errors.New("auth: pod uid claim mismatch")
+	}
+	if claims.KubernetesIO.Node.Name != "" && claims.KubernetesIO.Node.Name != node {
+		return errors.New("auth: node name claim mismatch")
+	}
+	if !v.bind(claims.KubernetesIO.Pod.UID, node, claims.KubernetesIO.ServiceAccount.Name) {
+		return errors.New("auth: live pod binding rejected")
+	}
+	return nil
+}
+
+func (v *Verifier) getMetadata(ctx context.Context) (string, map[string]*rsa.PublicKey, error) {
+	now := v.now()
+	v.mu.RLock()
+	if v.issuer != "" && len(v.keys) > 0 && now.Before(v.expiresAt) {
+		issuer, keys := v.issuer, v.keys
+		v.mu.RUnlock()
+		return issuer, keys, nil
+	}
+	v.mu.RUnlock()
+
+	v.mu.Lock()
+	defer v.mu.Unlock()
+
+	now = v.now()
+	if v.issuer != "" && len(v.keys) > 0 && now.Before(v.expiresAt) {
+		return v.issuer, v.keys, nil
+	}
+
+	issuer, keys, err := v.fetchMetadata(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	v.issuer = issuer
+	v.keys = keys
+	v.expiresAt = v.now().Add(cacheTTL)
+	return issuer, keys, nil
+}
+
+func (v *Verifier) fetchMetadata(ctx context.Context) (string, map[string]*rsa.PublicKey, error) {
+	u, err := url.Parse(v.apiURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", nil, errors.New("auth: invalid apiURL")
+	}
+
+	var cfg oidcConfig
+	if err := v.fetchJSON(ctx, v.apiURL+"/.well-known/openid-configuration", &cfg); err != nil {
+		return "", nil, err
+	}
+	if cfg.Issuer == "" {
+		return "", nil, errors.New("auth: empty issuer in openid-configuration")
+	}
+
+	var jwks jwkSet
+	if err := v.fetchJSON(ctx, v.apiURL+"/openid/v1/jwks", &jwks); err != nil {
+		return "", nil, err
+	}
+	if len(jwks.Keys) > maxJWKSKeys {
+		return "", nil, errors.New("auth: jwks key count exceeds limit")
+	}
+
+	keys := make(map[string]*rsa.PublicKey, len(jwks.Keys))
+	for _, k := range jwks.Keys {
+		if k.Kty != "RSA" || k.Kid == "" {
+			continue
+		}
+		if k.Use != "" && k.Use != "sig" {
+			continue
+		}
+		if k.Alg != "" && k.Alg != jwt.SigningMethodRS256.Alg() {
+			continue
+		}
+		pub, err := parseRSAJWK(k)
+		if err != nil {
+			return "", nil, err
+		}
+		keys[k.Kid] = pub
+	}
+	if len(keys) == 0 {
+		return "", nil, errors.New("auth: no valid RS256 keys in jwks")
+	}
+	return cfg.Issuer, keys, nil
+}
+
+func (v *Verifier) fetchJSON(ctx context.Context, targetURL string, dst any) error {
+	reqCtx, cancel := context.WithTimeout(ctx, httpTimeout)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return fmt.Errorf("auth: build request: %w", err)
+	}
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := v.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("auth: request %s: %w", targetURL, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("auth: unexpected status %d from %s", resp.StatusCode, targetURL)
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+	if err != nil {
+		return fmt.Errorf("auth: read response from %s: %w", targetURL, err)
+	}
+	if len(body) > maxResponseBytes {
+		return fmt.Errorf("auth: response from %s exceeds limit", targetURL)
+	}
+
+	if err := json.Unmarshal(body, dst); err != nil {
+		return fmt.Errorf("auth: decode response from %s: %w", targetURL, err)
+	}
+	return nil
+}
+
+func parseRSAJWK(k jwkKey) (*rsa.PublicKey, error) {
+	nBytes, err := base64.RawURLEncoding.DecodeString(k.N)
+	if err != nil || len(nBytes) == 0 {
+		return nil, errors.New("auth: invalid jwk modulus")
+	}
+	eBytes, err := base64.RawURLEncoding.DecodeString(k.E)
+	if err != nil || len(eBytes) == 0 || len(eBytes) > 8 {
+		return nil, errors.New("auth: invalid jwk exponent")
+	}
+
+	n := new(big.Int).SetBytes(nBytes)
+	if n.BitLen() < minRSAKeyBits {
+		return nil, errors.New("auth: rsa key size below minimum")
+	}
+	eBig := new(big.Int).SetBytes(eBytes)
+	if !eBig.IsInt64() {
+		return nil, errors.New("auth: invalid jwk exponent")
+	}
+	e := int(eBig.Int64())
+	if e < 3 || e%2 == 0 {
+		return nil, errors.New("auth: invalid jwk exponent")
+	}
+	return &rsa.PublicKey{N: n, E: e}, nil
+}
