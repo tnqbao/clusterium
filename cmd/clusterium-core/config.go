@@ -39,79 +39,35 @@ type Config struct {
 
 func loadConfig(getenv func(string) string) (Config, error) {
 	var errs []error
-
-	httpAddr := strings.TrimSpace(getenv("HTTP_ADDR"))
-	if httpAddr == "" {
-		httpAddr = defaultHTTPAddr
-	} else if err := validateListenAddr(httpAddr); err != nil {
-		errs = append(errs, fmt.Errorf("HTTP_ADDR: %w", err))
-	}
-
-	grpcAddr := strings.TrimSpace(getenv("GRPC_ADDR"))
-	if grpcAddr != "" {
-		if err := validateListenAddr(grpcAddr); err != nil {
-			errs = append(errs, fmt.Errorf("GRPC_ADDR: %w", err))
+	appendErr := func(err error) {
+		if err != nil {
+			errs = append(errs, err)
 		}
 	}
 
-	tlsCertFile := strings.TrimSpace(getenv("TLS_CERT_FILE"))
-	tlsKeyFile := strings.TrimSpace(getenv("TLS_KEY_FILE"))
-	agentNamespace := strings.TrimSpace(getenv("AGENT_NAMESPACE"))
-	agentServiceAccount := strings.TrimSpace(getenv("AGENT_SERVICE_ACCOUNT"))
+	httpAddr, err := parseListenAddrOrDefault(getenv("HTTP_ADDR"), defaultHTTPAddr, "HTTP_ADDR")
+	appendErr(err)
 
-	if grpcAddr != "" {
-		if tlsCertFile == "" {
-			errs = append(errs, errors.New("TLS_CERT_FILE is required when GRPC_ADDR is set"))
-		}
-		if tlsKeyFile == "" {
-			errs = append(errs, errors.New("TLS_KEY_FILE is required when GRPC_ADDR is set"))
-		}
-		if agentNamespace == "" {
-			errs = append(errs, errors.New("AGENT_NAMESPACE is required when GRPC_ADDR is set"))
-		}
-		if agentServiceAccount == "" {
-			errs = append(errs, errors.New("AGENT_SERVICE_ACCOUNT is required when GRPC_ADDR is set"))
-		}
-	} else if (tlsCertFile != "") != (tlsKeyFile != "") {
-		errs = append(errs, errors.New("TLS_CERT_FILE and TLS_KEY_FILE must both be set when either is provided"))
-	}
-
-	watchNamespace := strings.TrimSpace(getenv("WATCH_NAMESPACE"))
+	grpcCfg, grpcErrs := loadGRPCConfig(getenv)
+	errs = append(errs, grpcErrs...)
 
 	flowTTL, err := parsePositiveDuration(getenv("FLOW_TTL"), defaultFlowTTL, "FLOW_TTL")
-	if err != nil {
-		errs = append(errs, err)
-	}
+	appendErr(err)
 
 	batchInterval, err := parsePositiveDuration(getenv("BATCH_INTERVAL"), defaultBatchInterval, "BATCH_INTERVAL")
-	if err != nil {
-		errs = append(errs, err)
-	}
-
-	kubeconfig := strings.TrimSpace(getenv("KUBECONFIG"))
-	assetOverrides := strings.TrimSpace(getenv("ASSET_OVERRIDES"))
+	appendErr(err)
 
 	maxEntities, err := parsePositiveInt(getenv("MAX_ENTITIES"), defaultMaxEntities, "MAX_ENTITIES")
-	if err != nil {
-		errs = append(errs, err)
-	}
+	appendErr(err)
 
 	maxFlows, err := parsePositiveInt(getenv("MAX_FLOWS"), defaultMaxFlows, "MAX_FLOWS")
-	if err != nil {
-		errs = append(errs, err)
-	}
+	appendErr(err)
 
 	replaySize, err := parsePositiveInt(getenv("REPLAY_SIZE"), defaultReplaySize, "REPLAY_SIZE")
-	if err != nil {
-		errs = append(errs, err)
-	}
+	appendErr(err)
 
-	pprofAddr := strings.TrimSpace(getenv("PPROF_ADDR"))
-	if pprofAddr != "" {
-		if err := validateLoopbackAddr(pprofAddr); err != nil {
-			errs = append(errs, fmt.Errorf("PPROF_ADDR: %w", err))
-		}
-	}
+	pprofAddr, err := parseOptionalLoopbackAddr(getenv("PPROF_ADDR"), "PPROF_ADDR")
+	appendErr(err)
 
 	if len(errs) > 0 {
 		return Config{}, errors.Join(errs...)
@@ -119,21 +75,86 @@ func loadConfig(getenv func(string) string) (Config, error) {
 
 	return Config{
 		HTTPAddr:            httpAddr,
-		GRPCAddr:            grpcAddr,
-		TLSCertFile:         tlsCertFile,
-		TLSKeyFile:          tlsKeyFile,
-		AgentNamespace:      agentNamespace,
-		AgentServiceAccount: agentServiceAccount,
-		WatchNamespace:      watchNamespace,
+		GRPCAddr:            grpcCfg.addr,
+		TLSCertFile:         grpcCfg.tlsCertFile,
+		TLSKeyFile:          grpcCfg.tlsKeyFile,
+		AgentNamespace:      grpcCfg.agentNamespace,
+		AgentServiceAccount: grpcCfg.agentServiceAccount,
+		WatchNamespace:      strings.TrimSpace(getenv("WATCH_NAMESPACE")),
 		FlowTTL:             flowTTL,
 		BatchInterval:       batchInterval,
-		Kubeconfig:          kubeconfig,
-		AssetOverrides:      assetOverrides,
+		Kubeconfig:          strings.TrimSpace(getenv("KUBECONFIG")),
+		AssetOverrides:      strings.TrimSpace(getenv("ASSET_OVERRIDES")),
 		MaxEntities:         maxEntities,
 		MaxFlows:            maxFlows,
 		ReplaySize:          replaySize,
 		PprofAddr:           pprofAddr,
 	}, nil
+}
+
+type grpcConfig struct {
+	addr                string
+	tlsCertFile         string
+	tlsKeyFile          string
+	agentNamespace      string
+	agentServiceAccount string
+}
+
+func loadGRPCConfig(getenv func(string) string) (grpcConfig, []error) {
+	cfg := grpcConfig{
+		addr:                strings.TrimSpace(getenv("GRPC_ADDR")),
+		tlsCertFile:         strings.TrimSpace(getenv("TLS_CERT_FILE")),
+		tlsKeyFile:          strings.TrimSpace(getenv("TLS_KEY_FILE")),
+		agentNamespace:      strings.TrimSpace(getenv("AGENT_NAMESPACE")),
+		agentServiceAccount: strings.TrimSpace(getenv("AGENT_SERVICE_ACCOUNT")),
+	}
+
+	var errs []error
+	if cfg.addr == "" {
+		if (cfg.tlsCertFile != "") != (cfg.tlsKeyFile != "") {
+			errs = append(errs, errors.New("TLS_CERT_FILE and TLS_KEY_FILE must both be set when either is provided"))
+		}
+		return cfg, errs
+	}
+
+	if err := validateListenAddr(cfg.addr); err != nil {
+		errs = append(errs, fmt.Errorf("GRPC_ADDR: %w", err))
+	}
+	if cfg.tlsCertFile == "" {
+		errs = append(errs, errors.New("TLS_CERT_FILE is required when GRPC_ADDR is set"))
+	}
+	if cfg.tlsKeyFile == "" {
+		errs = append(errs, errors.New("TLS_KEY_FILE is required when GRPC_ADDR is set"))
+	}
+	if cfg.agentNamespace == "" {
+		errs = append(errs, errors.New("AGENT_NAMESPACE is required when GRPC_ADDR is set"))
+	}
+	if cfg.agentServiceAccount == "" {
+		errs = append(errs, errors.New("AGENT_SERVICE_ACCOUNT is required when GRPC_ADDR is set"))
+	}
+	return cfg, errs
+}
+
+func parseListenAddrOrDefault(raw, fallback, name string) (string, error) {
+	addr := strings.TrimSpace(raw)
+	if addr == "" {
+		return fallback, nil
+	}
+	if err := validateListenAddr(addr); err != nil {
+		return "", fmt.Errorf("%s: %w", name, err)
+	}
+	return addr, nil
+}
+
+func parseOptionalLoopbackAddr(raw, name string) (string, error) {
+	addr := strings.TrimSpace(raw)
+	if addr == "" {
+		return "", nil
+	}
+	if err := validateLoopbackAddr(addr); err != nil {
+		return "", fmt.Errorf("%s: %w", name, err)
+	}
+	return addr, nil
 }
 
 func parsePositiveDuration(raw string, fallback time.Duration, name string) (time.Duration, error) {

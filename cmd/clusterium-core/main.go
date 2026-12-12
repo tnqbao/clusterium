@@ -12,8 +12,6 @@ import (
 	"net/http/pprof"
 	"os"
 	"os/signal"
-	"sort"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -33,15 +31,9 @@ import (
 	"github.com/tnqbao/clusterium/internal/topology"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/clientcmd"
 )
 
@@ -105,6 +97,15 @@ func main() {
 	}
 }
 
+type coreServers struct {
+	httpSrv  *http.Server
+	httpLis  net.Listener
+	pprofSrv *http.Server
+	pprofLis net.Listener
+	grpcSrv  *grpc.Server
+	grpcLis  net.Listener
+}
+
 func run(
 	ctx context.Context,
 	cfg Config,
@@ -117,6 +118,38 @@ func run(
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
+	store, engine := buildCoreState(cfg, dynClient, discClient, classifier, log)
+
+	var aggDurationNanos atomic.Uint64
+	wrappedIngest := func(agent model.Agent, flows []model.Flow) {
+		start := time.Now()
+		store.Ingest(agent, flows)
+		aggDurationNanos.Store(uint64(time.Since(start).Nanoseconds()))
+	}
+
+	servers, agentBinder, err := listenCoreServers(
+		ctx, cfg, restCfg, dynClient, store, engine, wrappedIngest, &aggDurationNanos, log,
+	)
+	if err != nil {
+		return err
+	}
+
+	errCh := make(chan error, 4)
+	startServers(servers, errCh, log)
+
+	var wg sync.WaitGroup
+	startWorkers(ctx, &wg, errCh, engine, agentBinder, store, cfg.FlowTTL)
+
+	return waitAndShutdown(ctx, cancel, errCh, servers, &wg, log)
+}
+
+func buildCoreState(
+	cfg Config,
+	dynClient dynamic.Interface,
+	discClient discovery.DiscoveryInterface,
+	classifier state.Classifier,
+	log *slog.Logger,
+) (*state.Store, *discengine.Engine) {
 	store := state.New(
 		topology.New(),
 		identity.New(identityHistoryLimit, cfg.FlowTTL),
@@ -127,7 +160,6 @@ func run(
 		cfg.ReplaySize,
 		cfg.FlowTTL,
 	)
-
 	engine := discengine.New(
 		dynClient,
 		discClient,
@@ -136,128 +168,162 @@ func run(
 		store.Delete,
 		log,
 	)
+	return store, engine
+}
 
-	var aggDurationNanos atomic.Uint64
-	wrappedIngest := func(agent model.Agent, flows []model.Flow) {
-		start := time.Now()
-		store.Ingest(agent, flows)
-		aggDurationNanos.Store(uint64(time.Since(start).Nanoseconds()))
-	}
+func listenCoreServers(
+	ctx context.Context,
+	cfg Config,
+	restCfg *rest.Config,
+	dynClient dynamic.Interface,
+	store *state.Store,
+	engine *discengine.Engine,
+	ingestFn func(model.Agent, []model.Flow),
+	aggDurationNanos *atomic.Uint64,
+	log *slog.Logger,
+) (*coreServers, *agentPodBinder, error) {
+	servers := &coreServers{}
 
 	var (
-		grpcSrv     *grpc.Server
-		grpcLis     net.Listener
 		ingestSrv   *ingest.Server
 		agentBinder *agentPodBinder
 	)
-
 	if cfg.GRPCAddr != "" {
-		k8sHTTPClient, err := rest.HTTPClientFor(restCfg)
-		if err != nil {
-			return fmt.Errorf("create kubernetes http client for auth: %w", err)
-		}
-
-		bindFn := store.Bind
-		if cfg.WatchNamespace != "" && cfg.WatchNamespace != cfg.AgentNamespace {
-			agentBinder = newAgentPodBinder(dynClient, cfg.AgentNamespace, log)
-			bindFn = agentBinder.Bind
-			log.Info("watch namespace differs from agent namespace; using dedicated agent pod binder",
-				"watch_namespace", cfg.WatchNamespace,
-				"agent_namespace", cfg.AgentNamespace,
-			)
-		}
-
-		verifier := auth.New(
-			k8sHTTPClient,
-			restCfg.Host,
-			cfg.AgentNamespace,
-			cfg.AgentServiceAccount,
-			bindFn,
+		var err error
+		servers.grpcSrv, servers.grpcLis, ingestSrv, agentBinder, err = setupGRPC(
+			cfg, restCfg, dynClient, store, ingestFn, log,
 		)
-		ingestSrv = ingest.New(verifier.Verify, wrappedIngest)
-
-		cert, err := tls.LoadX509KeyPair(cfg.TLSCertFile, cfg.TLSKeyFile)
 		if err != nil {
-			return fmt.Errorf("load gRPC TLS key pair: %w", err)
+			return nil, nil, err
 		}
-		tlsCfg := &tls.Config{
-			Certificates: []tls.Certificate{cert},
-			MinVersion:   tls.VersionTLS12,
-		}
-
-		grpcLis, err = net.Listen("tcp", cfg.GRPCAddr)
-		if err != nil {
-			return fmt.Errorf("listen gRPC %s: %w", cfg.GRPCAddr, err)
-		}
-
-		grpcSrv = grpc.NewServer(
-			grpc.Creds(credentials.NewTLS(tlsCfg)),
-			grpc.MaxConcurrentStreams(maxGRPCStreams),
-			grpc.MaxRecvMsgSize(maxGRPCMsgBytes),
-			grpc.MaxSendMsgSize(maxGRPCMsgBytes),
-		)
-		v1.RegisterTelemetryServer(grpcSrv, ingestSrv)
 	}
 
 	extraMetrics := func() string {
-		return formatExtraMetrics(engine, store, ingestSrv, &aggDurationNanos)
+		return formatExtraMetrics(engine, store, ingestSrv, aggDurationNanos)
 	}
-
 	apiSrv := httpapi.New(store, engine.Status, assets.Manifest(), extraMetrics, cfg.BatchInterval)
-	httpSrv := newHTTPServer(ctx, cfg.HTTPAddr, apiSrv)
-	httpLis, err := net.Listen("tcp", cfg.HTTPAddr)
+
+	var err error
+	servers.httpLis, err = net.Listen("tcp", cfg.HTTPAddr)
 	if err != nil {
-		if grpcLis != nil {
-			_ = grpcLis.Close()
-		}
-		return fmt.Errorf("listen HTTP %s: %w", cfg.HTTPAddr, err)
+		closeListeners(servers.grpcLis)
+		return nil, nil, fmt.Errorf("listen HTTP %s: %w", cfg.HTTPAddr, err)
 	}
+	servers.httpSrv = newHTTPServer(ctx, cfg.HTTPAddr, apiSrv)
 
-	var (
-		pprofSrv *http.Server
-		pprofLis net.Listener
-	)
 	if cfg.PprofAddr != "" {
-		pprofLis, err = net.Listen("tcp", cfg.PprofAddr)
+		servers.pprofLis, err = net.Listen("tcp", cfg.PprofAddr)
 		if err != nil {
-			_ = httpLis.Close()
-			if grpcLis != nil {
-				_ = grpcLis.Close()
-			}
-			return fmt.Errorf("listen pprof %s: %w", cfg.PprofAddr, err)
+			closeListeners(servers.httpLis, servers.grpcLis)
+			return nil, nil, fmt.Errorf("listen pprof %s: %w", cfg.PprofAddr, err)
 		}
-		pprofSrv = newHTTPServer(ctx, cfg.PprofAddr, newPprofMux())
+		servers.pprofSrv = newHTTPServer(ctx, cfg.PprofAddr, newPprofMux())
 	}
 
-	errCh := make(chan error, 4)
+	return servers, agentBinder, nil
+}
 
+func setupGRPC(
+	cfg Config,
+	restCfg *rest.Config,
+	dynClient dynamic.Interface,
+	store *state.Store,
+	ingestFn func(model.Agent, []model.Flow),
+	log *slog.Logger,
+) (*grpc.Server, net.Listener, *ingest.Server, *agentPodBinder, error) {
+	k8sHTTPClient, err := rest.HTTPClientFor(restCfg)
+	if err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("create kubernetes http client for auth: %w", err)
+	}
+
+	bindFn := store.Bind
+	var agentBinder *agentPodBinder
+	if cfg.WatchNamespace != "" && cfg.WatchNamespace != cfg.AgentNamespace {
+		agentBinder = newAgentPodBinderWithLimit(dynClient, cfg.AgentNamespace, cfg.MaxEntities, log)
+		bindFn = agentBinder.Bind
+		log.Info("watch namespace differs from agent namespace; using dedicated agent pod binder",
+			"watch_namespace", cfg.WatchNamespace,
+			"agent_namespace", cfg.AgentNamespace,
+		)
+	}
+
+	verifier := auth.New(
+		k8sHTTPClient,
+		restCfg.Host,
+		cfg.AgentNamespace,
+		cfg.AgentServiceAccount,
+		bindFn,
+	)
+	ingestSrv := ingest.New(verifier.Verify, ingestFn)
+
+	cert, err := tls.LoadX509KeyPair(cfg.TLSCertFile, cfg.TLSKeyFile)
+	if err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("load gRPC TLS key pair: %w", err)
+	}
+	tlsCfg := &tls.Config{
+		Certificates: []tls.Certificate{cert},
+		MinVersion:   tls.VersionTLS12,
+	}
+
+	grpcLis, err := net.Listen("tcp", cfg.GRPCAddr)
+	if err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("listen gRPC %s: %w", cfg.GRPCAddr, err)
+	}
+
+	grpcSrv := grpc.NewServer(
+		grpc.Creds(credentials.NewTLS(tlsCfg)),
+		grpc.MaxConcurrentStreams(maxGRPCStreams),
+		grpc.MaxRecvMsgSize(maxGRPCMsgBytes),
+		grpc.MaxSendMsgSize(maxGRPCMsgBytes),
+	)
+	v1.RegisterTelemetryServer(grpcSrv, ingestSrv)
+	return grpcSrv, grpcLis, ingestSrv, agentBinder, nil
+}
+
+func closeListeners(listeners ...net.Listener) {
+	for _, lis := range listeners {
+		if lis != nil {
+			_ = lis.Close()
+		}
+	}
+}
+
+func startServers(s *coreServers, errCh chan<- error, log *slog.Logger) {
 	go func() {
-		log.Info("core http server listening", "addr", httpLis.Addr().String())
-		if err := httpSrv.Serve(httpLis); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Info("core http server listening", "addr", s.httpLis.Addr().String())
+		if err := s.httpSrv.Serve(s.httpLis); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- fmt.Errorf("http server: %w", err)
 		}
 	}()
 
-	if pprofSrv != nil {
+	if s.pprofSrv != nil {
 		go func() {
-			log.Info("core pprof server listening", "addr", pprofLis.Addr().String())
-			if err := pprofSrv.Serve(pprofLis); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Info("core pprof server listening", "addr", s.pprofLis.Addr().String())
+			if err := s.pprofSrv.Serve(s.pprofLis); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				errCh <- fmt.Errorf("pprof server: %w", err)
 			}
 		}()
 	}
 
-	if grpcSrv != nil {
+	if s.grpcSrv != nil {
 		go func() {
-			log.Info("core grpc server listening", "addr", grpcLis.Addr().String())
-			if err := grpcSrv.Serve(grpcLis); err != nil {
+			log.Info("core grpc server listening", "addr", s.grpcLis.Addr().String())
+			if err := s.grpcSrv.Serve(s.grpcLis); err != nil {
 				errCh <- fmt.Errorf("grpc server: %w", err)
 			}
 		}()
 	}
+}
 
-	var wg sync.WaitGroup
-
+func startWorkers(
+	ctx context.Context,
+	wg *sync.WaitGroup,
+	errCh chan<- error,
+	engine *discengine.Engine,
+	agentBinder *agentPodBinder,
+	store *state.Store,
+	flowTTL time.Duration,
+) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -277,9 +343,18 @@ func run(
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		runPruneLoop(ctx, store, cfg.FlowTTL)
+		runPruneLoop(ctx, store, flowTTL)
 	}()
+}
 
+func waitAndShutdown(
+	ctx context.Context,
+	cancel context.CancelFunc,
+	errCh <-chan error,
+	s *coreServers,
+	wg *sync.WaitGroup,
+	log *slog.Logger,
+) error {
 	var runErr error
 	select {
 	case <-ctx.Done():
@@ -293,42 +368,52 @@ func run(
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer shutdownCancel()
 
-	if err := httpSrv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, context.Canceled) {
-		log.Warn("http server shutdown error", "error", err)
-	}
-	if pprofSrv != nil {
-		if err := pprofSrv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, context.Canceled) {
-			log.Warn("pprof server shutdown error", "error", err)
-		}
-	}
-	if grpcSrv != nil {
-		grpcDone := make(chan struct{})
-		go func() {
-			grpcSrv.GracefulStop()
-			close(grpcDone)
-		}()
-		select {
-		case <-grpcDone:
-		case <-shutdownCtx.Done():
-			log.Warn("grpc graceful stop timed out, forcing stop")
-			grpcSrv.Stop()
-		}
-	}
+	shutdownHTTP(shutdownCtx, "http", s.httpSrv, log)
+	shutdownHTTP(shutdownCtx, "pprof", s.pprofSrv, log)
+	shutdownGRPC(shutdownCtx, s.grpcSrv, log)
+	waitForWorkers(shutdownCtx, wg, log)
 
+	return runErr
+}
+
+func shutdownHTTP(ctx context.Context, name string, srv *http.Server, log *slog.Logger) {
+	if srv == nil {
+		return
+	}
+	if err := srv.Shutdown(ctx); err != nil && !errors.Is(err, context.Canceled) {
+		log.Warn(name+" server shutdown error", "error", err)
+	}
+}
+
+func shutdownGRPC(ctx context.Context, srv *grpc.Server, log *slog.Logger) {
+	if srv == nil {
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		srv.GracefulStop()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		log.Warn("grpc graceful stop timed out, forcing stop")
+		srv.Stop()
+	}
+}
+
+func waitForWorkers(ctx context.Context, wg *sync.WaitGroup, log *slog.Logger) {
 	done := make(chan struct{})
 	go func() {
 		wg.Wait()
 		close(done)
 	}()
-
 	select {
 	case <-done:
 		log.Info("core shutdown complete")
-	case <-shutdownCtx.Done():
+	case <-ctx.Done():
 		log.Warn("core shutdown timed out waiting for workers")
 	}
-
-	return runErr
 }
 
 func loadAssetOverrides(path string) (map[string]string, error) {
@@ -386,176 +471,6 @@ func runPruneLoop(ctx context.Context, store *state.Store, ttl time.Duration) {
 	}
 }
 
-func formatExtraMetrics(
-	engine *discengine.Engine,
-	store *state.Store,
-	ingestSrv *ingest.Server,
-	aggDurationNanos *atomic.Uint64,
-) string {
-	var b strings.Builder
-
-	fmt.Fprintf(&b, "# HELP clusterium_discovery_errors_total Total discovery and watch/normalize errors.\n")
-	fmt.Fprintf(&b, "# TYPE clusterium_discovery_errors_total counter\n")
-	fmt.Fprintf(&b, "clusterium_discovery_errors_total %d\n", engine.Errors())
-
-	status := engine.Status()
-	resources := make([]string, 0, len(status))
-	for res := range status {
-		resources = append(resources, res)
-	}
-	sort.Strings(resources)
-
-	fmt.Fprintf(&b, "# HELP clusterium_discovery_resource_synced Whether each tracked Kubernetes resource informer has synced (1 = synced, 0 = not synced).\n")
-	fmt.Fprintf(&b, "# TYPE clusterium_discovery_resource_synced gauge\n")
-	for _, res := range resources {
-		val := 0
-		if status[res] {
-			val = 1
-		}
-		fmt.Fprintf(&b, "clusterium_discovery_resource_synced{resource=%q} %d\n", escapePromLabel(res), val)
-	}
-
-	fmt.Fprintf(&b, "# HELP clusterium_store_dropped_total Total items dropped or evicted by the state store.\n")
-	fmt.Fprintf(&b, "# TYPE clusterium_store_dropped_total counter\n")
-	fmt.Fprintf(&b, "clusterium_store_dropped_total %d\n", store.Dropped())
-
-	var accepted, gaps uint64
-	if ingestSrv != nil {
-		accepted = ingestSrv.Accepted()
-		gaps = ingestSrv.Gaps()
-	}
-
-	fmt.Fprintf(&b, "# HELP clusterium_ingest_accepted_total Total flow records accepted by gRPC ingest.\n")
-	fmt.Fprintf(&b, "# TYPE clusterium_ingest_accepted_total counter\n")
-	fmt.Fprintf(&b, "clusterium_ingest_accepted_total %d\n", accepted)
-
-	fmt.Fprintf(&b, "# HELP clusterium_ingest_gaps_total Total sequence gaps detected by gRPC ingest.\n")
-	fmt.Fprintf(&b, "# TYPE clusterium_ingest_gaps_total counter\n")
-	fmt.Fprintf(&b, "clusterium_ingest_gaps_total %d\n", gaps)
-
-	var aggSec float64
-	if aggDurationNanos != nil {
-		aggSec = float64(aggDurationNanos.Load()) / 1e9
-	}
-	fmt.Fprintf(&b, "# HELP clusterium_ingest_aggregation_duration_seconds Duration of the latest ingest aggregation call in seconds.\n")
-	fmt.Fprintf(&b, "# TYPE clusterium_ingest_aggregation_duration_seconds gauge\n")
-	fmt.Fprintf(&b, "clusterium_ingest_aggregation_duration_seconds %g\n", aggSec)
-
-	return b.String()
-}
-
-type agentPodBinding struct {
-	nodeName       string
-	serviceAccount string
-	phase          string
-	terminating    bool
-}
-
-type agentPodBinder struct {
-	client    dynamic.Interface
-	namespace string
-	log       *slog.Logger
-
-	mu   sync.RWMutex
-	pods map[string]agentPodBinding
-}
-
-func newAgentPodBinder(client dynamic.Interface, namespace string, log *slog.Logger) *agentPodBinder {
-	return &agentPodBinder{
-		client:    client,
-		namespace: namespace,
-		log:       log,
-		pods:      make(map[string]agentPodBinding),
-	}
-}
-
-func (b *agentPodBinder) Run(ctx context.Context) {
-	podsGVR := schema.GroupVersionResource{Group: "", Version: "v1", Resource: "pods"}
-	lw := &cache.ListWatch{
-		ListFunc: func(opts metav1.ListOptions) (runtime.Object, error) {
-			return b.client.Resource(podsGVR).Namespace(b.namespace).List(ctx, opts)
-		},
-		WatchFunc: func(opts metav1.ListOptions) (watch.Interface, error) {
-			return b.client.Resource(podsGVR).Namespace(b.namespace).Watch(ctx, opts)
-		},
-	}
-
-	inf := cache.NewSharedIndexInformer(lw, &unstructured.Unstructured{}, 0, cache.Indexers{})
-	if err := inf.SetWatchErrorHandler(func(_ *cache.Reflector, err error) {
-		b.log.Warn("agent pod binder watch error", "namespace", b.namespace, "err", err)
-	}); err != nil {
-		b.log.Warn("failed to set agent pod binder watch error handler", "err", err)
-	}
-
-	if _, err := inf.AddEventHandler(cache.ResourceEventHandlerFuncs{
-		AddFunc: func(obj any) {
-			b.upsert(obj)
-		},
-		UpdateFunc: func(_, newObj any) {
-			b.upsert(newObj)
-		},
-		DeleteFunc: func(obj any) {
-			b.delete(obj)
-		},
-	}); err != nil {
-		b.log.Warn("failed to add agent pod binder event handler", "err", err)
-	}
-
-	inf.Run(ctx.Done())
-}
-
-func (b *agentPodBinder) upsert(obj any) {
-	u, ok := obj.(*unstructured.Unstructured)
-	if !ok || u == nil {
-		return
-	}
-	ent, err := discengine.Normalize(u)
-	if err != nil || ent.UID == "" || ent.Kind != "Pod" {
-		return
-	}
-	b.mu.Lock()
-	b.pods[ent.UID] = agentPodBinding{
-		nodeName:       ent.NodeName,
-		serviceAccount: ent.ServiceAccount,
-		phase:          ent.Phase,
-		terminating:    ent.Terminating,
-	}
-	b.mu.Unlock()
-}
-
-func (b *agentPodBinder) delete(obj any) {
-	if tombstone, ok := obj.(cache.DeletedFinalStateUnknown); ok {
-		obj = tombstone.Obj
-	}
-	u, ok := obj.(*unstructured.Unstructured)
-	if !ok || u == nil {
-		return
-	}
-	uid := string(u.GetUID())
-	if uid == "" {
-		return
-	}
-	b.mu.Lock()
-	delete(b.pods, uid)
-	b.mu.Unlock()
-}
-
-func (b *agentPodBinder) Bind(uid, node, sa string) bool {
-	if uid == "" || node == "" || sa == "" {
-		return false
-	}
-	b.mu.RLock()
-	pod, ok := b.pods[uid]
-	b.mu.RUnlock()
-	if !ok {
-		return false
-	}
-	return !pod.terminating &&
-		pod.phase == "Running" &&
-		pod.nodeName == node &&
-		pod.serviceAccount == sa
-}
-
 func newHTTPServer(ctx context.Context, addr string, handler http.Handler) *http.Server {
 	return &http.Server{
 		Addr:              addr,
@@ -576,10 +491,4 @@ func newPprofMux() *http.ServeMux {
 	mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
 	mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
 	return mux
-}
-
-func escapePromLabel(v string) string {
-	v = strings.ReplaceAll(v, `\`, `\\`)
-	v = strings.ReplaceAll(v, "\n", `\n`)
-	return strings.ReplaceAll(v, `"`, `\"`)
 }
