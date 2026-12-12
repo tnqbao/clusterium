@@ -1,0 +1,81 @@
+# Clusterium Telemetry & Discovery Limitations
+
+This document describes the exact boundaries, kernel requirements, sampling/loss semantics, identity attribution limits, authentication/TLS behavior, and verification status of Clusterium (`github.com/tnqbao/clusterium`) as implemented in the repository.
+
+## 1. eBPF Capture Scope (`bpf/cgroup_skb_egress.bpf.c` & `internal/capture`)
+
+- **Linux cgroup v2 `cgroup_skb/egress` only**:
+  - `clusterium-agent` attaches a single eBPF hook (`SEC("cgroup_skb/egress")`, `ebpf.AttachCGroupInetEgress`) at `CGROUP_ROOT` (default `/sys/fs/cgroup`).
+  - Ingress packets, XDP, TC, kprobes, and socket filters are **not** attached.
+  - `detectCgroupV2` checks `statfs` for `CGROUP2_SUPER_MAGIC`; cgroup v1 hierarchies are rejected.
+  - Non-Linux platforms return `capture.ErrUnsupportedOS`.
+- **Kernel >= 5.8 ringbuf & little endian**:
+  - `probeKernelFeatures` requires kernel support for `ebpf.CGroupSKB` and `ebpf.RingBuf` (`BPF_MAP_TYPE_RINGBUF`, introduced in Linux 5.8).
+  - eBPF bytecode is generated with `bpf2go -target bpfel` (`internal/capture/capture_bpfel.o`), and `internal/capture/decode.go` decodes `packet_event` records using `binary.LittleEndian`. Big-endian hosts are not supported.
+- **Capabilities & kernel policies**:
+  - The Helm DaemonSet grants `CAP_BPF` and `CAP_NET_ADMIN` (`privileged: false`, `allowPrivilegeEscalation: false`, `runAsUser: 0`).
+  - Host LSM policies (SELinux/AppArmor), seccomp profiles, `kernel.unprivileged_bpf_disabled`, or missing capabilities/cgroup2 can still block BPF loading or attachment.
+  - When capture initialization fails, `clusterium-agent` logs the error, sets its capability to `discovery-only`, marks `/readyz` ready, and continues sending capability heartbeats to `clusterium-core`.
+- **Passive metadata only (no payload or packet modification)**:
+  - The eBPF program reads only L3/L4 header fields via `bpf_skb_load_bytes`, `bpf_skb_cgroup_id(skb)`, and `skb->len`. It always returns `1` (allow) and never inspects application payloads or drops/modifies packets.
+- **`skb->len` is not wire-exact**:
+  - Reported byte counts use `skb->len` at `cgroup_skb/egress`, which reflects kernel socket-buffer length prior to NIC/driver L2 framing, GSO/TSO segmentation, or tunnel/encapsulation overhead.
+
+## 2. Protocol & Packet Parsing Limitations
+
+- **Supported protocols**: Only `ETH_P_IP` (IPv4) and `ETH_P_IPV6` (IPv6) carrying `IPPROTO_TCP` (6) or `IPPROTO_UDP` (17) are recorded.
+- **Unsupported / ignored traffic**:
+  - Non-IP traffic (e.g., ARP) and other L4 protocols (ICMP, ICMPv6, SCTP, GRE, ESP, etc.) are ignored.
+  - **IPv4 fragments**: Packets with `(frag_off & 0x3FFF) != 0` are ignored.
+  - **IPv6 extension headers**: Extension header traversal is bounded to at most 4 iterations over `HOPOPTS`, `ROUTING`, and `DSTOPTS`. Packets with `IPPROTO_FRAGMENT`, more than 4 extension headers, or other next-headers are ignored.
+- **No inferred L7, RTT, or connection counts**:
+  - Emitted flows contain only L3/L4 5-tuple metadata, `cgroup_id`, `bytes`, `packets` (1 per sampled `skb`), `direction` (`"egress"`), `node`, and observation timestamp.
+  - Clusterium does **not** parse L7 protocols (HTTP/gRPC/DNS), measure RTT/latency, or track TCP connection/handshake counts.
+
+## 3. Sampling, Aggregation, and Loss Accounting
+
+- **Sampling (`SAMPLE_EVERY`)**:
+  - When `SAMPLE_EVERY > 1`, a per-CPU counter (`sample_counter`) admits 1 out of every N packets (`cur % sample_n == 0`).
+  - Byte and packet counters reflect **raw sampled observations** and are not multiplied or extrapolated by `SAMPLE_EVERY`.
+- **Kernel ringbuf drops**:
+  - The eBPF `events` ring buffer is fixed at `256 * 1024` bytes (256 KiB). When full, `bpf_ringbuf_reserve` fails and increments `drop_counter`.
+  - Userspace polls `drop_counter` every `250ms` and reports incremental drops via `Sender.Lost`.
+- **Agent & Core bounds**:
+  - `clusterium-agent` (`internal/sender`) aggregates flows per `BATCH_INTERVAL` up to `MAX_KEYS` (clamped to `4096`); additional keys in that window are dropped and counted as `lost`. Failed gRPC sends after `5` retries drop the batch (`batchesDropped`).
+  - `clusterium-core` (`internal/state`) caps retained flows at `MAX_FLOWS` (default `150000`) and entities at `MAX_ENTITIES` (default `50000`), evicting/dropping with `clusterium_store_dropped_total`.
+
+## 4. Identity Resolution & Ambiguity (`internal/identity`)
+
+- **Shared / `hostNetwork` IPs**:
+  - `hostNetwork: true` pods share the node's IP address. Without a unique non-hostNetwork match, `internal/identity` marks the endpoint as `ip:<addr>` with evidence `host_network_ambiguous` and low confidence (`0.2`).
+- **Ambiguous IP / Endpoint mappings**:
+  - When multiple active entities or endpoints share an IP at the observation timestamp, resolution falls back to `ip:<addr>` with `ambiguous_ip` or `ambiguous_endpoint` (`0.2` confidence).
+- **Cgroup ID enrichment**:
+  - While the eBPF program emits `cgroup_id` and `internal/identity` indexes `CgroupID` when present on container DTOs, Kubernetes Pod API objects normalized by `internal/discovery` do not include host kernel cgroup IDs, so IP + `Node` + historical interval matching is used in practice.
+
+## 5. Authentication, Role/JWT Binding, and TLS/CA Rotation
+
+- **Role & JWT binding (`internal/auth` & `cmd/clusterium-core`)**:
+  - `clusterium-core` validates gRPC bearer tokens (RS256) against Kubernetes OIDC discovery (`/.well-known/openid-configuration`) and JWKS (`/openid/v1/jwks`), caching keys for `5m`.
+  - Tokens must match `aud="clusterium"`, `sub="system:serviceaccount:<AGENT_NAMESPACE>:<AGENT_SERVICE_ACCOUNT>"`, `kubernetes.io.namespace`, `kubernetes.io.serviceaccount.name`, `kubernetes.io.pod.uid == agentID`, and (if present) `kubernetes.io.node.name == node`.
+  - `agentPodBinder` watches Pods in `AGENT_NAMESPACE` and rejects batches if the Pod UID is not live, terminating, or mismatched on node/ServiceAccount.
+- **TLS & CA rotation**:
+  - `clusterium-core` loads `TLS_CERT_FILE` and `TLS_KEY_FILE` once at startup (`tls.LoadX509KeyPair`); there is no in-process certificate hot-reload.
+  - `clusterium-agent` loads `CA_FILE` once at startup in `sender.New`; there is no CA hot-reload.
+  - `TOKEN_FILE` **is** re-read on every gRPC stream dial/reconnect, so projected ServiceAccount token rotation takes effect on reconnect. Rotating Core's TLS certificate or CA requires restarting the affected pods (the Helm chart annotates pod templates with `clusterium.io/tls-revision`).
+
+## 6. Optional Kubernetes Discovery (`internal/discovery`)
+
+- `clusterium-core` watches 14 built-in Kubernetes resource types using read-only `get`/`list`/`watch` and never accesses `Secret` resources.
+- Optional allowlisted APIs (Gateway API `gateways`, `httproutes`, `grpcroutes`, `tcproutes`, `tlsroutes`, `udproutes`, and Argo `rollouts`) are only watched if discovered in the cluster API group list **and** permitted by RBAC (`rbac.gatewayAPI.enabled` and `rbac.rollouts.enabled` default to `false` in `deploy/helm/clusterium/values.yaml`).
+
+## 7. Verification Scope
+
+- **Verified**:
+  - Go build, `go vet`, and the local unit and `-race` test suite passed.
+  - Live read-only Kubernetes `v1.32.2` local Kind single-node discovery & WebSocket verification passed: `14` resource types synced, `6` namespaces, `10` pods, `12` workload records, `3` services, `45` total entities / `76` edges / `10` placements, and WebSocket resume and gap recovery against real UID sets.
+  - `clusterium-agent` binary ran and degraded cleanly to `discovery-only` fallback mode.
+  - Helm lint/template rendering (`agent.enabled=true` and `agent.enabled=false`) and local in-process microbenchmarks ([docs/performance.md](performance.md)) have been executed. Note that `client-go` informer caches follow live cluster inventory, and in-process benchmarks do not represent live cluster eBPF traffic.
+- **Not verified / failed in current environment**:
+  - `CLUSTERIUM_LIVE_BPF=1` failed with kernel `operation not permitted`; actual live eBPF traffic observation is **not** verified.
+  - Cluster Helm deployment (install/upgrade/uninstall), rolling upgrade/token-rotation/multi-node soak, idle CPU/memory targets, and remote CI execution remain open (see [TODO.md](../TODO.md)).
