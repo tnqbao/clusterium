@@ -13,6 +13,7 @@ import (
 	"time"
 
 	v1 "github.com/tnqbao/clusterium/api/proto/v1"
+	"github.com/tnqbao/clusterium/internal/auth"
 	"github.com/tnqbao/clusterium/internal/model"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -93,6 +94,7 @@ func TestStreamFlows_AuthFailure(t *testing.T) {
 	defer slog.SetDefault(prevLogger)
 
 	const secretToken = "super-secret-jwt-token"
+	const rawErrSecret = "raw-err-secret-claim-value"
 	var verifyCalls int
 	srv := New(
 		func(_ context.Context, token, node, agentID string) error {
@@ -100,7 +102,7 @@ func TestStreamFlows_AuthFailure(t *testing.T) {
 			if token == secretToken && node == "node-1" && agentID == "agent-1" {
 				return nil
 			}
-			return errors.New("bad token")
+			return errors.New("bad token: " + rawErrSecret)
 		},
 		nil,
 	)
@@ -169,8 +171,54 @@ func TestStreamFlows_AuthFailure(t *testing.T) {
 	if _, err := stream.Recv(); status.Code(err) != codes.Unauthenticated {
 		t.Fatalf("expected Unauthenticated, got %v", err)
 	}
-	if strings.Contains(logBuf.String(), secretToken) {
-		t.Fatalf("bearer token leaked into logs: %s", logBuf.String())
+	logs := logBuf.String()
+	if strings.Contains(logs, secretToken) {
+		t.Fatalf("bearer token leaked into logs: %s", logs)
+	}
+	if strings.Contains(logs, rawErrSecret) {
+		t.Fatalf("raw error leaked into logs: %s", logs)
+	}
+	if !strings.Contains(logs, "reason=unknown") {
+		t.Fatalf("expected reason=unknown in logs, got: %s", logs)
+	}
+
+	// Verify real auth.Verifier classification is logged without leaking token, claims, or headers.
+	logBuf.Reset()
+	v := auth.New(nil, "://invalid-api-url", "clusterium-system", "clusterium-agent", func(_, _, _ string) bool { return true })
+	realSrv := New(v.Verify, nil)
+	realClient, realCleanup := startBufconnServer(t, realSrv)
+	defer realCleanup()
+
+	ctx2, cancel2 := context.WithTimeout(
+		metadata.NewOutgoingContext(context.Background(), metadata.Pairs(
+			"authorization", "Bearer "+secretToken,
+			"x-secret-header", "sensitive-header-val",
+		)),
+		2*time.Second,
+	)
+	defer cancel2()
+	stream2, err := realClient.StreamFlows(ctx2)
+	if err != nil {
+		t.Fatalf("StreamFlows real: %v", err)
+	}
+	if err := stream2.Send(validBatch(1, now)); err != nil {
+		t.Fatalf("Send real: %v", err)
+	}
+	_, err = stream2.Recv()
+	if status.Code(err) != codes.Unauthenticated || !strings.Contains(err.Error(), "unauthorized") {
+		t.Fatalf("expected generic Unauthenticated unauthorized error, got %v", err)
+	}
+	if strings.Contains(err.Error(), "metadata_request") {
+		t.Fatalf("public error leaked failure reason: %v", err)
+	}
+	realLogs := logBuf.String()
+	if !strings.Contains(realLogs, "reason=metadata_request") {
+		t.Fatalf("expected reason=metadata_request in logs, got: %s", realLogs)
+	}
+	for _, secret := range []string{secretToken, "sensitive-header-val", "x-secret-header", "invalid-api-url"} {
+		if strings.Contains(realLogs, secret) {
+			t.Fatalf("sensitive value %q leaked into logs: %s", secret, realLogs)
+		}
 	}
 }
 

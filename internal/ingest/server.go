@@ -13,6 +13,7 @@ import (
 	"time"
 
 	v1 "github.com/tnqbao/clusterium/api/proto/v1"
+	"github.com/tnqbao/clusterium/internal/auth"
 	"github.com/tnqbao/clusterium/internal/model"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -160,6 +161,7 @@ func (s *Server) authenticateBatch(ctx context.Context, batch *v1.Batch) error {
 		slog.Warn("telemetry batch authentication failed",
 			"node", batch.Node,
 			"agent_id", batch.AgentId,
+			"reason", auth.FailureReason(err),
 		)
 		return status.Error(codes.Unauthenticated, "unauthorized")
 	}

@@ -6,6 +6,7 @@ import (
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -247,4 +248,247 @@ func TestVerify_CacheExpiryAndFailClosed(t *testing.T) {
 	if err := vBig.Verify(ctx, tok, "node-1", "pod-uid-1"); err == nil {
 		t.Fatal("expected oversized response to fail closed")
 	}
+}
+
+func TestFailureReason_ClassificationsAndUnwrap(t *testing.T) {
+	if got := FailureReason(nil); got != "" {
+		t.Fatalf("FailureReason(nil) = %q, want empty", got)
+	}
+	if got := FailureReason(errors.New("secret error detail")); got != "unknown" {
+		t.Fatalf("FailureReason(unclassified) = %q, want unknown", got)
+	}
+
+	now := time.Date(2026, 12, 13, 2, 0, 0, 0, time.UTC)
+	priv := mustGenerateKey(t)
+	otherPriv := mustGenerateKey(t)
+	const kid = "key-1"
+
+	srv := newTestOIDCServer(t, "https://kubernetes.default.svc", []jwkKey{jwkFromPublicKey(kid, &priv.PublicKey)}, nil, nil)
+	defer srv.Close()
+
+	newVerifier := func(bind func(uid, node, sa string) bool) *Verifier {
+		v := New(srv.Client(), srv.URL, "clusterium-system", "clusterium-agent", bind)
+		v.now = func() time.Time { return now }
+		return v
+	}
+
+	allowBind := func(uid, node, sa string) bool { return true }
+	ctx := context.Background()
+
+	// Unconfigured & input errors.
+	var nilVerifier *Verifier
+	if err := nilVerifier.Verify(ctx, "tok", "node-1", "pod-uid-1"); FailureReason(err) != "verifier_not_configured" {
+		t.Fatalf("nil verifier reason = %q, want verifier_not_configured", FailureReason(err))
+	}
+	//nolint:staticcheck // intentionally testing nil context handling
+	if err := newVerifier(allowBind).Verify(nil, "tok", "node-1", "pod-uid-1"); FailureReason(err) != "nil_context" {
+		t.Fatalf("nil ctx reason = %q, want nil_context", FailureReason(err))
+	}
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := newVerifier(allowBind).Verify(canceledCtx, "tok", "node-1", "pod-uid-1"); FailureReason(err) != "context_canceled" {
+		t.Fatalf("canceled ctx reason = %q, want context_canceled", FailureReason(err))
+	}
+	if err := newVerifier(allowBind).Verify(ctx, "", "node-1", "pod-uid-1"); FailureReason(err) != "missing_input" {
+		t.Fatalf("missing input reason = %q, want missing_input", FailureReason(err))
+	}
+
+	// Token parsing & claim errors.
+	v := newVerifier(allowBind)
+	tokCases := []struct {
+		name       string
+		token      string
+		wantReason string
+		wantIs     error
+	}{
+		{
+			name:       "malformed",
+			token:      "not-a-jwt",
+			wantReason: "malformed",
+			wantIs:     jwt.ErrTokenMalformed,
+		},
+		{
+			name:       "unknown kid",
+			token:      signToken(t, priv, "unknown-kid", validClaims(now)),
+			wantReason: "bad_key",
+		},
+		{
+			name:       "missing kid",
+			token:      signToken(t, priv, "", validClaims(now)),
+			wantReason: "bad_key",
+		},
+		{
+			name:       "signature",
+			token:      signToken(t, otherPriv, kid, validClaims(now)),
+			wantReason: "signature",
+			wantIs:     jwt.ErrTokenSignatureInvalid,
+		},
+		{
+			name: "issuer",
+			token: func() string {
+				c := validClaims(now)
+				c.Issuer = "https://other.invalid"
+				return signToken(t, priv, kid, c)
+			}(),
+			wantReason: "issuer",
+			wantIs:     jwt.ErrTokenInvalidIssuer,
+		},
+		{
+			name: "audience",
+			token: func() string {
+				c := validClaims(now)
+				c.Audience = jwt.ClaimStrings{"wrong-aud"}
+				return signToken(t, priv, kid, c)
+			}(),
+			wantReason: "audience",
+			wantIs:     jwt.ErrTokenInvalidAudience,
+		},
+		{
+			name: "expired",
+			token: func() string {
+				c := validClaims(now)
+				c.ExpiresAt = jwt.NewNumericDate(now.Add(-time.Minute))
+				return signToken(t, priv, kid, c)
+			}(),
+			wantReason: "expired",
+			wantIs:     jwt.ErrTokenExpired,
+		},
+		{
+			name: "not valid yet",
+			token: func() string {
+				c := validClaims(now)
+				c.NotBefore = jwt.NewNumericDate(now.Add(2 * time.Minute))
+				return signToken(t, priv, kid, c)
+			}(),
+			wantReason: "not_valid_yet",
+			wantIs:     jwt.ErrTokenNotValidYet,
+		},
+		{
+			name: "subject",
+			token: func() string {
+				c := validClaims(now)
+				c.Subject = "system:serviceaccount:clusterium-system:other"
+				return signToken(t, priv, kid, c)
+			}(),
+			wantReason: "subject",
+			wantIs:     jwt.ErrTokenInvalidSubject,
+		},
+	}
+
+	for _, tc := range tokCases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := v.Verify(ctx, tc.token, "node-1", "pod-uid-1")
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			if got := FailureReason(err); got != tc.wantReason {
+				t.Fatalf("FailureReason = %q, want %q (err=%v)", got, tc.wantReason, err)
+			}
+			if tc.wantIs != nil && !errors.Is(err, tc.wantIs) {
+				t.Fatalf("errors.Is(%v, %v) = false, want true", err, tc.wantIs)
+			}
+			if err.Error() == "" {
+				t.Fatal("expected non-empty Error()")
+			}
+		})
+	}
+
+	// Binding errors.
+	t.Run("binding_namespace", func(t *testing.T) {
+		c := validClaims(now)
+		c.KubernetesIO.Namespace = "other-ns"
+		err := v.Verify(ctx, signToken(t, priv, kid, c), "node-1", "pod-uid-1")
+		if got := FailureReason(err); got != "binding_namespace" {
+			t.Fatalf("got %q, want binding_namespace", got)
+		}
+	})
+	t.Run("binding_sa", func(t *testing.T) {
+		c := validClaims(now)
+		c.KubernetesIO.ServiceAccount.Name = "other-sa"
+		err := v.Verify(ctx, signToken(t, priv, kid, c), "node-1", "pod-uid-1")
+		if got := FailureReason(err); got != "binding_sa" {
+			t.Fatalf("got %q, want binding_sa", got)
+		}
+	})
+	t.Run("binding_pod_uid", func(t *testing.T) {
+		err := v.Verify(ctx, signToken(t, priv, kid, validClaims(now)), "node-1", "other-pod-uid")
+		if got := FailureReason(err); got != "binding_pod_uid" {
+			t.Fatalf("got %q, want binding_pod_uid", got)
+		}
+	})
+	t.Run("binding_node", func(t *testing.T) {
+		err := v.Verify(ctx, signToken(t, priv, kid, validClaims(now)), "other-node", "pod-uid-1")
+		if got := FailureReason(err); got != "binding_node" {
+			t.Fatalf("got %q, want binding_node", got)
+		}
+	})
+	t.Run("binding_live", func(t *testing.T) {
+		vReject := newVerifier(func(uid, node, sa string) bool { return false })
+		err := vReject.Verify(ctx, signToken(t, priv, kid, validClaims(now)), "node-1", "pod-uid-1")
+		if got := FailureReason(err); got != "binding_live" {
+			t.Fatalf("got %q, want binding_live", got)
+		}
+	})
+
+	// Metadata errors.
+	validTok := signToken(t, priv, kid, validClaims(now))
+
+	t.Run("metadata_request", func(t *testing.T) {
+		vBadURL := New(srv.Client(), "://bad-url", "clusterium-system", "clusterium-agent", allowBind)
+		err := vBadURL.Verify(ctx, validTok, "node-1", "pod-uid-1")
+		if got := FailureReason(err); got != "metadata_request" {
+			t.Fatalf("got %q, want metadata_request", got)
+		}
+	})
+
+	t.Run("metadata_network", func(t *testing.T) {
+		closedSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+		closedSrv.Close()
+		vNet := New(closedSrv.Client(), closedSrv.URL, "clusterium-system", "clusterium-agent", allowBind)
+		err := vNet.Verify(ctx, validTok, "node-1", "pod-uid-1")
+		if got := FailureReason(err); got != "metadata_network" {
+			t.Fatalf("got %q, want metadata_network", got)
+		}
+	})
+
+	t.Run("metadata_oidc_http_403", func(t *testing.T) {
+		oidcErrSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusForbidden)
+		}))
+		defer oidcErrSrv.Close()
+		vOIDC := New(oidcErrSrv.Client(), oidcErrSrv.URL, "clusterium-system", "clusterium-agent", allowBind)
+		err := vOIDC.Verify(ctx, validTok, "node-1", "pod-uid-1")
+		if got := FailureReason(err); got != "metadata_oidc_http_403" {
+			t.Fatalf("got %q, want metadata_oidc_http_403", got)
+		}
+	})
+
+	t.Run("metadata_jwks_http_401", func(t *testing.T) {
+		mux := http.NewServeMux()
+		mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]string{"issuer": "https://kubernetes.default.svc"})
+		})
+		mux.HandleFunc("/openid/v1/jwks", func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusUnauthorized)
+		})
+		jwksErrSrv := httptest.NewServer(mux)
+		defer jwksErrSrv.Close()
+		vJWKS := New(jwksErrSrv.Client(), jwksErrSrv.URL, "clusterium-system", "clusterium-agent", allowBind)
+		err := vJWKS.Verify(ctx, validTok, "node-1", "pod-uid-1")
+		if got := FailureReason(err); got != "metadata_jwks_http_401" {
+			t.Fatalf("got %q, want metadata_jwks_http_401", got)
+		}
+	})
+
+	t.Run("metadata_parse_invalid_json", func(t *testing.T) {
+		badJSONSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte("{not-json"))
+		}))
+		defer badJSONSrv.Close()
+		vParse := New(badJSONSrv.Client(), badJSONSrv.URL, "clusterium-system", "clusterium-agent", allowBind)
+		err := vParse.Verify(ctx, validTok, "node-1", "pod-uid-1")
+		if got := FailureReason(err); got != "metadata_parse" {
+			t.Fatalf("got %q, want metadata_parse", got)
+		}
+	})
 }

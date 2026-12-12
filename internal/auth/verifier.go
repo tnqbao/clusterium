@@ -115,18 +115,55 @@ func (v *Verifier) Verify(ctx context.Context, token, node, agentID string) erro
 	return v.validateBinding(claims, node, agentID)
 }
 
+// FailureReason returns a safe, fixed allowlisted classification label for an
+// error returned by Verify. It returns "" for a nil error and "unknown" for
+// unclassified errors.
+func FailureReason(err error) string {
+	if err == nil {
+		return ""
+	}
+	var re *reasonError
+	if errors.As(err, &re) && re.reason != "" {
+		return re.reason
+	}
+	return "unknown"
+}
+
+type reasonError struct {
+	reason string
+	err    error
+}
+
+func (e *reasonError) Error() string {
+	if e.err == nil {
+		return e.reason
+	}
+	return e.err.Error()
+}
+
+func (e *reasonError) Unwrap() error {
+	return e.err
+}
+
+func withReason(reason string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return &reasonError{reason: reason, err: err}
+}
+
 func (v *Verifier) validateVerifyInputs(ctx context.Context, token, node, agentID string) error {
 	if v == nil || v.apiURL == "" || v.namespace == "" || v.serviceAccount == "" || v.bind == nil {
-		return errors.New("auth: verifier not configured")
+		return withReason("verifier_not_configured", errors.New("auth: verifier not configured"))
 	}
 	if ctx == nil {
-		return errors.New("auth: nil context")
+		return withReason("nil_context", errors.New("auth: nil context"))
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return withReason("context_canceled", err)
 	}
 	if token == "" || node == "" || agentID == "" {
-		return errors.New("auth: missing token, node, or agentID")
+		return withReason("missing_input", errors.New("auth: missing token, node, or agentID"))
 	}
 	return nil
 }
@@ -147,44 +184,67 @@ func (v *Verifier) parseToken(token, issuer string, keys map[string]*rsa.PublicK
 		return resolveRS256Key(t, keys)
 	})
 	if err != nil {
-		return nil, fmt.Errorf("auth: invalid token: %w", err)
+		return nil, withReason(classifyTokenError(err), fmt.Errorf("auth: invalid token: %w", err))
 	}
 	if !parsed.Valid {
-		return nil, errors.New("auth: invalid token")
+		return nil, withReason("malformed", errors.New("auth: invalid token"))
 	}
 	return &claims, nil
 }
 
+func classifyTokenError(err error) string {
+	var re *reasonError
+	if errors.As(err, &re) && re.reason != "" {
+		return re.reason
+	}
+	switch {
+	case errors.Is(err, jwt.ErrTokenSignatureInvalid):
+		return "signature"
+	case errors.Is(err, jwt.ErrTokenInvalidIssuer):
+		return "issuer"
+	case errors.Is(err, jwt.ErrTokenInvalidAudience):
+		return "audience"
+	case errors.Is(err, jwt.ErrTokenExpired):
+		return "expired"
+	case errors.Is(err, jwt.ErrTokenNotValidYet), errors.Is(err, jwt.ErrTokenUsedBeforeIssued):
+		return "not_valid_yet"
+	case errors.Is(err, jwt.ErrTokenInvalidSubject):
+		return "subject"
+	default:
+		return "malformed"
+	}
+}
+
 func resolveRS256Key(t *jwt.Token, keys map[string]*rsa.PublicKey) (*rsa.PublicKey, error) {
 	if t.Method.Alg() != jwt.SigningMethodRS256.Alg() {
-		return nil, errors.New("auth: unexpected signing algorithm")
+		return nil, withReason("bad_key", errors.New("auth: unexpected signing algorithm"))
 	}
 	kid, ok := t.Header["kid"].(string)
 	if !ok || kid == "" {
-		return nil, errors.New("auth: missing kid header")
+		return nil, withReason("bad_key", errors.New("auth: missing kid header"))
 	}
 	key, ok := keys[kid]
 	if !ok {
-		return nil, errors.New("auth: unknown key id")
+		return nil, withReason("bad_key", errors.New("auth: unknown key id"))
 	}
 	return key, nil
 }
 
 func (v *Verifier) validateBinding(claims *k8sClaims, node, agentID string) error {
 	if claims.KubernetesIO.Namespace != v.namespace {
-		return errors.New("auth: namespace claim mismatch")
+		return withReason("binding_namespace", errors.New("auth: namespace claim mismatch"))
 	}
 	if claims.KubernetesIO.ServiceAccount.Name != v.serviceAccount {
-		return errors.New("auth: serviceaccount claim mismatch")
+		return withReason("binding_sa", errors.New("auth: serviceaccount claim mismatch"))
 	}
 	if claims.KubernetesIO.Pod.UID != agentID {
-		return errors.New("auth: pod uid claim mismatch")
+		return withReason("binding_pod_uid", errors.New("auth: pod uid claim mismatch"))
 	}
 	if claims.KubernetesIO.Node.Name != "" && claims.KubernetesIO.Node.Name != node {
-		return errors.New("auth: node name claim mismatch")
+		return withReason("binding_node", errors.New("auth: node name claim mismatch"))
 	}
 	if !v.bind(claims.KubernetesIO.Pod.UID, node, claims.KubernetesIO.ServiceAccount.Name) {
-		return errors.New("auth: live pod binding rejected")
+		return withReason("binding_live", errors.New("auth: live pod binding rejected"))
 	}
 	return nil
 }
@@ -220,25 +280,25 @@ func (v *Verifier) getMetadata(ctx context.Context) (string, map[string]*rsa.Pub
 func (v *Verifier) fetchMetadata(ctx context.Context) (string, map[string]*rsa.PublicKey, error) {
 	baseURL, err := validateAPIBaseURL(v.apiURL)
 	if err != nil {
-		return "", nil, err
+		return "", nil, withReason("metadata_request", err)
 	}
 
 	var cfg oidcConfig
-	if err := v.fetchJSON(ctx, endpointURL(baseURL, "/.well-known/openid-configuration"), &cfg); err != nil {
+	if err := v.fetchJSON(ctx, endpointURL(baseURL, "/.well-known/openid-configuration"), "metadata_oidc_http", &cfg); err != nil {
 		return "", nil, err
 	}
 	if cfg.Issuer == "" {
-		return "", nil, errors.New("auth: empty issuer in openid-configuration")
+		return "", nil, withReason("metadata_parse", errors.New("auth: empty issuer in openid-configuration"))
 	}
 
 	var jwks jwkSet
-	if err := v.fetchJSON(ctx, endpointURL(baseURL, "/openid/v1/jwks"), &jwks); err != nil {
+	if err := v.fetchJSON(ctx, endpointURL(baseURL, "/openid/v1/jwks"), "metadata_jwks_http", &jwks); err != nil {
 		return "", nil, err
 	}
 
 	keys, err := parseJWKS(jwks)
 	if err != nil {
-		return "", nil, err
+		return "", nil, withReason("metadata_parse", err)
 	}
 	return cfg.Issuer, keys, nil
 }
@@ -290,36 +350,40 @@ func isEligibleRS256JWK(k jwkKey) bool {
 	return k.Alg == "" || k.Alg == jwt.SigningMethodRS256.Alg()
 }
 
-func (v *Verifier) fetchJSON(ctx context.Context, targetURL string, dst any) error {
+func (v *Verifier) fetchJSON(ctx context.Context, targetURL, httpReasonPrefix string, dst any) error {
 	reqCtx, cancel := context.WithTimeout(ctx, httpTimeout)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, targetURL, nil)
 	if err != nil {
-		return fmt.Errorf("auth: build request: %w", err)
+		return withReason("metadata_request", fmt.Errorf("auth: build request: %w", err))
 	}
 	req.Header.Set("Accept", "application/json")
 
 	resp, err := v.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("auth: request %s: %w", targetURL, err)
+		return withReason("metadata_network", fmt.Errorf("auth: request %s: %w", targetURL, err))
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("auth: unexpected status %d from %s", resp.StatusCode, targetURL)
+		reason := httpReasonPrefix
+		if resp.StatusCode > 0 {
+			reason = fmt.Sprintf("%s_%d", httpReasonPrefix, resp.StatusCode)
+		}
+		return withReason(reason, fmt.Errorf("auth: unexpected status %d from %s", resp.StatusCode, targetURL))
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
-		return fmt.Errorf("auth: read response from %s: %w", targetURL, err)
+		return withReason("metadata_network", fmt.Errorf("auth: read response from %s: %w", targetURL, err))
 	}
 	if len(body) > maxResponseBytes {
-		return fmt.Errorf("auth: response from %s exceeds limit", targetURL)
+		return withReason("metadata_parse", fmt.Errorf("auth: response from %s exceeds limit", targetURL))
 	}
 
 	if err := json.Unmarshal(body, dst); err != nil {
-		return fmt.Errorf("auth: decode response from %s: %w", targetURL, err)
+		return withReason("metadata_parse", fmt.Errorf("auth: decode response from %s: %w", targetURL, err))
 	}
 	return nil
 }
