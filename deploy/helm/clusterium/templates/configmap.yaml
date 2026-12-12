@@ -1,0 +1,62 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "clusterium.core.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "clusterium.core.labels" . | nindent 4 }}
+data:
+  HTTP_ADDR: {{ .Values.core.httpAddr | quote }}
+  {{- if and .Values.agent.enabled .Values.core.grpcAddr }}
+  GRPC_ADDR: {{ .Values.core.grpcAddr | quote }}
+  TLS_CERT_FILE: "/etc/clusterium/tls/tls.crt"
+  TLS_KEY_FILE: "/etc/clusterium/tls/tls.key"
+  AGENT_NAMESPACE: {{ .Release.Namespace | quote }}
+  AGENT_SERVICE_ACCOUNT: {{ include "clusterium.agent.serviceAccountName" . | quote }}
+  {{- end }}
+  WATCH_NAMESPACE: {{ .Values.core.watchNamespace | quote }}
+  FLOW_TTL: {{ .Values.core.flowTTL | quote }}
+  BATCH_INTERVAL: {{ .Values.core.batchInterval | quote }}
+  MAX_ENTITIES: {{ .Values.core.maxEntities | quote }}
+  MAX_FLOWS: {{ .Values.core.maxFlows | quote }}
+  REPLAY_SIZE: {{ .Values.core.replaySize | quote }}
+  {{- if .Values.core.assetOverrides }}
+  ASSET_OVERRIDES: "/etc/clusterium/asset-overrides/overrides.json"
+  {{- end }}
+  {{- if .Values.core.pprofAddr }}
+  PPROF_ADDR: {{ .Values.core.pprofAddr | quote }}
+  {{- end }}
+{{- if .Values.core.assetOverrides }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "clusterium.core.assetOverridesConfigMapName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "clusterium.core.labels" . | nindent 4 }}
+data:
+  overrides.json: {{ .Values.core.assetOverrides | toJson | quote }}
+{{- end }}
+{{- if .Values.agent.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "clusterium.agent.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "clusterium.agent.labels" . | nindent 4 }}
+data:
+  HTTP_ADDR: {{ .Values.agent.httpAddr | quote }}
+  CORE_ADDR: {{ printf "%s:%d" (include "clusterium.core.serviceDNS" .) (int .Values.core.service.grpcPort) | quote }}
+  CA_FILE: "/etc/clusterium/ca/ca.crt"
+  TOKEN_FILE: "/var/run/secrets/clusterium/token"
+  CGROUP_ROOT: {{ .Values.agent.cgroupRoot | quote }}
+  SAMPLE_EVERY: {{ .Values.agent.sampleEvery | quote }}
+  BATCH_INTERVAL: {{ .Values.agent.batchInterval | quote }}
+  MAX_KEYS: {{ .Values.agent.maxKeys | quote }}
+  {{- if .Values.agent.pprofAddr }}
+  PPROF_ADDR: {{ .Values.agent.pprofAddr | quote }}
+  {{- end }}
+{{- end }}

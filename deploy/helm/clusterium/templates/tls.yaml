@@ -1,0 +1,30 @@
+{{- if .Values.agent.enabled }}
+{{- $days := int .Values.tls.validityDays -}}
+{{- $coreName := include "clusterium.core.fullname" . -}}
+{{- $coreDNS := include "clusterium.core.serviceDNS" . -}}
+{{- $altNames := list $coreName (printf "%s.%s" $coreName .Release.Namespace) (printf "%s.%s.svc" $coreName .Release.Namespace) $coreDNS -}}
+{{- $ca := genCA (printf "%s-ca" (include "clusterium.fullname" .)) $days -}}
+{{- $cert := genSignedCert $coreDNS nil $altNames $days $ca -}}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "clusterium.tlsSecretName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "clusterium.core.labels" . | nindent 4 }}
+type: kubernetes.io/tls
+data:
+  tls.crt: {{ $cert.Cert | b64enc | quote }}
+  tls.key: {{ $cert.Key | b64enc | quote }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "clusterium.caConfigMapName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "clusterium.labels" . | nindent 4 }}
+data:
+  ca.crt: |
+{{ $ca.Cert | indent 4 }}
+{{- end }}
