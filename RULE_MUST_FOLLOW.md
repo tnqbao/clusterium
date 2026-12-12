@@ -6,7 +6,7 @@ All contributors and implementation workers for `github.com/tnqbao/clusterium` M
 - **Go Module**: `github.com/tnqbao/clusterium`.
 - **Binaries**: Modular monolith `cmd/clusterium-core` and separate node daemon `cmd/clusterium-agent`.
 - **No Extra Infrastructure**: No external databases, message brokers, or sidecar services required. State is bounded and in-memory.
-- **No Unrequested Scope**: No frontend UI, no invented telemetry/metrics, and no claims of unimplemented features. Mark all unverified work as open in `TODO.md`.
+- **Authorized Scope**: Same-repo Next.js frontend is permitted when consuming Core read-only APIs using existing GLBs; no invented telemetry/metrics and no claims of unimplemented features. Mark all unverified work as open in `TODO.md`.
 
 ## 2. Idiomatic Go & Dependency Injection
 - **Explicit Constructor Injection**: Wire all dependencies explicitly in `cmd/` entrypoints. Avoid global mutable state, package-level singletons, and `init()` side effects.
@@ -33,10 +33,10 @@ All contributors and implementation workers for `github.com/tnqbao/clusterium` M
 - **Honest Reporting**: Only mark tasks complete in `TODO.md` after direct verification; keep unverified items open.
 
 ## 6. Git Flow, Commits & Review
-- **Branching Model**: Use Git Flow with `main` (releases), `develop` (integration), and short-lived `feat/*`, `fix/*`, and `refactor/*` branches.
+- **Branching Model**: Use Git Flow with `master` (releases), `develop` (integration), and short-lived `feat/*`, `fix/*`, and `refactor/*` branches.
 - **Conventional Commits**: All commits MUST follow Conventional Commits (`feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `chore:`, `build:`, `ci:`).
 - **Small PRs & Independent Review**: Keep pull requests small, focused, and scoped to a single concern. Require passing CI (build, `gofmt`, `go vet`, unit + `-race` tests) and independent review before merging.
-- **Authorization & PR Checks**: Local feature commits are allowed. Destructive actions, production deployments, and remote merges into `main` or `develop` require explicit authorization from the repository owner and passing PR checks.
+- **Authorization & PR Checks**: Local feature commits are allowed. Destructive actions, production deployments, and remote merges into `master` or `develop` require explicit authorization from the repository owner and passing PR checks.
 
 ## 7. Clean Code (Go)
 - **Guard Clauses & Shallow Control Flow**: Validate inputs and return early on errors or edge cases to keep indentation shallow and the happy path unindented.
