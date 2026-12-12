@@ -1,0 +1,357 @@
+package state
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/tnqbao/clusterium/internal/model"
+)
+
+// Ingest records an agent heartbeat/loss update and aggregates resolved flows.
+func (s *Store) Ingest(agent model.Agent, flows []model.Flow) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := agent.LastSeen
+	if now.IsZero() {
+		now = time.Now().UTC()
+		agent.LastSeen = now
+	}
+
+	agentID := agent.ID
+	if agentID == "" {
+		agentID = agent.Node
+	}
+	if agentID != "" {
+		agent.ID = agentID
+		prev, exists := s.agents[agentID]
+		if !exists && len(s.agents) >= s.maxAgents {
+			s.dropped.Add(1)
+		} else {
+			var deltaLost uint64
+			if exists && prev.Session == agent.Session && agent.Lost >= prev.Lost {
+				deltaLost = agent.Lost - prev.Lost
+			} else {
+				deltaLost = agent.Lost
+			}
+			if deltaLost > 0 {
+				s.dropped.Add(deltaLost)
+			}
+			s.agents[agentID] = agent
+			agCopy := agent
+			s.appendDelta(model.Delta{
+				Type:  "agent_upsert",
+				ID:    agentID,
+				Agent: &agCopy,
+			})
+		}
+	}
+
+	if s.index == nil || len(flows) == 0 {
+		return
+	}
+
+	for _, f := range flows {
+		if f.Observed.IsZero() {
+			f.Observed = now
+		}
+		for _, agg := range s.index.Resolve(f) {
+			if agg.Key == "" {
+				continue
+			}
+			if agg.Flow.Observed.IsZero() {
+				agg.Flow.Observed = f.Observed
+			}
+			s.upsertAggregate(agg)
+		}
+	}
+}
+
+func (s *Store) upsertAggregate(agg model.Aggregate) {
+	if entry, exists := s.flows[agg.Key]; exists {
+		entry.agg.Flow.Bytes += agg.Flow.Bytes
+		entry.agg.Flow.Packets += agg.Flow.Packets
+		if agg.Flow.Observed.After(entry.agg.Flow.Observed) {
+			entry.agg.Flow.Observed = agg.Flow.Observed
+		}
+		if agg.Flow.Observed.After(entry.lastSeen) {
+			entry.lastSeen = agg.Flow.Observed
+		}
+		if agg.Evidence != "" {
+			entry.agg.Evidence = agg.Evidence
+		}
+		if agg.Confidence > 0 {
+			entry.agg.Confidence = agg.Confidence
+		}
+		s.flowLRU.MoveToBack(entry.elem)
+
+		aggCopy := entry.agg
+		s.appendDelta(model.Delta{
+			Type: "flow_upsert",
+			ID:   aggCopy.Key,
+			Flow: &aggCopy,
+		})
+	} else {
+		if len(s.flows) >= s.maxFlows {
+			if front := s.flowLRU.Front(); front != nil {
+				evictKey := front.Value.(string)
+				if evictEntry, ok := s.flows[evictKey]; ok {
+					s.removeFlow(evictKey, evictEntry)
+				} else {
+					s.flowLRU.Remove(front)
+				}
+			}
+			s.dropped.Add(1)
+		}
+
+		elem := s.flowLRU.PushBack(agg.Key)
+		s.flows[agg.Key] = &flowEntry{
+			agg:      agg,
+			lastSeen: agg.Flow.Observed,
+			elem:     elem,
+		}
+		aggCopy := agg
+		s.appendDelta(model.Delta{
+			Type: "flow_upsert",
+			ID:   aggCopy.Key,
+			Flow: &aggCopy,
+		})
+	}
+
+	if agg.Level == "pod" {
+		s.recordObservedPodFlow(agg)
+	}
+}
+
+func (s *Store) recordObservedPodFlow(agg model.Aggregate) {
+	s.ensureExternalEndpoint(agg.From, agg.Key, agg.Flow.Observed)
+	s.ensureExternalEndpoint(agg.To, agg.Key, agg.Flow.Observed)
+
+	if agg.From == "" || agg.To == "" {
+		return
+	}
+	if _, ok := s.entities[agg.From]; !ok {
+		return
+	}
+	if _, ok := s.entities[agg.To]; !ok {
+		return
+	}
+	edgeID := observedEdgeID(agg.From, agg.To)
+	refs := s.observedRefs[edgeID]
+	if refs == nil {
+		refs = make(map[string]struct{})
+		s.observedRefs[edgeID] = refs
+	}
+	refs[agg.Key] = struct{}{}
+
+	nextEdge := model.Edge{
+		ID:         edgeID,
+		From:       agg.From,
+		To:         agg.To,
+		Type:       "OBSERVED_NETWORK_FLOW",
+		Origin:     "observed",
+		Evidence:   agg.Evidence,
+		Confidence: agg.Confidence,
+	}
+	prevEdge, exists := s.observedEdges[edgeID]
+	if !exists || prevEdge.Evidence != nextEdge.Evidence || prevEdge.Confidence != nextEdge.Confidence {
+		s.observedEdges[edgeID] = nextEdge
+		if !exists {
+			s.indexObservedEdge(nextEdge)
+		}
+		edgeCopy := nextEdge
+		s.appendDelta(model.Delta{
+			Type: "edge_upsert",
+			ID:   edgeID,
+			Edge: &edgeCopy,
+		})
+	}
+}
+
+func (s *Store) indexObservedEdge(edge model.Edge) {
+	for _, uid := range []string{edge.From, edge.To} {
+		set := s.observedByEntity[uid]
+		if set == nil {
+			set = make(map[string]struct{})
+			s.observedByEntity[uid] = set
+		}
+		set[edge.ID] = struct{}{}
+	}
+}
+
+func (s *Store) unindexObservedEdge(edge model.Edge) {
+	for _, uid := range []string{edge.From, edge.To} {
+		if set := s.observedByEntity[uid]; set != nil {
+			delete(set, edge.ID)
+			if len(set) == 0 {
+				delete(s.observedByEntity, uid)
+			}
+		}
+	}
+}
+
+func (s *Store) removeObservedEdge(edgeID string) {
+	delete(s.observedRefs, edgeID)
+	edge, ok := s.observedEdges[edgeID]
+	if !ok {
+		return
+	}
+	delete(s.observedEdges, edgeID)
+	s.unindexObservedEdge(edge)
+	edgeCopy := edge
+	s.appendDelta(model.Delta{
+		Type: "edge_remove",
+		ID:   edgeID,
+		Edge: &edgeCopy,
+	})
+}
+
+func (s *Store) removeObservedEdgesForEntity(uid string) {
+	edgeIDs := s.observedByEntity[uid]
+	if len(edgeIDs) == 0 {
+		return
+	}
+	ids := make([]string, 0, len(edgeIDs))
+	for id := range edgeIDs {
+		ids = append(ids, id)
+	}
+	for _, id := range ids {
+		s.removeObservedEdge(id)
+	}
+}
+
+func (s *Store) ensureExternalEndpoint(uid, flowKey string, observed time.Time) {
+	if !strings.HasPrefix(uid, "ip:") {
+		return
+	}
+	if _, exists := s.entities[uid]; exists {
+		refs := s.externalRefs[uid]
+		if refs == nil {
+			refs = make(map[string]struct{})
+			s.externalRefs[uid] = refs
+		}
+		refs[flowKey] = struct{}{}
+		return
+	}
+	if len(s.entities) >= s.maxEntities {
+		s.dropped.Add(1)
+		return
+	}
+
+	refs := s.externalRefs[uid]
+	if refs == nil {
+		refs = make(map[string]struct{})
+		s.externalRefs[uid] = refs
+	}
+	refs[flowKey] = struct{}{}
+
+	ip := strings.TrimPrefix(uid, "ip:")
+	ent := model.Entity{
+		UID:     uid,
+		Kind:    "ExternalEndpoint",
+		Name:    ip,
+		IPs:     []string{ip},
+		Created: observed,
+	}
+	s.entities[uid] = ent
+	entCopy := cloneEntity(ent)
+	s.appendDelta(model.Delta{
+		Type:   "entity_upsert",
+		ID:     uid,
+		Entity: &entCopy,
+	})
+}
+
+func (s *Store) removeFlow(key string, entry *flowEntry) {
+	if entry.elem != nil {
+		s.flowLRU.Remove(entry.elem)
+	}
+	delete(s.flows, key)
+
+	aggCopy := entry.agg
+	s.appendDelta(model.Delta{
+		Type: "flow_remove",
+		ID:   key,
+		Flow: &aggCopy,
+	})
+
+	if entry.agg.Level != "pod" {
+		return
+	}
+
+	if entry.agg.From != "" && entry.agg.To != "" {
+		edgeID := observedEdgeID(entry.agg.From, entry.agg.To)
+		if refs := s.observedRefs[edgeID]; refs != nil {
+			delete(refs, key)
+			if len(refs) == 0 {
+				s.removeObservedEdge(edgeID)
+			}
+		}
+	}
+
+	s.releaseExternalEndpoint(entry.agg.From, key)
+	s.releaseExternalEndpoint(entry.agg.To, key)
+}
+
+func (s *Store) releaseExternalEndpoint(uid, flowKey string) {
+	if !strings.HasPrefix(uid, "ip:") {
+		return
+	}
+	refs := s.externalRefs[uid]
+	if refs == nil {
+		return
+	}
+	delete(refs, flowKey)
+	if len(refs) > 0 {
+		return
+	}
+	delete(s.externalRefs, uid)
+
+	if ent, ok := s.entities[uid]; ok && ent.Kind == "ExternalEndpoint" {
+		delete(s.entities, uid)
+		s.removeObservedEdgesForEntity(uid)
+		entCopy := cloneEntity(ent)
+		s.appendDelta(model.Delta{
+			Type:   "entity_remove",
+			ID:     uid,
+			Entity: &entCopy,
+		})
+	}
+}
+
+// Prune expires flows, observed pod edges, external endpoints, and stale agents older than TTL.
+func (s *Store) Prune(now time.Time) {
+	if s.ttl <= 0 {
+		return
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if pruner, ok := s.index.(interface{ Prune(time.Time) }); ok {
+		pruner.Prune(now)
+	}
+
+	for key, entry := range s.flows {
+		if now.Sub(entry.lastSeen) > s.ttl {
+			s.removeFlow(key, entry)
+		}
+	}
+
+	for id, ag := range s.agents {
+		if now.Sub(ag.LastSeen) > s.ttl {
+			delete(s.agents, id)
+			agCopy := ag
+			s.appendDelta(model.Delta{
+				Type:  "agent_remove",
+				ID:    id,
+				Agent: &agCopy,
+			})
+		}
+	}
+}
+
+func observedEdgeID(from, to string) string {
+	return fmt.Sprintf("observed:%s->%s", from, to)
+}
