@@ -65,6 +65,8 @@ func agentLostDelta(prev model.Agent, exists bool, curr model.Agent) uint64 {
 	return curr.Lost - prev.Lost
 }
 
+const maxOwnerChainDepth = 16
+
 func (s *Store) ingestFlows(flows []model.Flow, now time.Time) {
 	if s.index == nil || len(flows) == 0 {
 		return
@@ -74,28 +76,37 @@ func (s *Store) ingestFlows(flows []model.Flow, now time.Time) {
 		if f.Observed.IsZero() {
 			f.Observed = now
 		}
-		for _, agg := range s.index.Resolve(f) {
+		resolved := s.index.Resolve(f)
+		srcPodUID, dstPodUID := podEndpoints(resolved)
+		for _, agg := range resolved {
 			if agg.Key == "" {
 				continue
 			}
 			if agg.Flow.Observed.IsZero() {
 				agg.Flow.Observed = f.Observed
 			}
-			s.upsertAggregate(agg)
+			s.upsertAggregate(agg, srcPodUID, dstPodUID)
 		}
 	}
 }
 
-func (s *Store) upsertAggregate(agg model.Aggregate) {
+func podEndpoints(resolved []model.Aggregate) (string, string) {
+	for _, agg := range resolved {
+		if agg.Level == "pod" {
+			return agg.From, agg.To
+		}
+	}
+	return "", ""
+}
+
+func (s *Store) upsertAggregate(agg model.Aggregate, srcPodUID, dstPodUID string) {
 	if entry, exists := s.flows[agg.Key]; exists {
 		s.updateAggregateEntry(entry, agg)
 	} else {
 		s.insertAggregateEntry(agg)
 	}
 
-	if agg.Level == "pod" {
-		s.recordObservedPodFlow(agg)
-	}
+	s.recordFlowEdge(agg, srcPodUID, dstPodUID)
 }
 
 func (s *Store) updateAggregateEntry(entry *flowEntry, agg model.Aggregate) {
@@ -157,49 +168,117 @@ func (s *Store) evictOldestFlow() {
 	s.removeFlow(evictKey, evictEntry)
 }
 
-func (s *Store) recordObservedPodFlow(agg model.Aggregate) {
-	s.ensureExternalEndpoint(agg.From, agg.Key, agg.Flow.Observed)
-	s.ensureExternalEndpoint(agg.To, agg.Key, agg.Flow.Observed)
+func (s *Store) recordFlowEdge(agg model.Aggregate, srcPodUID, dstPodUID string) {
+	if agg.Level == "pod" {
+		s.ensureExternalEndpoint(agg.From, agg.Key, agg.Flow.Observed)
+		s.ensureExternalEndpoint(agg.To, agg.Key, agg.Flow.Observed)
+	}
 
-	if agg.From == "" || agg.To == "" {
+	nextEdge, ok := s.buildFlowEdge(agg, srcPodUID, dstPodUID)
+	if !ok {
 		return
 	}
-	if _, ok := s.entities[agg.From]; !ok {
-		return
-	}
-	if _, ok := s.entities[agg.To]; !ok {
-		return
-	}
-	edgeID := observedEdgeID(agg.From, agg.To)
-	refs := s.observedRefs[edgeID]
+
+	refs := s.observedRefs[nextEdge.ID]
 	if refs == nil {
 		refs = make(map[string]struct{})
-		s.observedRefs[edgeID] = refs
+		s.observedRefs[nextEdge.ID] = refs
 	}
 	refs[agg.Key] = struct{}{}
 
-	nextEdge := model.Edge{
-		ID:         edgeID,
-		From:       agg.From,
-		To:         agg.To,
-		Type:       "OBSERVED_NETWORK_FLOW",
-		Origin:     "observed",
-		Evidence:   agg.Evidence,
-		Confidence: agg.Confidence,
-	}
-	prevEdge, exists := s.observedEdges[edgeID]
+	prevEdge, exists := s.observedEdges[nextEdge.ID]
 	if !exists || prevEdge.Evidence != nextEdge.Evidence || prevEdge.Confidence != nextEdge.Confidence {
-		s.observedEdges[edgeID] = nextEdge
+		s.observedEdges[nextEdge.ID] = nextEdge
 		if !exists {
 			s.indexObservedEdge(nextEdge)
 		}
 		edgeCopy := nextEdge
 		s.appendDelta(model.Delta{
 			Type: "edge_upsert",
-			ID:   edgeID,
+			ID:   nextEdge.ID,
 			Edge: &edgeCopy,
 		})
 	}
+}
+
+func (s *Store) buildFlowEdge(agg model.Aggregate, srcPodUID, dstPodUID string) (model.Edge, bool) {
+	edgeID, ok := flowEdgeID(agg.Level, agg.From, agg.To)
+	if !ok {
+		return model.Edge{}, false
+	}
+
+	fromEnt, okFrom := s.entities[agg.From]
+	toEnt, okTo := s.entities[agg.To]
+	if !okFrom || !okTo {
+		return model.Edge{}, false
+	}
+
+	switch agg.Level {
+	case "pod":
+		return model.Edge{
+			ID:         edgeID,
+			From:       agg.From,
+			To:         agg.To,
+			Type:       "OBSERVED_NETWORK_FLOW",
+			Origin:     "observed",
+			Evidence:   agg.Evidence,
+			Confidence: agg.Confidence,
+		}, true
+	case "workload":
+		if fromEnt.Kind != "Workload" || toEnt.Kind != "Workload" || agg.Evidence == "" {
+			return model.Edge{}, false
+		}
+		return model.Edge{
+			ID:         edgeID,
+			From:       agg.From,
+			To:         agg.To,
+			Type:       "OBSERVED_NETWORK_FLOW",
+			Origin:     "inferred",
+			Evidence:   s.inferredWorkloadEvidence(agg, srcPodUID, dstPodUID),
+			Confidence: agg.Confidence,
+		}, true
+	default:
+		return model.Edge{}, false
+	}
+}
+
+func (s *Store) inferredWorkloadEvidence(agg model.Aggregate, srcPodUID, dstPodUID string) string {
+	srcChain := s.ownerChain(srcPodUID, agg.From)
+	dstChain := s.ownerChain(dstPodUID, agg.To)
+	return fmt.Sprintf("owner_chain(src=%s,dst=%s);%s", srcChain, dstChain, agg.Evidence)
+}
+
+func (s *Store) ownerChain(startUID, targetUID string) string {
+	if startUID == "" {
+		return targetUID
+	}
+	chain := make([]string, 0, 4)
+	chain = append(chain, startUID)
+	if startUID == targetUID {
+		return startUID
+	}
+
+	visited := make(map[string]struct{}, 4)
+	visited[startUID] = struct{}{}
+	cur := startUID
+
+	for depth := 0; depth < maxOwnerChainDepth; depth++ {
+		ent, ok := s.entities[cur]
+		if !ok || ent.OwnerUID == "" {
+			break
+		}
+		if _, seen := visited[ent.OwnerUID]; seen {
+			break
+		}
+		visited[ent.OwnerUID] = struct{}{}
+		cur = ent.OwnerUID
+		chain = append(chain, cur)
+		if cur == targetUID {
+			break
+		}
+	}
+
+	return strings.Join(chain, "->")
 }
 
 func (s *Store) indexObservedEdge(edge model.Edge) {
@@ -309,12 +388,7 @@ func (s *Store) removeFlow(key string, entry *flowEntry) {
 		Flow: &aggCopy,
 	})
 
-	if entry.agg.Level != "pod" {
-		return
-	}
-
-	if entry.agg.From != "" && entry.agg.To != "" {
-		edgeID := observedEdgeID(entry.agg.From, entry.agg.To)
+	if edgeID, ok := flowEdgeID(entry.agg.Level, entry.agg.From, entry.agg.To); ok {
 		if refs := s.observedRefs[edgeID]; refs != nil {
 			delete(refs, key)
 			if len(refs) == 0 {
@@ -323,8 +397,10 @@ func (s *Store) removeFlow(key string, entry *flowEntry) {
 		}
 	}
 
-	s.releaseExternalEndpoint(entry.agg.From, key)
-	s.releaseExternalEndpoint(entry.agg.To, key)
+	if entry.agg.Level == "pod" {
+		s.releaseExternalEndpoint(entry.agg.From, key)
+		s.releaseExternalEndpoint(entry.agg.To, key)
+	}
 }
 
 func (s *Store) releaseExternalEndpoint(uid, flowKey string) {
@@ -353,7 +429,7 @@ func (s *Store) releaseExternalEndpoint(uid, flowKey string) {
 	}
 }
 
-// Prune expires flows, observed pod edges, external endpoints, and stale agents older than TTL.
+// Prune expires flows, flow-derived edges, external endpoints, and stale agents older than TTL.
 func (s *Store) Prune(now time.Time) {
 	if s.ttl <= 0 {
 		return
@@ -385,6 +461,16 @@ func (s *Store) Prune(now time.Time) {
 	}
 }
 
-func observedEdgeID(from, to string) string {
-	return fmt.Sprintf("observed:%s->%s", from, to)
+func flowEdgeID(level, from, to string) (string, bool) {
+	if from == "" || to == "" {
+		return "", false
+	}
+	switch level {
+	case "pod":
+		return fmt.Sprintf("observed:%s->%s", from, to), true
+	case "workload":
+		return fmt.Sprintf("inferred:workload:%s->%s", from, to), true
+	default:
+		return "", false
+	}
 }
