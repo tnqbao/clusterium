@@ -19,35 +19,53 @@ func (s *Store) Ingest(agent model.Agent, flows []model.Flow) {
 		agent.LastSeen = now
 	}
 
+	s.trackAgent(agent)
+	s.ingestFlows(flows, now)
+}
+
+func (s *Store) trackAgent(agent model.Agent) {
 	agentID := agent.ID
 	if agentID == "" {
 		agentID = agent.Node
 	}
-	if agentID != "" {
-		agent.ID = agentID
-		prev, exists := s.agents[agentID]
-		if !exists && len(s.agents) >= s.maxAgents {
-			s.dropped.Add(1)
-		} else {
-			var deltaLost uint64
-			if exists && prev.Session == agent.Session && agent.Lost >= prev.Lost {
-				deltaLost = agent.Lost - prev.Lost
-			} else {
-				deltaLost = agent.Lost
-			}
-			if deltaLost > 0 {
-				s.dropped.Add(deltaLost)
-			}
-			s.agents[agentID] = agent
-			agCopy := agent
-			s.appendDelta(model.Delta{
-				Type:  "agent_upsert",
-				ID:    agentID,
-				Agent: &agCopy,
-			})
-		}
+	if agentID == "" {
+		return
+	}
+	agent.ID = agentID
+
+	prev, exists := s.agents[agentID]
+	if !exists && len(s.agents) >= s.maxAgents {
+		s.dropped.Add(1)
+		return
 	}
 
+	if deltaLost := agentLostDelta(prev, exists, agent); deltaLost > 0 {
+		s.dropped.Add(deltaLost)
+	}
+	if exists && prev.Session == agent.Session && agent.Lost < prev.Lost {
+		agent.Lost = prev.Lost
+	}
+
+	s.agents[agentID] = agent
+	agCopy := agent
+	s.appendDelta(model.Delta{
+		Type:  "agent_upsert",
+		ID:    agentID,
+		Agent: &agCopy,
+	})
+}
+
+func agentLostDelta(prev model.Agent, exists bool, curr model.Agent) uint64 {
+	if !exists || prev.Session != curr.Session {
+		return curr.Lost
+	}
+	if curr.Lost <= prev.Lost {
+		return 0
+	}
+	return curr.Lost - prev.Lost
+}
+
+func (s *Store) ingestFlows(flows []model.Flow, now time.Time) {
 	if s.index == nil || len(flows) == 0 {
 		return
 	}
@@ -70,58 +88,73 @@ func (s *Store) Ingest(agent model.Agent, flows []model.Flow) {
 
 func (s *Store) upsertAggregate(agg model.Aggregate) {
 	if entry, exists := s.flows[agg.Key]; exists {
-		entry.agg.Flow.Bytes += agg.Flow.Bytes
-		entry.agg.Flow.Packets += agg.Flow.Packets
-		if agg.Flow.Observed.After(entry.agg.Flow.Observed) {
-			entry.agg.Flow.Observed = agg.Flow.Observed
-		}
-		if agg.Flow.Observed.After(entry.lastSeen) {
-			entry.lastSeen = agg.Flow.Observed
-		}
-		if agg.Evidence != "" {
-			entry.agg.Evidence = agg.Evidence
-		}
-		if agg.Confidence > 0 {
-			entry.agg.Confidence = agg.Confidence
-		}
-		s.flowLRU.MoveToBack(entry.elem)
-
-		aggCopy := entry.agg
-		s.appendDelta(model.Delta{
-			Type: "flow_upsert",
-			ID:   aggCopy.Key,
-			Flow: &aggCopy,
-		})
+		s.updateAggregateEntry(entry, agg)
 	} else {
-		if len(s.flows) >= s.maxFlows {
-			if front := s.flowLRU.Front(); front != nil {
-				evictKey := front.Value.(string)
-				if evictEntry, ok := s.flows[evictKey]; ok {
-					s.removeFlow(evictKey, evictEntry)
-				} else {
-					s.flowLRU.Remove(front)
-				}
-			}
-			s.dropped.Add(1)
-		}
-
-		elem := s.flowLRU.PushBack(agg.Key)
-		s.flows[agg.Key] = &flowEntry{
-			agg:      agg,
-			lastSeen: agg.Flow.Observed,
-			elem:     elem,
-		}
-		aggCopy := agg
-		s.appendDelta(model.Delta{
-			Type: "flow_upsert",
-			ID:   aggCopy.Key,
-			Flow: &aggCopy,
-		})
+		s.insertAggregateEntry(agg)
 	}
 
 	if agg.Level == "pod" {
 		s.recordObservedPodFlow(agg)
 	}
+}
+
+func (s *Store) updateAggregateEntry(entry *flowEntry, agg model.Aggregate) {
+	entry.agg.Flow.Bytes += agg.Flow.Bytes
+	entry.agg.Flow.Packets += agg.Flow.Packets
+	if agg.Flow.Observed.After(entry.agg.Flow.Observed) {
+		entry.agg.Flow.Observed = agg.Flow.Observed
+	}
+	if agg.Flow.Observed.After(entry.lastSeen) {
+		entry.lastSeen = agg.Flow.Observed
+	}
+	if agg.Evidence != "" {
+		entry.agg.Evidence = agg.Evidence
+	}
+	if agg.Confidence > 0 {
+		entry.agg.Confidence = agg.Confidence
+	}
+	s.flowLRU.MoveToBack(entry.elem)
+
+	aggCopy := entry.agg
+	s.appendDelta(model.Delta{
+		Type: "flow_upsert",
+		ID:   aggCopy.Key,
+		Flow: &aggCopy,
+	})
+}
+
+func (s *Store) insertAggregateEntry(agg model.Aggregate) {
+	if len(s.flows) >= s.maxFlows {
+		s.evictOldestFlow()
+		s.dropped.Add(1)
+	}
+
+	elem := s.flowLRU.PushBack(agg.Key)
+	s.flows[agg.Key] = &flowEntry{
+		agg:      agg,
+		lastSeen: agg.Flow.Observed,
+		elem:     elem,
+	}
+	aggCopy := agg
+	s.appendDelta(model.Delta{
+		Type: "flow_upsert",
+		ID:   aggCopy.Key,
+		Flow: &aggCopy,
+	})
+}
+
+func (s *Store) evictOldestFlow() {
+	front := s.flowLRU.Front()
+	if front == nil {
+		return
+	}
+	evictKey := front.Value.(string)
+	evictEntry, ok := s.flows[evictKey]
+	if !ok {
+		s.flowLRU.Remove(front)
+		return
+	}
+	s.removeFlow(evictKey, evictEntry)
 }
 
 func (s *Store) recordObservedPodFlow(agg model.Aggregate) {

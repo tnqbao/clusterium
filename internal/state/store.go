@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -327,16 +328,7 @@ func (s *Store) emitChanges(prev, curr *model.Entity, now time.Time) {
 	if s.changes == nil {
 		return
 	}
-	var prevCopy, currCopy *model.Entity
-	if prev != nil {
-		c := cloneEntity(*prev)
-		prevCopy = &c
-	}
-	if curr != nil {
-		c := cloneEntity(*curr)
-		currCopy = &c
-	}
-	for _, ev := range s.changes(prevCopy, currCopy, now) {
+	for _, ev := range s.changes(cloneEntityPtr(prev), cloneEntityPtr(curr), now) {
 		evCopy := ev
 		s.appendDelta(model.Delta{
 			Type:  "lifecycle",
@@ -346,86 +338,56 @@ func (s *Store) emitChanges(prev, curr *model.Entity, now time.Time) {
 	}
 }
 
+func clonePtr[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+func cloneEndpoints(eps []model.Endpoint) []model.Endpoint {
+	if eps == nil {
+		return nil
+	}
+	out := slices.Clone(eps)
+	for i := range out {
+		out[i].Ready = clonePtr(out[i].Ready)
+	}
+	return out
+}
+
 func cloneEntity(e model.Entity) model.Entity {
 	c := e
-	if e.IPs != nil {
-		c.IPs = append([]string(nil), e.IPs...)
-	}
-	if e.Backends != nil {
-		c.Backends = append([]string(nil), e.Backends...)
-	}
-	if e.Labels != nil {
-		c.Labels = make(map[string]string, len(e.Labels))
-		for k, v := range e.Labels {
-			c.Labels[k] = v
-		}
-	}
-	if e.Selector != nil {
-		c.Selector = make(map[string]string, len(e.Selector))
-		for k, v := range e.Selector {
-			c.Selector[k] = v
-		}
-	}
-	if e.Containers != nil {
-		c.Containers = append([]model.Container(nil), e.Containers...)
-	}
-	if e.Endpoints != nil {
-		c.Endpoints = make([]model.Endpoint, len(e.Endpoints))
-		for i, ep := range e.Endpoints {
-			c.Endpoints[i] = ep
-			if ep.Ready != nil {
-				r := *ep.Ready
-				c.Endpoints[i].Ready = &r
-			}
-		}
-	}
-	if e.Ports != nil {
-		c.Ports = append([]model.Port(nil), e.Ports...)
-	}
-	if e.Ready != nil {
-		v := *e.Ready
-		c.Ready = &v
-	}
-	if e.Replicas != nil {
-		v := *e.Replicas
-		c.Replicas = &v
-	}
-	if e.Desired != nil {
-		v := *e.Desired
-		c.Desired = &v
-	}
-	if e.Updated != nil {
-		v := *e.Updated
-		c.Updated = &v
-	}
-	if e.Asset != nil {
-		v := *e.Asset
-		c.Asset = &v
-	}
+	c.IPs = slices.Clone(e.IPs)
+	c.Backends = slices.Clone(e.Backends)
+	c.Labels = maps.Clone(e.Labels)
+	c.Selector = maps.Clone(e.Selector)
+	c.Containers = slices.Clone(e.Containers)
+	c.Endpoints = cloneEndpoints(e.Endpoints)
+	c.Ports = slices.Clone(e.Ports)
+	c.Ready = clonePtr(e.Ready)
+	c.Replicas = clonePtr(e.Replicas)
+	c.Desired = clonePtr(e.Desired)
+	c.Updated = clonePtr(e.Updated)
+	c.Asset = clonePtr(e.Asset)
 	return c
+}
+
+func cloneEntityPtr(e *model.Entity) *model.Entity {
+	if e == nil {
+		return nil
+	}
+	c := cloneEntity(*e)
+	return &c
 }
 
 func cloneDelta(d model.Delta) model.Delta {
 	c := d
-	if d.Entity != nil {
-		e := cloneEntity(*d.Entity)
-		c.Entity = &e
-	}
-	if d.Edge != nil {
-		e := *d.Edge
-		c.Edge = &e
-	}
-	if d.Flow != nil {
-		f := *d.Flow
-		c.Flow = &f
-	}
-	if d.Agent != nil {
-		a := *d.Agent
-		c.Agent = &a
-	}
-	if d.Event != nil {
-		ev := *d.Event
-		c.Event = &ev
-	}
+	c.Entity = cloneEntityPtr(d.Entity)
+	c.Edge = clonePtr(d.Edge)
+	c.Flow = clonePtr(d.Flow)
+	c.Agent = clonePtr(d.Agent)
+	c.Event = clonePtr(d.Event)
 	return c
 }
