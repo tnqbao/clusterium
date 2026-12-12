@@ -37,3 +37,16 @@ All contributors and implementation workers for `github.com/tnqbao/clusterium` M
 - **Conventional Commits**: All commits MUST follow Conventional Commits (`feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `chore:`, `build:`, `ci:`).
 - **Small PRs & Independent Review**: Keep pull requests small, focused, and scoped to a single concern. Require passing CI (build, `gofmt`, `go vet`, unit + `-race` tests) and independent review before merging.
 - **Authorization & PR Checks**: Local feature commits are allowed. Destructive actions, production deployments, and remote merges into `main` or `develop` require explicit authorization from the repository owner and passing PR checks.
+
+## 7. Clean Code (Go)
+- **Guard Clauses & Shallow Control Flow**: Validate inputs and return early on errors or edge cases to keep indentation shallow and the happy path unindented.
+- **Single Domain Responsibility**: Keep each function focused on one coherent domain responsibility rather than mixing unrelated state mutations, branching, and formatting.
+- **Concrete Helper Names**: Give extracted helpers specific, domain-meaningful names that describe what they do instead of generic labels like `process`, `handle`, or `helper`.
+- **Layered Separation**: Separate lifecycle/request orchestration from pure domain rules and transport (HTTP/gRPC/wire) encoding or decoding.
+- **Limit Duplication**: Extract shared logic when non-trivial rules or transformations repeat, while keeping trivial code clear and avoiding premature abstraction.
+- **Edge Cases & Counter Resets**: Cover boundary conditions, invalid inputs, error paths, and metric/loss counter resets explicitly in unit tests.
+- **No Arbitrary Line Limits or Mandatory Tools**: Judge readability by clarity and cohesion—do not enforce arbitrary line-count caps or require new mandatory linters.
+- **Optional Complexity Review**: When reviewing complex hand-written Go code, optionally run `gocognit` excluding tests and generated files:
+  ```bash
+  gocognit -over 15 -ignore '(_test|\.pb|_bpfel|_bpfeb)\.go$' .
+  ```
