@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/pprof"
 	"os"
@@ -23,18 +24,21 @@ import (
 )
 
 const (
-	shutdownTimeout  = 10 * time.Second
-	httpReadHeader   = 5 * time.Second
-	httpReadTimeout  = 10 * time.Second
-	httpWriteTimeout = 10 * time.Second
-	httpIdleTimeout  = 60 * time.Second
-	capInitializing  = "initializing"
-	capEBPF          = "ebpf:cgroup_skb"
-	capDiscoveryOnly = "discovery-only"
-	flowDirection    = "egress"
-	flowPacketCount  = uint64(1)
-	promContentType  = "text/plain; version=0.0.4; charset=utf-8"
-	jsonContentType  = "application/json"
+	shutdownTimeout     = 10 * time.Second
+	httpReadHeader      = 5 * time.Second
+	httpReadTimeout     = 10 * time.Second
+	httpWriteTimeout    = 10 * time.Second
+	httpIdleTimeout     = 60 * time.Second
+	capInitializing     = "initializing"
+	capEBPF             = "ebpf:cgroup_skb"
+	capDiscoveryOnly    = "discovery-only"
+	flowDirection       = "egress"
+	flowPacketCount     = uint64(1)
+	promContentType     = "text/plain; version=0.0.4; charset=utf-8"
+	jsonContentType     = "application/json"
+	maxHTTPConnections  = 64
+	maxPprofConnections = 4
+	maxHTTPHeaderBytes  = 16 << 10
 )
 
 type flowSink interface {
@@ -118,16 +122,28 @@ func run(ctx context.Context, cfg Config, snd *sender.Sender, log *slog.Logger) 
 	mainMux := newMainMux(state, snd.Metrics)
 	httpSrv := newHTTPServer(cfg.HTTPAddr, mainMux)
 
+	mainListener, err := net.Listen("tcp", cfg.HTTPAddr)
+	if err != nil {
+		return fmt.Errorf("listen HTTP: %w", err)
+	}
+	defer mainListener.Close()
+
 	var pprofSrv *http.Server
+	var pprofListener net.Listener
 	if cfg.PprofAddr != "" {
 		pprofSrv = newHTTPServer(cfg.PprofAddr, newPprofMux())
+		pprofListener, err = net.Listen("tcp", cfg.PprofAddr)
+		if err != nil {
+			return fmt.Errorf("listen pprof: %w", err)
+		}
+		defer pprofListener.Close()
 	}
 
 	errCh := make(chan error, 3)
 
 	go func() {
 		log.Info("agent http server listening", "addr", cfg.HTTPAddr)
-		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := httpSrv.Serve(newBoundedListener(mainListener, maxHTTPConnections)); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- fmt.Errorf("http server: %w", err)
 		}
 	}()
@@ -135,7 +151,7 @@ func run(ctx context.Context, cfg Config, snd *sender.Sender, log *slog.Logger) 
 	if pprofSrv != nil {
 		go func() {
 			log.Info("agent pprof server listening", "addr", cfg.PprofAddr)
-			if err := pprofSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			if err := pprofSrv.Serve(newBoundedListener(pprofListener, maxPprofConnections)); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				errCh <- fmt.Errorf("pprof server: %w", err)
 			}
 		}()
@@ -174,10 +190,14 @@ func run(ctx context.Context, cfg Config, snd *sender.Sender, log *slog.Logger) 
 
 	if err := httpSrv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, context.Canceled) {
 		log.Warn("http server shutdown error", "error", err)
+		_ = httpSrv.Close()
+		runErr = errors.Join(runErr, err)
 	}
 	if pprofSrv != nil {
 		if err := pprofSrv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, context.Canceled) {
 			log.Warn("pprof server shutdown error", "error", err)
+			_ = pprofSrv.Close()
+			runErr = errors.Join(runErr, err)
 		}
 	}
 
@@ -192,6 +212,7 @@ func run(ctx context.Context, cfg Config, snd *sender.Sender, log *slog.Logger) 
 		log.Info("agent shutdown complete")
 	case <-shutdownCtx.Done():
 		log.Warn("agent shutdown timed out waiting for workers")
+		runErr = errors.Join(runErr, shutdownCtx.Err())
 	}
 
 	return runErr
@@ -221,6 +242,9 @@ func runCaptureLoop(ctx context.Context, cfg Config, sink flowSink, state *agent
 	}
 
 	ready := func(detail string) {
+		if ctx.Err() != nil {
+			return
+		}
 		log.Info("ebpf capture ready", "detail", detail)
 		state.setCapability(capEBPF)
 		sink.Capability(capEBPF)
@@ -228,12 +252,17 @@ func runCaptureLoop(ctx context.Context, cfg Config, sink flowSink, state *agent
 	}
 
 	err := captureFn(ctx, cfg.CgroupRoot, cfg.SampleEvery, emit, lost, ready)
-	if err != nil && ctx.Err() == nil {
-		log.Error("ebpf capture failed, continuing in discovery-only mode", "error", err)
-		state.setCapability(capDiscoveryOnly)
-		sink.Capability(capDiscoveryOnly)
-		state.setReady(true)
+	if ctx.Err() != nil {
+		state.setReady(false)
+		return
 	}
+	if err == nil {
+		err = errors.New("capture stopped unexpectedly")
+	}
+	log.Error("ebpf capture failed, continuing in discovery-only mode", "error", err)
+	state.setCapability(capDiscoveryOnly)
+	sink.Capability(capDiscoveryOnly)
+	state.setReady(true)
 }
 
 func newHTTPServer(addr string, handler http.Handler) *http.Server {
@@ -244,6 +273,7 @@ func newHTTPServer(addr string, handler http.Handler) *http.Server {
 		ReadTimeout:       httpReadTimeout,
 		WriteTimeout:      httpWriteTimeout,
 		IdleTimeout:       httpIdleTimeout,
+		MaxHeaderBytes:    maxHTTPHeaderBytes,
 	}
 }
 

@@ -165,8 +165,13 @@ func TestRunCaptureLoopSuccessAndFailure(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		sink := &fakeSink{}
 		state := newAgentState()
-		runCaptureLoop(context.Background(), cfg, sink, state, log, func(_ context.Context, _ string, _ uint32, emit func(capture.Packet), lost func(uint64), ready func(string)) error {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		runCaptureLoop(ctx, cfg, sink, state, log, func(_ context.Context, _ string, _ uint32, emit func(capture.Packet), lost func(uint64), ready func(string)) error {
 			ready("attached")
+			if !state.isReady() || sink.capability != capEBPF {
+				t.Fatal("capture attachment must report ready")
+			}
 			emit(capture.Packet{
 				SrcIP:    "10.0.0.1",
 				DstIP:    "10.0.0.2",
@@ -177,11 +182,12 @@ func TestRunCaptureLoopSuccessAndFailure(t *testing.T) {
 				CgroupID: 42,
 			})
 			lost(3)
+			cancel()
 			return nil
 		})
 
-		if !state.isReady() {
-			t.Fatal("expected ready=true")
+		if state.isReady() {
+			t.Fatal("expected ready=false after cancellation")
 		}
 		if sink.capability != capEBPF {
 			t.Fatalf("expected capability %q, got %q", capEBPF, sink.capability)
