@@ -24,20 +24,22 @@ import (
 )
 
 const (
-	defaultMaxKeys    = 4096
-	defaultInterval   = 5 * time.Second
-	dialTimeout       = 5 * time.Second
-	ackTimeout        = 5 * time.Second
-	baseBackoff       = 50 * time.Millisecond
-	maxBackoff        = 5 * time.Second
-	maxBatchRetries   = 5
-	batchVersion      = 1
-	maxCABytes        = 1 << 20
-	maxTokenBytes     = 16384
-	maxIdentityBytes  = 256
-	maxIPBytes        = 64
-	maxProtocolBytes  = 32
-	maxDirectionBytes = 16
+	defaultMaxKeys        = 4096
+	defaultInterval       = 5 * time.Second
+	dialTimeout           = 5 * time.Second
+	credentialReadTimeout = 5 * time.Second
+	maxCredentialReads    = 2
+	ackTimeout            = 5 * time.Second
+	baseBackoff           = 50 * time.Millisecond
+	maxBackoff            = 5 * time.Second
+	maxBatchRetries       = 5
+	batchVersion          = 1
+	maxCABytes            = 1 << 20
+	maxTokenBytes         = 16384
+	maxIdentityBytes      = 256
+	maxIPBytes            = 64
+	maxProtocolBytes      = 32
+	maxDirectionBytes     = 16
 )
 
 // Config configures the node telemetry sender.
@@ -93,16 +95,18 @@ type Sender struct {
 	capability string
 	sequence   uint64
 
-	// Only Run owns tokenRead. Keep an outstanding read across canceled
-	// runs so a stalled filesystem cannot accumulate reader goroutines.
-	tokenRead       <-chan tokenReadResult
-	running         atomic.Bool
-	lost            atomic.Uint64
-	flowsAggregated atomic.Uint64
-	batchesSent     atomic.Uint64
-	batchesAcked    atomic.Uint64
-	batchesDropped  atomic.Uint64
-	reconnects      atomic.Uint64
+	// Only Run owns the current result. Slots also account for abandoned
+	// reads, allowing one recovery read without unbounded goroutines.
+	tokenRead        <-chan tokenReadResult
+	tokenReadStarted time.Time
+	tokenReadSlots   chan struct{}
+	running          atomic.Bool
+	lost             atomic.Uint64
+	flowsAggregated  atomic.Uint64
+	batchesSent      atomic.Uint64
+	batchesAcked     atomic.Uint64
+	batchesDropped   atomic.Uint64
+	reconnects       atomic.Uint64
 }
 
 // New constructs a validated Sender with bounded aggregation and TLS CA verification.
@@ -142,11 +146,12 @@ func New(cfg Config, log *slog.Logger) (*Sender, error) {
 	}
 
 	return &Sender{
-		cfg:     cfg,
-		log:     log,
-		caPool:  caPool,
-		session: session,
-		flows:   make(map[flowKey]*flowAgg),
+		cfg:            cfg,
+		log:            log,
+		caPool:         caPool,
+		session:        session,
+		flows:          make(map[flowKey]*flowAgg),
+		tokenReadSlots: make(chan struct{}, maxCredentialReads),
 	}, nil
 }
 
@@ -340,39 +345,55 @@ type tokenReadResult struct {
 	err   error
 }
 
-// requestTokenRead runs at most one bounded credential read per sender.
-// The buffered result lets the reader finish even if Run is canceled.
-func (s *Sender) requestTokenRead() <-chan tokenReadResult {
-	if s.tokenRead != nil {
-		return s.tokenRead
-	}
+// startTokenRead requires a reserved slot. Abandoning its result never
+// releases the slot prematurely: the actual read must finish first.
+func (s *Sender) startTokenRead() <-chan tokenReadResult {
 	result := make(chan tokenReadResult, 1)
 	s.tokenRead = result
+	s.tokenReadStarted = time.Now()
 	go func() {
+		defer func() { <-s.tokenReadSlots }()
 		token, err := s.readToken()
 		result <- tokenReadResult{token: token, err: err}
 	}()
 	return result
 }
 
+func (s *Sender) requestTokenRead() {
+	if s.tokenRead != nil && time.Since(s.tokenReadStarted) < credentialReadTimeout {
+		return
+	}
+	s.tokenRead = nil
+	select {
+	case s.tokenReadSlots <- struct{}{}:
+		s.startTokenRead()
+	default:
+		// Both reads may be stuck in filesystem I/O. Keep streaming
+		// with the current token; Core remains responsible for expiry.
+	}
+}
+
 func (s *Sender) awaitToken(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, credentialReadTimeout)
+	defer cancel()
 	// A refresh started on the previous stream may predate its failure.
-	// Drain it before requesting a fresh credential, without starting a
-	// second read or blocking cancellation.
-	if s.tokenRead != nil {
-		select {
-		case <-ctx.Done():
-			return "", ctx.Err()
-		case <-s.tokenRead:
-			s.tokenRead = nil
-		}
+	// Discard its result and reserve a fresh slot, even if it is stalled.
+	s.tokenRead = nil
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
 	select {
 	case <-ctx.Done():
 		return "", ctx.Err()
-	case result := <-s.requestTokenRead():
-		s.tokenRead = nil
-		return result.token, result.err
+	case s.tokenReadSlots <- struct{}{}:
+	}
+	result := s.startTokenRead()
+	defer func() { s.tokenRead = nil }()
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case read := <-result:
+		return read.token, read.err
 	}
 }
 
@@ -422,11 +443,13 @@ func (s *Sender) dial(ctx context.Context, token string) (*grpc.ClientConn, erro
 type pendingBatch struct {
 	batch   *v1.Batch
 	retries int
+	due     bool
 }
 
 func (p *pendingBatch) clear() {
 	p.batch = nil
 	p.retries = 0
+	p.due = false
 }
 
 type recvResult struct {
@@ -474,6 +497,12 @@ func (s *Sender) runStream(ctx context.Context, conn *grpc.ClientConn, token str
 	stopTimer(ackTimer)
 	defer ackTimer.Stop()
 
+	// Only drain the aggregation map after the new stream opens.
+	if pending.due && pending.batch == nil {
+		pending.batch = s.buildBatch()
+		pending.retries = 0
+		pending.due = false
+	}
 	if err := s.sendPendingBatch(stream, streamCancel, ackTimer, pending); err != nil {
 		return false, "", err
 	}
@@ -518,8 +547,7 @@ func (s *Sender) runStream(ctx context.Context, conn *grpc.ClientConn, token str
 			// due batch into the replacement stream without waiting
 			// another interval, preserving session and sequence.
 			if pending.batch == nil && nextToken != "" && nextToken != token {
-				pending.batch = s.buildBatch()
-				pending.retries = 0
+				pending.due = true
 				return ackedAny, nextToken, nil
 			}
 			// Never block the stream on credential filesystem I/O.

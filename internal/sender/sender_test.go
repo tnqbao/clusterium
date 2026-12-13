@@ -587,18 +587,45 @@ func TestAwaitTokenDiscardsPreviousStreamRefresh(t *testing.T) {
 	}
 }
 
-func TestAwaitTokenCancellationKeepsSingleOutstandingRead(t *testing.T) {
+func TestAwaitTokenRecoversWhilePreviousRefreshIsStalled(t *testing.T) {
+	s, tokenFile := newTestSender(t, "127.0.0.1:1", 16, time.Second)
+	if err := os.WriteFile(tokenFile, []byte("replacement-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.tokenReadSlots <- struct{}{} // model an obsolete, still-blocked read
+	s.tokenRead = make(chan tokenReadResult)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	token, err := s.awaitToken(ctx)
+	if err != nil || token != "replacement-token" {
+		t.Fatalf("reconnect could not read replacement token: %v", err)
+	}
+}
+
+func TestAwaitTokenCancellationWhenReadSlotsExhausted(t *testing.T) {
 	s, _ := newTestSender(t, "127.0.0.1:1", 16, time.Second)
-	blocked := make(chan tokenReadResult)
-	s.tokenRead = blocked
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	for i := 0; i < 2; i++ {
-		if _, err := s.awaitToken(ctx); !errors.Is(err, context.Canceled) {
-			t.Fatalf("expected cancellation, got %v", err)
-		}
-		if s.requestTokenRead() != blocked {
-			t.Fatal("cancellation spawned a second credential read")
-		}
+	for i := 0; i < maxCredentialReads; i++ {
+		s.tokenReadSlots <- struct{}{}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := s.awaitToken(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected deadline with exhausted slots, got %v", err)
+	}
+	s.requestTokenRead()
+	if s.tokenRead != nil || len(s.tokenReadSlots) != maxCredentialReads {
+		t.Fatal("read capacity exceeded")
+	}
+}
+
+func TestRotationDueBatchSurvivesFailedDialAttempts(t *testing.T) {
+	s, _ := newTestSender(t, "127.0.0.1:1", 16, time.Second)
+	s.Add(model.Flow{SrcIP: "10.1.0.1", DstIP: "10.1.0.2", Protocol: "tcp", Direction: "egress", Bytes: 64, Packets: 1})
+	pending := pendingBatch{due: true}
+	for i := 0; i < maxBatchRetries+1; i++ {
+		s.recordBatchFailure(&pending)
+	}
+	if !pending.due || pending.batch != nil || pending.retries != 0 || s.batchesDropped.Load() != 0 || len(s.flows) != 1 {
+		t.Fatal("unsent rotation batch drained or charged against retry budget")
 	}
 }
