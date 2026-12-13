@@ -592,7 +592,6 @@ func TestAwaitTokenRecoversWhilePreviousRefreshIsStalled(t *testing.T) {
 	if err := os.WriteFile(tokenFile, []byte("replacement-token"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s.tokenReadSlots <- struct{}{} // model an obsolete, still-blocked read
 	s.tokenRead = make(chan tokenReadResult)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
@@ -602,19 +601,36 @@ func TestAwaitTokenRecoversWhilePreviousRefreshIsStalled(t *testing.T) {
 	}
 }
 
-func TestAwaitTokenCancellationWhenReadSlotsExhausted(t *testing.T) {
+func TestAwaitTokenPreservesSlowReconnectRead(t *testing.T) {
 	s, _ := newTestSender(t, "127.0.0.1:1", 16, time.Second)
-	for i := 0; i < maxCredentialReads; i++ {
-		s.tokenReadSlots <- struct{}{}
-	}
+	slow := make(chan tokenReadResult, 1)
+	s.connectTokenRead = slow
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 	if _, err := s.awaitToken(ctx); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("expected deadline with exhausted slots, got %v", err)
+		t.Fatalf("expected deadline, got %v", err)
 	}
-	s.requestTokenRead()
-	if s.tokenRead != nil || len(s.tokenReadSlots) != maxCredentialReads {
-		t.Fatal("read capacity exceeded")
+	if s.connectTokenRead != slow {
+		t.Fatal("slow reconnect read was discarded")
+	}
+	slow <- tokenReadResult{token: "replacement-token"}
+	ctx2, cancel2 := context.WithTimeout(context.Background(), time.Second)
+	defer cancel2()
+	token, err := s.awaitToken(ctx2)
+	if err != nil || token != "replacement-token" {
+		t.Fatalf("slow credential result not recovered: %v", err)
+	}
+}
+
+func TestRefreshReservesReconnectSlot(t *testing.T) {
+	s, _ := newTestSender(t, "127.0.0.1:1", 16, time.Second)
+	blocked := make(chan tokenReadResult)
+	s.tokenRead = blocked
+	for i := 0; i < 5; i++ {
+		s.requestTokenRead()
+	}
+	if s.tokenRead != blocked || s.connectTokenRead != nil {
+		t.Fatal("refresh attempted to consume reconnect capacity")
 	}
 }
 

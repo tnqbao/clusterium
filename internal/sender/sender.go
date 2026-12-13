@@ -28,7 +28,6 @@ const (
 	defaultInterval       = 5 * time.Second
 	dialTimeout           = 5 * time.Second
 	credentialReadTimeout = 5 * time.Second
-	maxCredentialReads    = 2
 	ackTimeout            = 5 * time.Second
 	baseBackoff           = 50 * time.Millisecond
 	maxBackoff            = 5 * time.Second
@@ -95,18 +94,18 @@ type Sender struct {
 	capability string
 	sequence   uint64
 
-	// Only Run owns the current result. Slots also account for abandoned
-	// reads, allowing one recovery read without unbounded goroutines.
-	tokenRead        <-chan tokenReadResult
-	tokenReadStarted time.Time
-	tokenReadSlots   chan struct{}
-	running          atomic.Bool
-	lost             atomic.Uint64
-	flowsAggregated  atomic.Uint64
-	batchesSent      atomic.Uint64
-	batchesAcked     atomic.Uint64
-	batchesDropped   atomic.Uint64
-	reconnects       atomic.Uint64
+	// Only Run owns these channels. A stalled refresh cannot consume the
+	// independent reconnect slot; each slot retains its read until done.
+	tokenRead         <-chan tokenReadResult
+	tokenReadObsolete bool
+	connectTokenRead  <-chan tokenReadResult
+	running           atomic.Bool
+	lost              atomic.Uint64
+	flowsAggregated   atomic.Uint64
+	batchesSent       atomic.Uint64
+	batchesAcked      atomic.Uint64
+	batchesDropped    atomic.Uint64
+	reconnects        atomic.Uint64
 }
 
 // New constructs a validated Sender with bounded aggregation and TLS CA verification.
@@ -146,12 +145,11 @@ func New(cfg Config, log *slog.Logger) (*Sender, error) {
 	}
 
 	return &Sender{
-		cfg:            cfg,
-		log:            log,
-		caPool:         caPool,
-		session:        session,
-		flows:          make(map[flowKey]*flowAgg),
-		tokenReadSlots: make(chan struct{}, maxCredentialReads),
+		cfg:     cfg,
+		log:     log,
+		caPool:  caPool,
+		session: session,
+		flows:   make(map[flowKey]*flowAgg),
 	}, nil
 }
 
@@ -345,14 +343,11 @@ type tokenReadResult struct {
 	err   error
 }
 
-// startTokenRead requires a reserved slot. Abandoning its result never
-// releases the slot prematurely: the actual read must finish first.
+// Each of the two caller-owned slots may start only one outstanding read.
+// A buffered result allows a read to complete after Run has been canceled.
 func (s *Sender) startTokenRead() <-chan tokenReadResult {
 	result := make(chan tokenReadResult, 1)
-	s.tokenRead = result
-	s.tokenReadStarted = time.Now()
 	go func() {
-		defer func() { <-s.tokenReadSlots }()
 		token, err := s.readToken()
 		result <- tokenReadResult{token: token, err: err}
 	}()
@@ -360,41 +355,43 @@ func (s *Sender) startTokenRead() <-chan tokenReadResult {
 }
 
 func (s *Sender) requestTokenRead() {
-	if s.tokenRead != nil && time.Since(s.tokenReadStarted) < credentialReadTimeout {
-		return
+	if s.tokenRead == nil {
+		s.tokenRead = s.startTokenRead()
+		s.tokenReadObsolete = false
 	}
-	s.tokenRead = nil
-	select {
-	case s.tokenReadSlots <- struct{}{}:
-		s.startTokenRead()
-	default:
-		// Both reads may be stuck in filesystem I/O. Keep streaming
-		// with the current token; Core remains responsible for expiry.
+}
+
+func (s *Sender) invalidateTokenRefresh() {
+	if s.tokenRead != nil {
+		s.tokenReadObsolete = true
 	}
 }
 
 func (s *Sender) awaitToken(ctx context.Context) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, credentialReadTimeout)
 	defer cancel()
-	// A refresh started on the previous stream may predate its failure.
-	// Discard its result and reserve a fresh slot, even if it is stalled.
-	s.tokenRead = nil
+	// Reconnect must not consume a refresh that predates stream failure.
+	s.invalidateTokenRefresh()
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	select {
-	case <-ctx.Done():
-		return "", ctx.Err()
-	case s.tokenReadSlots <- struct{}{}:
+	if s.connectTokenRead == nil {
+		s.connectTokenRead = s.startTokenRead()
 	}
-	result := s.startTokenRead()
-	defer func() { s.tokenRead = nil }()
 	select {
 	case <-ctx.Done():
+		// Preserve a slow but potentially usable result across wait deadlines.
 		return "", ctx.Err()
-	case read := <-result:
+	case read := <-s.connectTokenRead:
+		s.connectTokenRead = nil
 		return read.token, read.err
 	}
+}
+
+// Poll independently of the batch ticker, with a small lower bound to avoid
+// excessive filesystem reads on aggressively configured batch intervals.
+func credentialRefreshInterval(batchInterval time.Duration) time.Duration {
+	return min(time.Second, max(20*time.Millisecond, batchInterval/2))
 }
 
 func (s *Sender) readToken() (string, error) {
@@ -509,6 +506,9 @@ func (s *Sender) runStream(ctx context.Context, conn *grpc.ClientConn, token str
 
 	ticker := time.NewTicker(s.cfg.Interval)
 	defer ticker.Stop()
+	refreshTicker := time.NewTicker(credentialRefreshInterval(s.cfg.Interval))
+	defer refreshTicker.Stop()
+	defer s.invalidateTokenRefresh()
 
 	ackedAny := false
 	var nextToken string
@@ -526,6 +526,10 @@ func (s *Sender) runStream(ctx context.Context, conn *grpc.ClientConn, token str
 			}
 			if acked {
 				ackedAny = true
+				if nextToken != "" && nextToken != token {
+					pending.due = true
+					return ackedAny, nextToken, nil
+				}
 			}
 
 		case <-ackTimer.C:
@@ -535,6 +539,10 @@ func (s *Sender) runStream(ctx context.Context, conn *grpc.ClientConn, token str
 
 		case result := <-s.tokenRead:
 			s.tokenRead = nil
+			if s.tokenReadObsolete {
+				s.requestTokenRead()
+				continue
+			}
 			if result.err != nil {
 				// A failed refresh does not invalidate the current token.
 				// Core continues to authenticate each batch.
@@ -542,6 +550,12 @@ func (s *Sender) runStream(ctx context.Context, conn *grpc.ClientConn, token str
 				continue
 			}
 			nextToken = result.token
+			if pending.batch == nil && nextToken != token {
+				pending.due = true
+				return ackedAny, nextToken, nil
+			}
+		case <-refreshTicker.C:
+			s.requestTokenRead()
 		case <-ticker.C:
 			// gRPC metadata is immutable for an open stream. Carry the
 			// due batch into the replacement stream without waiting
@@ -550,8 +564,6 @@ func (s *Sender) runStream(ctx context.Context, conn *grpc.ClientConn, token str
 				pending.due = true
 				return ackedAny, nextToken, nil
 			}
-			// Never block the stream on credential filesystem I/O.
-			s.requestTokenRead()
 			if err := s.sendNextBatch(stream, streamCancel, ackTimer, pending); err != nil {
 				return ackedAny, "", err
 			}
