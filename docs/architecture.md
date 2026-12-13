@@ -57,3 +57,6 @@ Clusterium (`github.com/tnqbao/clusterium`) is a Kubernetes topology discovery a
 
 ## 7. Packaging & Deployment
 - **Helm Chart**: Single Helm chart deploying `clusterium-core` (Deployment) and `clusterium-agent` (DaemonSet) with least-privilege RBAC, minimal Linux capabilities for eBPF, and no external infrastructure dependencies.
+
+### Declared topology capacity
+The declared graph limits retained nodes to 50,000, edges to 250,000, and estimated node/index storage to 128 MiB, with a 256 KiB per-node projection limit. Projection field and collection lengths are validated before allocation. An overflow invalidates the graph, emits deterministic removal deltas for all published edges, and rejects further upserts until rebuilt from an authoritative inventory. The graph exposes sticky health and a rejected-upsert counter; Core must propagate the degraded condition to operational readiness and metrics during runtime integration. These bounds are not an exact process RSS limit. Live scale and recovery remain unverified.
