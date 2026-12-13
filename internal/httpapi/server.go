@@ -22,6 +22,7 @@ const (
 	defaultPingPeriod     = 15 * time.Second
 	defaultDeltaBatch     = 500
 	maxWSReadBytes        = 4096
+	maxSnapshotWork       = 4
 )
 
 // Store provides point-in-time snapshots and incremental deltas.
@@ -41,6 +42,8 @@ type Server struct {
 
 	wsSubscribers atomic.Int64
 	wsDrops       atomic.Uint64
+	workRejects   atomic.Uint64
+	workSlots     chan struct{}
 
 	maxSubscribers int64
 	sendBuffer     int
@@ -71,6 +74,7 @@ func New(store Store, status func() map[string]bool, manifest []byte, extraMetri
 		pongWait:       defaultPongWait,
 		pingPeriod:     defaultPingPeriod,
 		deltaBatch:     defaultDeltaBatch,
+		workSlots:      make(chan struct{}, maxSnapshotWork),
 	}
 	s.registerRoutes()
 	return s
@@ -78,7 +82,45 @@ func New(store Store, status func() map[string]bool, manifest []byte, extraMetri
 
 // ServeHTTP dispatches HTTP requests to the registered routes.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if requiresSnapshotWork(r.URL.Path) {
+		if !s.acquireWork() {
+			s.workRejects.Add(1)
+			writeError(w, http.StatusServiceUnavailable, "snapshot capacity exceeded")
+			return
+		}
+		defer s.releaseWork()
+	}
 	s.mux.ServeHTTP(w, r)
+}
+
+func requiresSnapshotWork(path string) bool {
+	return path == "/metrics" || (strings.HasPrefix(path, "/api/v1/") && path != "/api/v1/stream" && path != "/api/v1/assets/manifest")
+}
+
+func (s *Server) acquireWork() bool {
+	select {
+	case s.workSlots <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Server) releaseWork() { <-s.workSlots }
+
+func (s *Server) ready(resources map[string]bool) bool {
+	if !isPodsSynced(resources) {
+		return false
+	}
+	for _, ok := range resources {
+		if !ok {
+			return false
+		}
+	}
+	if h, ok := s.store.(interface{ Healthy() bool }); ok && !h.Healthy() {
+		return false
+	}
+	return true
 }
 
 func (s *Server) registerRoutes() {
@@ -156,7 +198,7 @@ func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handleReadyz(w http.ResponseWriter, _ *http.Request) {
 	res := s.getStatus()
-	ready := isPodsSynced(res)
+	ready := s.ready(res)
 	code := http.StatusOK
 	statusText := "ready"
 	if !ready {
@@ -186,6 +228,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, _ *http.Request) {
 	writeGauge(&b, "clusterium_snapshot_duration_seconds", "Time spent generating the snapshot in seconds.", snapDur)
 	writeGauge(&b, "clusterium_ws_subscribers", "Current number of active WebSocket stream subscribers.", float64(s.wsSubscribers.Load()))
 	writeCounter(&b, "clusterium_ws_drops_total", "Total number of dropped WebSocket messages due to slow consumers.", float64(s.wsDrops.Load()))
+	writeCounter(&b, "clusterium_snapshot_work_rejected_total", "Total snapshot API requests rejected at capacity.", float64(s.workRejects.Load()))
 	writeGauge(&b, "go_goroutines", "Number of goroutines that currently exist.", float64(runtime.NumGoroutine()))
 	writeGauge(&b, "go_memstats_alloc_bytes", "Number of bytes allocated and still in use.", float64(ms.Alloc))
 	writeGauge(&b, "go_memstats_heap_inuse_bytes", "Number of heap bytes that are in use.", float64(ms.HeapInuse))
@@ -230,7 +273,7 @@ func (s *Server) handleCluster(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, ClusterSummary{
 		Epoch:    snap.Epoch,
 		Sequence: snap.Sequence,
-		Ready:    isPodsSynced(s.getStatus()),
+		Ready:    s.ready(s.getStatus()),
 		Counts:   counts,
 	})
 }
@@ -321,7 +364,7 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, _ *http.Request) {
 		})
 	}
 	writeJSON(w, http.StatusOK, CapabilitiesResponse{
-		Ready:     isPodsSynced(res),
+		Ready:     s.ready(res),
 		Resources: res,
 		Agents:    agents,
 	})

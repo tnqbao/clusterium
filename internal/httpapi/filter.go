@@ -12,6 +12,8 @@ import (
 const (
 	defaultListLimit = 100
 	maxListLimit     = 1000
+	maxFilterBytes   = 1024
+	maxOwnerDepth    = 32
 )
 
 type filterParams struct {
@@ -37,6 +39,11 @@ func parseFilterParams(r *http.Request) (filterParams, error) {
 		limit:     defaultListLimit,
 	}
 
+	for _, v := range []string{p.namespace, p.workload, p.node, p.typ} {
+		if len(v) > maxFilterBytes {
+			return filterParams{}, fmt.Errorf("filter exceeds size limit")
+		}
+	}
 	if raw := strings.TrimSpace(q.Get("offset")); raw != "" {
 		v, err := strconv.Atoi(raw)
 		if err != nil || v < 0 {
@@ -147,7 +154,7 @@ func matchesEntityType(e model.Entity, typ string) bool {
 func matchesWorkloadChain(e model.Entity, workload string, byUID map[string]model.Entity) bool {
 	visited := make(map[string]bool)
 	cur := e
-	for {
+	for depth := 0; depth < maxOwnerDepth; depth++ {
 		if matchesSingleWorkload(cur, workload) {
 			return true
 		}
@@ -169,6 +176,7 @@ func matchesWorkloadChain(e model.Entity, workload string, byUID map[string]mode
 		}
 		cur = parent
 	}
+	return false
 }
 
 func matchesSingleWorkload(e model.Entity, workload string) bool {
