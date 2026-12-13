@@ -113,6 +113,10 @@ func controllerOwnerUID(u *unstructured.Unstructured) string {
 }
 
 func normalizeNode(u *unstructured.Unstructured, e *model.Entity) {
+	_, current := e.Labels["node-role.kubernetes.io/control-plane"]
+	_, legacy := e.Labels["node-role.kubernetes.io/master"]
+	role := current || legacy
+	e.ControlPlane = &role
 	if phase, ok, _ := unstructured.NestedString(u.Object, "status", "phase"); ok && phase != "" {
 		e.Phase = phase
 	}

@@ -7,6 +7,7 @@ type Entity struct {
 	UID             string            `json:"uid"`
 	Kind            string            `json:"kind"`
 	ResourceKind    string            `json:"resource_kind,omitempty"`
+	ControlPlane    *bool             `json:"control_plane,omitempty"`
 	Name            string            `json:"name"`
 	Namespace       string            `json:"namespace,omitempty"`
 	NodeName        string            `json:"node_name,omitempty"`
