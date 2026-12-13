@@ -32,6 +32,7 @@ const (
 	maxFutureSkew     = 5 * time.Minute
 	defaultMaxSession = 4096
 	defaultSessionTTL = 15 * time.Minute
+	maxActiveStreams  = 512
 )
 
 // VerifyFunc validates a bearer token for the given node and agent ID.
@@ -44,21 +45,26 @@ type IngestFunc func(agent model.Agent, flows []model.Flow)
 type Server struct {
 	v1.UnimplementedTelemetryServer
 
-	verify   VerifyFunc
-	ingest   IngestFunc
-	sessions *sessionCache
-	accepted atomic.Uint64
-	gaps     atomic.Uint64
-	now      func() time.Time
+	verify          VerifyFunc
+	ingest          IngestFunc
+	sessions        *sessionCache
+	streamSlots     chan struct{}
+	commitSlot      chan struct{}
+	rejectedStreams atomic.Uint64
+	accepted        atomic.Uint64
+	gaps            atomic.Uint64
+	now             func() time.Time
 }
 
 // New constructs a TelemetryServer with explicit auth verification and ingest callbacks.
 func New(verify func(context.Context, string, string, string) error, ingest func(model.Agent, []model.Flow)) *Server {
 	return &Server{
-		verify:   verify,
-		ingest:   ingest,
-		sessions: newSessionCache(defaultMaxSession, defaultSessionTTL),
-		now:      func() time.Time { return time.Now().UTC() },
+		verify:      verify,
+		ingest:      ingest,
+		sessions:    newSessionCache(defaultMaxSession, defaultSessionTTL),
+		streamSlots: make(chan struct{}, maxActiveStreams),
+		commitSlot:  make(chan struct{}, 1),
+		now:         func() time.Time { return time.Now().UTC() },
 	}
 }
 
@@ -94,7 +100,17 @@ func (id *streamIdentity) checkOrBind(batch *v1.Batch) error {
 }
 
 // StreamFlows handles bidirectional agent telemetry streams.
+// RejectedStreams counts streams rejected at the global admission limit.
+func (s *Server) RejectedStreams() uint64 { return s.rejectedStreams.Load() }
+
 func (s *Server) StreamFlows(stream v1.Telemetry_StreamFlowsServer) error {
+	select {
+	case s.streamSlots <- struct{}{}:
+		defer func() { <-s.streamSlots }()
+	default:
+		s.rejectedStreams.Add(1)
+		return status.Error(codes.ResourceExhausted, "stream capacity exceeded")
+	}
 	var id streamIdentity
 	ctx := stream.Context()
 
@@ -131,6 +147,18 @@ func (s *Server) processBatch(ctx context.Context, batch *v1.Batch, id *streamId
 		return err
 	}
 
+	// Commit deduplication and its synchronous callback in the same order.
+	// Otherwise concurrent reconnects can publish a newer heartbeat before
+	// an older one, or acknowledge a duplicate before its original callback.
+	select {
+	case s.commitSlot <- struct{}{}:
+		defer func() { <-s.commitSlot }()
+	case <-ctx.Done():
+		return status.FromContextError(ctx.Err()).Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return status.FromContextError(err).Err()
+	}
 	dup, gap, totalLost := s.sessions.record(
 		sessionKey{agentID: batch.AgentId, session: batch.Session},
 		batch.Sequence,
@@ -183,8 +211,8 @@ func extractBearerToken(ctx context.Context) (string, error) {
 		return "", status.Error(codes.Unauthenticated, "missing authorization metadata")
 	}
 	vals := md.Get("authorization")
-	if len(vals) == 0 {
-		return "", status.Error(codes.Unauthenticated, "missing authorization header")
+	if len(vals) != 1 {
+		return "", status.Error(codes.Unauthenticated, "expected exactly one authorization header")
 	}
 	raw := vals[0]
 	const prefix = "bearer "

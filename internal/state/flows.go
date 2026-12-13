@@ -2,6 +2,7 @@ package state
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -20,6 +21,10 @@ func (s *Store) Ingest(agent model.Agent, flows []model.Flow) {
 	}
 
 	s.trackAgent(agent)
+	if !s.Healthy() {
+		s.addDropped(uint64(len(flows)))
+		return
+	}
 	s.ingestFlows(flows, now)
 }
 
@@ -32,15 +37,19 @@ func (s *Store) trackAgent(agent model.Agent) {
 		return
 	}
 	agent.ID = agentID
+	if !boundedStrings(256, agent.ID, agent.Node, agent.Session, agent.Capability) {
+		s.addDropped(1)
+		return
+	}
 
 	prev, exists := s.agents[agentID]
 	if !exists && len(s.agents) >= s.maxAgents {
-		s.dropped.Add(1)
+		s.addDropped(1)
 		return
 	}
 
 	if deltaLost := agentLostDelta(prev, exists, agent); deltaLost > 0 {
-		s.dropped.Add(deltaLost)
+		s.addDropped(deltaLost)
 	}
 	if exists && prev.Session == agent.Session && agent.Lost < prev.Lost {
 		agent.Lost = prev.Lost
@@ -76,6 +85,10 @@ func (s *Store) ingestFlows(flows []model.Flow, now time.Time) {
 		if f.Observed.IsZero() {
 			f.Observed = now
 		}
+		if !validFlow(f) {
+			s.addDropped(1)
+			continue
+		}
 		resolved := s.index.Resolve(f)
 		srcPodUID, dstPodUID := podEndpoints(resolved)
 		for _, agg := range resolved {
@@ -100,9 +113,38 @@ func podEndpoints(resolved []model.Aggregate) (string, string) {
 }
 
 func (s *Store) upsertAggregate(agg model.Aggregate, srcPodUID, dstPodUID string) {
+	if !validAggregate(agg) {
+		s.addDropped(1)
+		return
+	}
 	if entry, exists := s.flows[agg.Key]; exists {
+		if entry.agg.Flow.Bytes > math.MaxUint64-agg.Flow.Bytes || entry.agg.Flow.Packets > math.MaxUint64-agg.Flow.Packets {
+			s.addDropped(1)
+			return
+		}
+		// Evidence is the only variable-length field replaced on an update.
+		next := entry.agg
+		if agg.Evidence != "" {
+			next.Evidence = agg.Evidence
+		}
+		delta := aggregateBytes(next) - aggregateBytes(entry.agg)
+		if delta > s.maxFlowBytes-s.flowBytes {
+			s.addDropped(1)
+			return
+		}
+		s.flowBytes += delta
 		s.updateAggregateEntry(entry, agg)
 	} else {
+		size := aggregateBytes(agg)
+		if size > s.maxFlowBytes {
+			s.addDropped(1)
+			return
+		}
+		for len(s.flows) > 0 && (len(s.flows) >= s.maxFlows || size > s.maxFlowBytes-s.flowBytes) {
+			s.evictOldestFlow()
+			s.addDropped(1)
+		}
+		s.flowBytes += size
 		s.insertAggregateEntry(agg)
 	}
 
@@ -135,11 +177,6 @@ func (s *Store) updateAggregateEntry(entry *flowEntry, agg model.Aggregate) {
 }
 
 func (s *Store) insertAggregateEntry(agg model.Aggregate) {
-	if len(s.flows) >= s.maxFlows {
-		s.evictOldestFlow()
-		s.dropped.Add(1)
-	}
-
 	elem := s.flowLRU.PushBack(agg.Key)
 	s.flows[agg.Key] = &flowEntry{
 		agg:      agg,
@@ -179,6 +216,10 @@ func (s *Store) recordFlowEdge(agg model.Aggregate, srcPodUID, dstPodUID string)
 		return
 	}
 
+	if len(nextEdge.Evidence) > maxEdgeEvidenceBytes {
+		s.addDropped(1)
+		return
+	}
 	refs := s.observedRefs[nextEdge.ID]
 	if refs == nil {
 		refs = make(map[string]struct{})
@@ -347,16 +388,9 @@ func (s *Store) ensureExternalEndpoint(uid, flowKey string, observed time.Time) 
 		return
 	}
 	if len(s.entities) >= s.maxEntities {
-		s.dropped.Add(1)
+		s.addDropped(1)
 		return
 	}
-
-	refs := s.externalRefs[uid]
-	if refs == nil {
-		refs = make(map[string]struct{})
-		s.externalRefs[uid] = refs
-	}
-	refs[flowKey] = struct{}{}
 
 	ip := strings.TrimPrefix(uid, "ip:")
 	ent := model.Entity{
@@ -366,7 +400,11 @@ func (s *Store) ensureExternalEndpoint(uid, flowKey string, observed time.Time) 
 		IPs:     []string{ip},
 		Created: observed,
 	}
-	s.entities[uid] = ent
+	if !s.putEntity(ent) {
+		s.addDropped(1)
+		return
+	}
+	s.externalRefs[uid] = map[string]struct{}{flowKey: {}}
 	entCopy := cloneEntity(ent)
 	s.appendDelta(model.Delta{
 		Type:   "entity_upsert",
@@ -380,6 +418,7 @@ func (s *Store) removeFlow(key string, entry *flowEntry) {
 		s.flowLRU.Remove(entry.elem)
 	}
 	delete(s.flows, key)
+	s.flowBytes -= aggregateBytes(entry.agg)
 
 	aggCopy := entry.agg
 	s.appendDelta(model.Delta{
@@ -418,7 +457,7 @@ func (s *Store) releaseExternalEndpoint(uid, flowKey string) {
 	delete(s.externalRefs, uid)
 
 	if ent, ok := s.entities[uid]; ok && ent.Kind == "ExternalEndpoint" {
-		delete(s.entities, uid)
+		s.deleteEntity(uid)
 		s.removeObservedEdgesForEntity(uid)
 		entCopy := cloneEntity(ent)
 		s.appendDelta(model.Delta{

@@ -19,12 +19,16 @@ import (
 )
 
 const (
-	defaultAudience  = "clusterium"
-	cacheTTL         = 5 * time.Minute
-	httpTimeout      = 10 * time.Second
-	maxResponseBytes = 1 << 20 // 1 MiB
-	maxJWKSKeys      = 64
-	minRSAKeyBits    = 2048
+	defaultAudience            = "clusterium"
+	cacheTTL                   = 5 * time.Minute
+	httpTimeout                = 10 * time.Second
+	maxResponseBytes           = 1 << 20 // 1 MiB
+	maxJWKSKeys                = 64
+	minRSAKeyBits              = 2048
+	maxRSAKeyBits              = 8192
+	maxTokenBytes              = 32 << 10
+	maxIdentityBytes           = 1024
+	maxConcurrentVerifications = 64
 )
 
 // Verifier validates Kubernetes ServiceAccount JWTs against the API server's
@@ -36,6 +40,8 @@ type Verifier struct {
 	serviceAccount string
 	bind           func(uid, node, sa string) bool
 	now            func() time.Time
+	verifySlots    chan struct{}
+	refresh        chan struct{}
 
 	mu        sync.RWMutex
 	issuer    string
@@ -49,8 +55,15 @@ func New(client *http.Client, apiURL, namespace, serviceAccount string, bind fun
 	if client == nil {
 		client = &http.Client{Timeout: httpTimeout}
 	}
+	// Kubernetes credentials must never follow redirects to another endpoint.
+	fixedClient := *client
+	fixedClient.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
 	return &Verifier{
-		client:         client,
+		client:         &fixedClient,
+		verifySlots:    make(chan struct{}, maxConcurrentVerifications),
+		refresh:        make(chan struct{}, 1),
 		apiURL:         strings.TrimRight(strings.TrimSpace(apiURL), "/"),
 		namespace:      namespace,
 		serviceAccount: serviceAccount,
@@ -102,6 +115,12 @@ func (v *Verifier) Verify(ctx context.Context, token, node, agentID string) erro
 		return err
 	}
 
+	select {
+	case v.verifySlots <- struct{}{}:
+		defer func() { <-v.verifySlots }()
+	default:
+		return withReason("capacity", errors.New("auth: verification capacity exceeded"))
+	}
 	issuer, keys, err := v.getMetadata(ctx)
 	if err != nil {
 		return err
@@ -164,6 +183,9 @@ func (v *Verifier) validateVerifyInputs(ctx context.Context, token, node, agentI
 	}
 	if token == "" || node == "" || agentID == "" {
 		return withReason("missing_input", errors.New("auth: missing token, node, or agentID"))
+	}
+	if len(token) > maxTokenBytes || len(node) > maxIdentityBytes || len(agentID) > maxIdentityBytes {
+		return withReason("input_size", errors.New("auth: verification input exceeds limit"))
 	}
 	return nil
 }
@@ -249,31 +271,39 @@ func (v *Verifier) validateBinding(claims *k8sClaims, node, agentID string) erro
 	return nil
 }
 
-func (v *Verifier) getMetadata(ctx context.Context) (string, map[string]*rsa.PublicKey, error) {
-	now := v.now()
+func (v *Verifier) cachedMetadata(now time.Time) (string, map[string]*rsa.PublicKey, bool) {
 	v.mu.RLock()
-	if v.issuer != "" && len(v.keys) > 0 && now.Before(v.expiresAt) {
-		issuer, keys := v.issuer, v.keys
-		v.mu.RUnlock()
+	defer v.mu.RUnlock()
+	return v.issuer, v.keys, v.issuer != "" && len(v.keys) > 0 && now.Before(v.expiresAt)
+}
+
+func (v *Verifier) getMetadata(ctx context.Context) (string, map[string]*rsa.PublicKey, error) {
+	if issuer, keys, ok := v.cachedMetadata(v.now()); ok {
 		return issuer, keys, nil
 	}
-	v.mu.RUnlock()
-
-	v.mu.Lock()
-	defer v.mu.Unlock()
-
-	now = v.now()
-	if v.issuer != "" && len(v.keys) > 0 && now.Before(v.expiresAt) {
-		return v.issuer, v.keys, nil
+	// Only one refresh performs network I/O; canceled callers do not wait
+	// behind an uninterruptible mutex. Verify bounds the number of waiters.
+	select {
+	case v.refresh <- struct{}{}:
+		defer func() { <-v.refresh }()
+	case <-ctx.Done():
+		return "", nil, withReason("context_canceled", ctx.Err())
 	}
-
+	if err := ctx.Err(); err != nil {
+		return "", nil, withReason("context_canceled", err)
+	}
+	if issuer, keys, ok := v.cachedMetadata(v.now()); ok {
+		return issuer, keys, nil
+	}
 	issuer, keys, err := v.fetchMetadata(ctx)
 	if err != nil {
 		return "", nil, err
 	}
+	v.mu.Lock()
 	v.issuer = issuer
 	v.keys = keys
 	v.expiresAt = v.now().Add(cacheTTL)
+	v.mu.Unlock()
 	return issuer, keys, nil
 }
 
@@ -305,7 +335,7 @@ func (v *Verifier) fetchMetadata(ctx context.Context) (string, map[string]*rsa.P
 
 func validateAPIBaseURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return nil, errors.New("auth: invalid apiURL")
 	}
 	return u, nil
@@ -327,6 +357,12 @@ func parseJWKS(jwks jwkSet) (map[string]*rsa.PublicKey, error) {
 	for _, k := range jwks.Keys {
 		if !isEligibleRS256JWK(k) {
 			continue
+		}
+		if len(k.Kid) > maxIdentityBytes {
+			return nil, errors.New("auth: jwk kid exceeds limit")
+		}
+		if _, exists := keys[k.Kid]; exists {
+			return nil, errors.New("auth: duplicate jwk key id")
 		}
 		pub, err := parseRSAJWK(k)
 		if err != nil {
@@ -389,6 +425,9 @@ func (v *Verifier) fetchJSON(ctx context.Context, targetURL, accept, httpReasonP
 }
 
 func parseRSAJWK(k jwkKey) (*rsa.PublicKey, error) {
+	if len(k.N) > base64.RawURLEncoding.EncodedLen(maxRSAKeyBits/8) {
+		return nil, errors.New("auth: rsa key size exceeds maximum")
+	}
 	nBytes, err := base64.RawURLEncoding.DecodeString(k.N)
 	if err != nil || len(nBytes) == 0 {
 		return nil, errors.New("auth: invalid jwk modulus")
@@ -399,16 +438,16 @@ func parseRSAJWK(k jwkKey) (*rsa.PublicKey, error) {
 	}
 
 	n := new(big.Int).SetBytes(nBytes)
-	if n.BitLen() < minRSAKeyBits {
-		return nil, errors.New("auth: rsa key size below minimum")
+	if n.BitLen() < minRSAKeyBits || n.BitLen() > maxRSAKeyBits || n.Bit(0) == 0 {
+		return nil, errors.New("auth: invalid rsa key size or modulus")
 	}
 	eBig := new(big.Int).SetBytes(eBytes)
 	if !eBig.IsInt64() {
 		return nil, errors.New("auth: invalid jwk exponent")
 	}
-	e := int(eBig.Int64())
-	if e < 3 || e%2 == 0 {
+	exponent := eBig.Int64()
+	if exponent < 3 || exponent > 1<<31-1 || exponent%2 == 0 {
 		return nil, errors.New("auth: invalid jwk exponent")
 	}
-	return &rsa.PublicKey{N: n, E: e}, nil
+	return &rsa.PublicKey{N: n, E: int(exponent)}, nil
 }

@@ -9,8 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	randv2 "math/rand/v2"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,14 +24,21 @@ import (
 )
 
 const (
-	defaultMaxKeys  = 4096
-	defaultInterval = 5 * time.Second
-	dialTimeout     = 5 * time.Second
-	ackTimeout      = 5 * time.Second
-	baseBackoff     = 50 * time.Millisecond
-	maxBackoff      = 5 * time.Second
-	maxBatchRetries = 5
-	batchVersion    = 1
+	defaultMaxKeys        = 4096
+	defaultInterval       = 5 * time.Second
+	dialTimeout           = 5 * time.Second
+	credentialReadTimeout = 5 * time.Second
+	ackTimeout            = 5 * time.Second
+	baseBackoff           = 50 * time.Millisecond
+	maxBackoff            = 5 * time.Second
+	maxBatchRetries       = 5
+	batchVersion          = 1
+	maxCABytes            = 1 << 20
+	maxTokenBytes         = 16384
+	maxIdentityBytes      = 256
+	maxIPBytes            = 64
+	maxProtocolBytes      = 32
+	maxDirectionBytes     = 16
 )
 
 // Config configures the node telemetry sender.
@@ -87,12 +94,18 @@ type Sender struct {
 	capability string
 	sequence   uint64
 
-	lost            atomic.Uint64
-	flowsAggregated atomic.Uint64
-	batchesSent     atomic.Uint64
-	batchesAcked    atomic.Uint64
-	batchesDropped  atomic.Uint64
-	reconnects      atomic.Uint64
+	// Only Run owns these channels. A stalled refresh cannot consume the
+	// independent reconnect slot; each slot retains its read until done.
+	tokenRead         <-chan tokenReadResult
+	tokenReadObsolete bool
+	connectTokenRead  <-chan tokenReadResult
+	running           atomic.Bool
+	lost              atomic.Uint64
+	flowsAggregated   atomic.Uint64
+	batchesSent       atomic.Uint64
+	batchesAcked      atomic.Uint64
+	batchesDropped    atomic.Uint64
+	reconnects        atomic.Uint64
 }
 
 // New constructs a validated Sender with bounded aggregation and TLS CA verification.
@@ -107,7 +120,7 @@ func New(cfg Config, log *slog.Logger) (*Sender, error) {
 		return nil, errors.New("sender: token file is required")
 	}
 
-	caPEM, err := os.ReadFile(cfg.CAFile)
+	caPEM, err := readBoundedFile(cfg.CAFile, maxCABytes)
 	if err != nil {
 		return nil, fmt.Errorf("sender: read ca file: %w", err)
 	}
@@ -150,6 +163,11 @@ func randomSessionID() (string, error) {
 
 // Add aggregates a flow observation by tuple including cgroup ID, accounting overflow as lost.
 func (s *Sender) Add(f model.Flow) {
+	if len(f.SrcIP) > maxIPBytes || len(f.DstIP) > maxIPBytes || len(f.BackendIP) > maxIPBytes ||
+		len(f.Protocol) > maxProtocolBytes || len(f.Direction) > maxDirectionBytes {
+		s.Lost(1)
+		return
+	}
 	key := flowKey{
 		srcIP:       f.SrcIP,
 		dstIP:       f.DstIP,
@@ -162,15 +180,20 @@ func (s *Sender) Add(f model.Flow) {
 		cgroupID:    f.CgroupID,
 	}
 
-	var obsNano int64
-	if !f.Observed.IsZero() {
-		obsNano = f.Observed.UnixNano()
+	observed := f.Observed
+	if observed.IsZero() {
+		observed = time.Now()
 	}
+	obsNano := observed.UnixNano()
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	if agg, ok := s.flows[key]; ok {
+		if f.Bytes > math.MaxUint64-agg.bytes || f.Packets > math.MaxUint64-agg.packets {
+			s.Lost(1)
+			return
+		}
 		agg.bytes += f.Bytes
 		agg.packets += f.Packets
 		if obsNano > agg.observedUnixNano {
@@ -203,7 +226,11 @@ func (s *Sender) Lost(n uint64) {
 // Capability updates the agent observation capability string reported in batches.
 func (s *Sender) Capability(cap string) {
 	s.mu.Lock()
-	s.capability = cap
+	if len(cap) > maxIdentityBytes {
+		s.capability = "unknown"
+	} else {
+		s.capability = cap
+	}
 	s.mu.Unlock()
 }
 
@@ -247,9 +274,17 @@ func (s *Sender) Metrics() string {
 
 // Run streams aggregated flow batches and heartbeats until ctx is cancelled.
 func (s *Sender) Run(ctx context.Context) error {
+	if ctx == nil {
+		return errors.New("sender: nil context")
+	}
+	if !s.running.CompareAndSwap(false, true) {
+		return errors.New("sender: already running")
+	}
+	defer s.running.Store(false)
 	var (
-		pending pendingBatch
-		attempt int
+		pending   pendingBatch
+		attempt   int
+		nextToken string
 	)
 
 	for {
@@ -257,7 +292,16 @@ func (s *Sender) Run(ctx context.Context) error {
 			return err
 		}
 
-		conn, err := s.dial(ctx)
+		token := nextToken
+		nextToken = ""
+		var err error
+		if token == "" {
+			token, err = s.awaitToken(ctx)
+		}
+		var conn *grpc.ClientConn
+		if err == nil {
+			conn, err = s.dial(ctx, token)
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -272,7 +316,8 @@ func (s *Sender) Run(ctx context.Context) error {
 			continue
 		}
 
-		acked, streamErr := s.runStream(ctx, conn, &pending)
+		acked, rotatedToken, streamErr := s.runStream(ctx, conn, token, &pending)
+		nextToken = rotatedToken
 		_ = conn.Close()
 
 		if ctx.Err() != nil {
@@ -293,16 +338,76 @@ func (s *Sender) Run(ctx context.Context) error {
 	}
 }
 
-func (s *Sender) dial(ctx context.Context) (*grpc.ClientConn, error) {
-	rawToken, err := os.ReadFile(s.cfg.TokenFile)
+type tokenReadResult struct {
+	token string
+	err   error
+}
+
+// Each of the two caller-owned slots may start only one outstanding read.
+// A buffered result allows a read to complete after Run has been canceled.
+func (s *Sender) startTokenRead() <-chan tokenReadResult {
+	result := make(chan tokenReadResult, 1)
+	go func() {
+		token, err := s.readToken()
+		result <- tokenReadResult{token: token, err: err}
+	}()
+	return result
+}
+
+func (s *Sender) requestTokenRead() {
+	if s.tokenRead == nil {
+		s.tokenRead = s.startTokenRead()
+		s.tokenReadObsolete = false
+	}
+}
+
+func (s *Sender) invalidateTokenRefresh() {
+	if s.tokenRead != nil {
+		s.tokenReadObsolete = true
+	}
+}
+
+func (s *Sender) awaitToken(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, credentialReadTimeout)
+	defer cancel()
+	// Reconnect must not consume a refresh that predates stream failure.
+	s.invalidateTokenRefresh()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if s.connectTokenRead == nil {
+		s.connectTokenRead = s.startTokenRead()
+	}
+	select {
+	case <-ctx.Done():
+		// Preserve a slow but potentially usable result across wait deadlines.
+		return "", ctx.Err()
+	case read := <-s.connectTokenRead:
+		s.connectTokenRead = nil
+		return read.token, read.err
+	}
+}
+
+// Poll independently of the batch ticker, with a small lower bound to avoid
+// excessive filesystem reads on aggressively configured batch intervals.
+func credentialRefreshInterval(batchInterval time.Duration) time.Duration {
+	return min(time.Second, max(20*time.Millisecond, batchInterval/2))
+}
+
+func (s *Sender) readToken() (string, error) {
+	rawToken, err := readBoundedFile(s.cfg.TokenFile, maxTokenBytes+1)
 	if err != nil {
-		return nil, fmt.Errorf("read token file: %w", err)
+		return "", fmt.Errorf("read token file: %w", err)
 	}
 	token := strings.TrimSpace(string(rawToken))
-	if token == "" {
-		return nil, errors.New("token file is empty")
+	if token == "" || len(token) > maxTokenBytes {
+		return "", errors.New("token file is empty or exceeds limit")
 	}
 
+	return token, nil
+}
+
+func (s *Sender) dial(ctx context.Context, token string) (*grpc.ClientConn, error) {
 	tlsCfg := &tls.Config{
 		RootCAs:    s.caPool,
 		MinVersion: tls.VersionTLS12,
@@ -335,11 +440,13 @@ func (s *Sender) dial(ctx context.Context) (*grpc.ClientConn, error) {
 type pendingBatch struct {
 	batch   *v1.Batch
 	retries int
+	due     bool
 }
 
 func (p *pendingBatch) clear() {
 	p.batch = nil
 	p.retries = 0
+	p.due = false
 }
 
 type recvResult struct {
@@ -367,14 +474,14 @@ func startRecvLoop(ctx context.Context, stream v1.Telemetry_StreamFlowsClient) (
 	return recvCh, recvDone
 }
 
-func (s *Sender) runStream(ctx context.Context, conn *grpc.ClientConn, pending *pendingBatch) (bool, error) {
+func (s *Sender) runStream(ctx context.Context, conn *grpc.ClientConn, token string, pending *pendingBatch) (bool, string, error) {
 	streamCtx, streamCancel := context.WithCancel(ctx)
 	client := v1.NewTelemetryClient(conn)
 	stream, err := client.StreamFlows(streamCtx)
 	if err != nil {
 		streamCancel()
 		s.recordBatchFailure(pending)
-		return false, err
+		return false, "", err
 	}
 
 	recvCh, recvDone := startRecvLoop(streamCtx, stream)
@@ -387,48 +494,89 @@ func (s *Sender) runStream(ctx context.Context, conn *grpc.ClientConn, pending *
 	stopTimer(ackTimer)
 	defer ackTimer.Stop()
 
-	if err := s.sendPendingBatch(stream, ackTimer, pending); err != nil {
-		return false, err
+	// Only drain the aggregation map after the new stream opens.
+	if pending.due && pending.batch == nil {
+		pending.batch = s.buildBatch()
+		pending.retries = 0
+		pending.due = false
+	}
+	if err := s.sendPendingBatch(stream, streamCancel, ackTimer, pending); err != nil {
+		return false, "", err
 	}
 
 	ticker := time.NewTicker(s.cfg.Interval)
 	defer ticker.Stop()
+	refreshTicker := time.NewTicker(credentialRefreshInterval(s.cfg.Interval))
+	defer refreshTicker.Stop()
+	defer s.invalidateTokenRefresh()
 
 	ackedAny := false
+	var nextToken string
+	s.requestTokenRead()
 	for {
 		select {
 		case <-ctx.Done():
 			_ = stream.CloseSend()
-			return ackedAny, ctx.Err()
+			return ackedAny, "", ctx.Err()
 
 		case res := <-recvCh:
 			acked, err := s.handleRecvResult(res, ackTimer, pending)
 			if err != nil {
-				return ackedAny, err
+				return ackedAny, "", err
 			}
 			if acked {
 				ackedAny = true
+				if nextToken != "" && nextToken != token {
+					pending.due = true
+					return ackedAny, nextToken, nil
+				}
 			}
 
 		case <-ackTimer.C:
 			if err := s.handleAckTimeout(pending); err != nil {
-				return ackedAny, err
+				return ackedAny, "", err
 			}
 
+		case result := <-s.tokenRead:
+			s.tokenRead = nil
+			if s.tokenReadObsolete {
+				s.requestTokenRead()
+				continue
+			}
+			if result.err != nil {
+				// A failed refresh does not invalidate the current token.
+				// Core continues to authenticate each batch.
+				s.log.Warn("sender token refresh failed", "error", result.err)
+				continue
+			}
+			nextToken = result.token
+			if pending.batch == nil && nextToken != token {
+				pending.due = true
+				return ackedAny, nextToken, nil
+			}
+		case <-refreshTicker.C:
+			s.requestTokenRead()
 		case <-ticker.C:
-			if err := s.sendNextBatch(stream, ackTimer, pending); err != nil {
-				return ackedAny, err
+			// gRPC metadata is immutable for an open stream. Carry the
+			// due batch into the replacement stream without waiting
+			// another interval, preserving session and sequence.
+			if pending.batch == nil && nextToken != "" && nextToken != token {
+				pending.due = true
+				return ackedAny, nextToken, nil
+			}
+			if err := s.sendNextBatch(stream, streamCancel, ackTimer, pending); err != nil {
+				return ackedAny, "", err
 			}
 		}
 	}
 }
 
-func (s *Sender) sendPendingBatch(stream v1.Telemetry_StreamFlowsClient, ackTimer *time.Timer, pending *pendingBatch) error {
+func (s *Sender) sendPendingBatch(stream v1.Telemetry_StreamFlowsClient, streamCancel context.CancelFunc, ackTimer *time.Timer, pending *pendingBatch) error {
 	if pending.batch == nil {
 		return nil
 	}
 	s.batchesSent.Add(1)
-	if err := stream.Send(pending.batch); err != nil {
+	if err := sendWithDeadline(stream, pending.batch, streamCancel, ackTimeout); err != nil {
 		s.recordBatchFailure(pending)
 		return err
 	}
@@ -437,13 +585,13 @@ func (s *Sender) sendPendingBatch(stream v1.Telemetry_StreamFlowsClient, ackTime
 	return nil
 }
 
-func (s *Sender) sendNextBatch(stream v1.Telemetry_StreamFlowsClient, ackTimer *time.Timer, pending *pendingBatch) error {
+func (s *Sender) sendNextBatch(stream v1.Telemetry_StreamFlowsClient, streamCancel context.CancelFunc, ackTimer *time.Timer, pending *pendingBatch) error {
 	if pending.batch != nil {
 		return nil
 	}
 	pending.batch = s.buildBatch()
 	pending.retries = 0
-	return s.sendPendingBatch(stream, ackTimer, pending)
+	return s.sendPendingBatch(stream, streamCancel, ackTimer, pending)
 }
 
 func (s *Sender) handleRecvResult(res recvResult, ackTimer *time.Timer, pending *pendingBatch) (bool, error) {

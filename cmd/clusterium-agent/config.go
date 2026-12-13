@@ -49,6 +49,17 @@ func loadConfig(getenv func(string) string) (Config, error) {
 		PprofAddr:     optionalEnv(getenv, "PPROF_ADDR", "", validateLoopbackAddr, &errs),
 	}
 
+	if cfg.MaxKeys > defaultMaxKeys {
+		errs = append(errs, fmt.Errorf("MAX_KEYS exceeds %d", defaultMaxKeys))
+	}
+	if cfg.BatchInterval < 10*time.Millisecond || cfg.BatchInterval > time.Minute {
+		errs = append(errs, errors.New("BATCH_INTERVAL must be between 10ms and 1m"))
+	}
+	for _, field := range []struct{ name, value string }{{"POD_UID", cfg.PodUID}, {"NODE_NAME", cfg.NodeName}} {
+		if len(field.value) > 256 || strings.IndexFunc(field.value, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
+			errs = append(errs, fmt.Errorf("%s exceeds identity bounds", field.name))
+		}
+	}
 	if len(errs) > 0 {
 		return Config{}, errors.Join(errs...)
 	}

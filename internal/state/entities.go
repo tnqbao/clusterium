@@ -22,8 +22,8 @@ func (s *Store) Upsert(entity model.Entity) {
 	if exists && entity.ResourceVersion != "" && prev.ResourceVersion == entity.ResourceVersion {
 		return
 	}
-	if !exists && len(s.entities) >= s.maxEntities {
-		s.dropped.Add(1)
+	if !s.canStoreEntity(entity) {
+		s.rejectInventory()
 		return
 	}
 
@@ -34,7 +34,10 @@ func (s *Store) Upsert(entity model.Entity) {
 		}
 	}
 
-	s.entities[stored.UID] = stored
+	if !s.putEntity(stored) {
+		s.rejectInventory()
+		return
+	}
 
 	entCopy := cloneEntity(stored)
 	s.appendDelta(model.Delta{
@@ -78,7 +81,7 @@ func (s *Store) Delete(uid string) {
 		return
 	}
 
-	delete(s.entities, uid)
+	s.deleteEntity(uid)
 	delete(s.externalRefs, uid)
 	prevCopy := cloneEntity(prev)
 	s.appendDelta(model.Delta{
@@ -113,12 +116,6 @@ func (s *Store) reconcilePodContainers(pod model.Entity) {
 			continue
 		}
 		cuid := fmt.Sprintf("container:%s:%s", pod.UID, c.Name)
-		if _, already := s.entities[cuid]; !already && len(s.entities) >= s.maxEntities {
-			s.dropped.Add(1)
-			continue
-		}
-
-		nextSet[cuid] = struct{}{}
 		ready := c.Ready
 		cent := model.Entity{
 			UID:         cuid,
@@ -133,7 +130,11 @@ func (s *Store) reconcilePodContainers(pod model.Entity) {
 			Created:     pod.Created,
 			Containers:  []model.Container{c},
 		}
-		s.entities[cuid] = cent
+		if !s.putEntity(cent) {
+			s.rejectInventory()
+			continue
+		}
+		nextSet[cuid] = struct{}{}
 
 		centCopy := cloneEntity(cent)
 		s.appendDelta(model.Delta{
@@ -195,7 +196,7 @@ func (s *Store) removeDerivedContainer(podUID, cuid string) {
 		})
 	}
 	if ent, ok := s.entities[cuid]; ok {
-		delete(s.entities, cuid)
+		s.deleteEntity(cuid)
 		s.removeObservedEdgesForEntity(cuid)
 		entCopy := cloneEntity(ent)
 		s.appendDelta(model.Delta{

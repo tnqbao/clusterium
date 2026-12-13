@@ -1,12 +1,13 @@
 // Package identity maintains bounded, point-in-time indexes for resolving
 // observed network flows to Kubernetes and infrastructure identities.
 //
-// Callers are responsible for synchronization and inventory limits.
+// Callers are responsible for synchronization.
 package identity
 
 import (
 	"net/netip"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/tnqbao/clusterium/internal/model"
@@ -29,6 +30,7 @@ type entitySnapshot struct {
 type endpointBinding struct {
 	targetUID string
 	nodeName  string
+	ambiguous bool
 }
 
 type nodePortKey struct {
@@ -37,7 +39,7 @@ type nodePortKey struct {
 }
 
 type entityRecord struct {
-	entity    model.Entity
+	snap      entitySnapshot
 	ips       []netip.Addr
 	cgroups   []uint64
 	endpoints []endpointEntry
@@ -55,6 +57,11 @@ type endpointEntry struct {
 // bounded historical ownership, EndpointSlice, owner chain, NodePort, and
 // cgroup indexes.
 type Index struct {
+	maxEntities        int
+	maxBindings        int
+	activeBindings     int
+	dropped            atomic.Uint64
+	droppedFlows       atomic.Uint64
 	historyLimit       int
 	globalHistoryLimit int
 	ttl                time.Duration
@@ -88,6 +95,8 @@ func NewWithGlobalLimit(historyLimit, globalHistoryLimit int, ttl time.Duration)
 		ttl = 0
 	}
 	return &Index{
+		maxEntities:        defaultMaxActiveEntities,
+		maxBindings:        defaultMaxActiveBindings,
 		historyLimit:       historyLimit,
 		globalHistoryLimit: globalHistoryLimit,
 		ttl:                ttl,
@@ -117,6 +126,15 @@ func (idx *Index) Upsert(e model.Entity, now time.Time) {
 	if e.UID == "" {
 		return
 	}
+	if !idx.Healthy() {
+		idx.dropped.Add(1)
+		return
+	}
+	oldRec, exists := idx.byUID[e.UID]
+	if !validProjection(e) || (!exists && len(idx.byUID) >= idx.maxEntities) {
+		idx.failCapacity()
+		return
+	}
 	idx.advanceTime(now)
 
 	snap := snapshotFromEntity(e)
@@ -125,9 +143,18 @@ func (idx *Index) Upsert(e model.Entity, now time.Time) {
 	newEndpoints := extractEndpoints(e.Endpoints)
 	newNodePorts := extractNodePorts(e)
 
-	oldRec, exists := idx.byUID[e.UID]
+	newCount := len(newIPs) + len(newCgroups) + len(newEndpoints) + len(newNodePorts)
+	oldCount := 0
+	if exists {
+		oldCount = oldRec.bindingCount()
+	}
+	if newCount > idx.maxBindings-idx.activeBindings+oldCount {
+		idx.failCapacity()
+		return
+	}
+	idx.activeBindings += newCount - oldCount
 	if !exists {
-		idx.insertEntity(e, snap, newIPs, newCgroups, newEndpoints, newNodePorts, now)
+		idx.insertEntity(snap, newIPs, newCgroups, newEndpoints, newNodePorts, now)
 		return
 	}
 
@@ -148,7 +175,7 @@ func (idx *Index) Upsert(e model.Entity, now time.Time) {
 	idx.replaceEndpoints(e.UID, oldRec.endpoints, newEndpoints)
 	idx.replaceNodePorts(e.UID, oldRec.nodePorts, newNodePorts)
 
-	oldRec.entity = e
+	oldRec.snap = snap
 	oldRec.ips = newIPs
 	oldRec.cgroups = newCgroups
 	oldRec.endpoints = newEndpoints
@@ -180,6 +207,7 @@ func (idx *Index) Delete(uid string, now time.Time) {
 		idx.removeNodePort(np, uid)
 	}
 	delete(idx.byUID, uid)
+	idx.activeBindings -= rec.bindingCount()
 }
 
 func (idx *Index) advanceTime(now time.Time) {
@@ -190,7 +218,6 @@ func (idx *Index) advanceTime(now time.Time) {
 }
 
 func (idx *Index) insertEntity(
-	e model.Entity,
 	snap entitySnapshot,
 	ips []netip.Addr,
 	cgroups []uint64,
@@ -198,8 +225,8 @@ func (idx *Index) insertEntity(
 	nodePorts []nodePortKey,
 	now time.Time,
 ) {
-	idx.byUID[e.UID] = &entityRecord{
-		entity:    e,
+	idx.byUID[snap.uid] = &entityRecord{
+		snap:      snap,
 		ips:       ips,
 		cgroups:   cgroups,
 		endpoints: endpoints,
@@ -213,10 +240,10 @@ func (idx *Index) insertEntity(
 		addActiveBinding(idx.byCgroup, cg, snap, now)
 	}
 	for _, ep := range endpoints {
-		idx.addEndpoint(ep, e.UID)
+		idx.addEndpoint(ep, snap.uid)
 	}
 	for _, np := range nodePorts {
-		idx.addNodePort(np, e.UID)
+		idx.addNodePort(np, snap.uid)
 	}
 }
 
@@ -243,6 +270,16 @@ func (idx *Index) addEndpoint(ep endpointEntry, sliceUID string) {
 	if !ok {
 		m = make(map[string]endpointBinding)
 		idx.byEndpoint[ep.ip] = m
+	}
+	if prev, exists := m[sliceUID]; exists {
+		if prev.targetUID != ep.targetUID {
+			prev.ambiguous = true
+		}
+		if prev.nodeName != ep.nodeName {
+			prev.nodeName = ""
+		}
+		m[sliceUID] = prev
+		return
 	}
 	m[sliceUID] = endpointBinding{targetUID: ep.targetUID, nodeName: ep.nodeName}
 }

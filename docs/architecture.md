@@ -7,7 +7,7 @@ Clusterium (`github.com/tnqbao/clusterium`) is a Kubernetes topology discovery a
 ```
 +-------------------------------------------------------------------+
 | Kubernetes API Server                                             |
-|  - Dynamic Shared Informers (14 standard + optional APIs)         |
+|  - Bounded List/Watch (14 standard + optional APIs)               |
 |  - GET /.well-known/openid-configuration (issuer) AND             |
 |    GET /openid/v1/jwks (public signing keys) (RO)                 |
 +-------------------+---------------------------+-------------------+
@@ -27,7 +27,9 @@ Clusterium (`github.com/tnqbao/clusterium`) is a Kubernetes topology discovery a
 ```
 
 ## 2. Kubernetes Discovery & Normalization (`clusterium-core`)
-- **Informers**: Uses `client-go` dynamic shared informers for 14 standard Kubernetes resource types plus optional discovered APIs (Gateway API / Argo Rollouts when present and permitted); optional `metrics.k8s.io/v1beta1` is probed for an availability gauge only.
+- **Bounded controllers**: Uses `client-go` dynamic clients with one synchronous list/watch controller per allowlisted resource (14 standard plus at most seven optional resources). No application event FIFO or shared-informer notification ring is retained.
+- **Inventory bounds**: LIST requests use pages of 32 objects and at most two pages are processed concurrently. Each controller retains at most 10,000 projected objects and 32 MiB of estimated DTO/collection bytes; individual projected objects are limited to 256 KiB. All controllers share a 128 MiB estimated-byte budget for live and staging inventories together. These are application inventory limits, not a measurement or exact upper bound on process RSS, transient API decoding, or downstream graph memory.
+- **Reconciliation and overflow**: A complete paginated LIST with a consistent collection resource version is staged before opening WATCH at that version. Reconcile by namespace/name and UID; remove missing and replaced objects before upserting changed objects. WATCH events are consumed synchronously. On interruption, readiness becomes false and the controller relists; discovery errors count interruptions (not a guessed number of missed events). Intermediate transitions during an outage may be missed. Capacity exhaustion returns a fatal error rather than silently dropping objects or claiming complete inventory. The Core runtime must propagate this error to shutdown. Live scale, reconnect and memory measurements remain verification gates.
 - **Read-Only Scope**: Strictly `get`, `list`, and `watch`. Never reads `Secret` resources or inspects container/network payloads.
 - **DTO Normalization**: Incoming unstructured objects are immediately projected into strict allowlisted DTOs.
 - **Ownership & Placement**: Resolves workload hierarchy via UID ownership (`ownerReferences`) and binds Pods to Nodes exclusively via `spec.nodeName`.
@@ -56,3 +58,6 @@ Clusterium (`github.com/tnqbao/clusterium`) is a Kubernetes topology discovery a
 
 ## 7. Packaging & Deployment
 - **Helm Chart**: Single Helm chart deploying `clusterium-core` (Deployment) and `clusterium-agent` (DaemonSet) with least-privilege RBAC, minimal Linux capabilities for eBPF, and no external infrastructure dependencies.
+
+### Declared topology capacity
+The declared graph limits retained nodes to 50,000, edges to 250,000, and estimated node/index storage to 128 MiB, with a 256 KiB per-node projection limit. Projection field and collection lengths are validated before allocation. An overflow invalidates the graph, emits deterministic removal deltas for all published edges, and rejects further upserts until rebuilt from an authoritative inventory. The graph exposes sticky health and a rejected-upsert counter; Core must propagate the degraded condition to operational readiness and metrics during runtime integration. These bounds are not an exact process RSS limit. Live scale and recovery remain unverified.

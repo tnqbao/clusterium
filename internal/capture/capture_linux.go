@@ -142,10 +142,13 @@ func flushDrops(dropMap *ebpf.Map, prev uint64, lost func(uint64)) uint64 {
 		return prev
 	}
 	cur, ok := readDropCounter(dropMap)
-	if !ok || cur <= prev {
+	if !ok {
 		return prev
 	}
-	lost(cur - prev)
+	delta := dropCounterDelta(prev, cur)
+	if delta != 0 {
+		lost(delta)
+	}
 	return cur
 }
 

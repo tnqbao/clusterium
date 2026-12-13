@@ -468,3 +468,180 @@ func TestRetryExhaustionAccountsLoss(t *testing.T) {
 		t.Fatalf("expected dropped batch metric, got:\n%s", s.Metrics())
 	}
 }
+
+func TestTLSRotatesTokenOnHealthyStream(t *testing.T) {
+	dir := t.TempDir()
+	pki := generateTestPKI(t, dir)
+	tokenFile := filepath.Join(dir, "token")
+	if err := os.WriteFile(tokenFile, []byte("token-v1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lis.Close()
+	srv := &loopbackServer{notifyCh: make(chan struct{}, 32)}
+	grpcSrv := grpc.NewServer(grpc.Creds(credentials.NewServerTLSFromCert(&pki.serverCert)))
+	v1.RegisterTelemetryServer(grpcSrv, srv)
+	go func() { _ = grpcSrv.Serve(lis) }()
+	defer grpcSrv.Stop()
+	s, err := New(Config{
+		Address: lis.Addr().String(), CAFile: pki.caFile, TokenFile: tokenFile,
+		AgentID: "agent-rotation", Node: "node-rotation", Interval: 30 * time.Millisecond,
+	}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- s.Run(ctx) }()
+	defer func() {
+		cancel()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("Run: %v", err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Error("sender did not stop")
+		}
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for s.batchesAcked.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if s.batchesAcked.Load() == 0 {
+		t.Fatal("initial stream never acknowledged")
+	}
+	// An empty projected file must not interrupt a stream whose token
+	// is still accepted. Allow several refresh/heartbeat intervals.
+	if err := os.WriteFile(tokenFile, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	target := s.batchesAcked.Load() + 5
+	deadline = time.Now().Add(5 * time.Second)
+	for s.batchesAcked.Load() < target && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if s.batchesAcked.Load() < target {
+		t.Fatal("transient token read failure interrupted healthy stream")
+	}
+	srv.mu.Lock()
+	streams := srv.streams
+	srv.mu.Unlock()
+	if streams != 1 {
+		t.Fatalf("transient token read failure opened %d streams", streams)
+	}
+	// Atomic replacement simulates a projected credential update.
+	next := tokenFile + ".next"
+	if err := os.WriteFile(next, []byte("token-v2"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(next, tokenFile); err != nil {
+		t.Fatal(err)
+	}
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		srv.mu.Lock()
+		var rotatedSequence uint64
+		for _, received := range srv.batches {
+			if received.token == "token-v2" {
+				rotatedSequence = received.batch.Sequence
+				break
+			}
+		}
+		srv.mu.Unlock()
+		if rotatedSequence > 0 && s.batchesAcked.Load() >= rotatedSequence {
+			srv.mu.Lock()
+			defer srv.mu.Unlock()
+			for i, b := range srv.batches {
+				if b.batch.Session != srv.batches[0].batch.Session || b.batch.Sequence != uint64(i+1) {
+					t.Fatal("rotation changed session or sequence")
+				}
+			}
+			if s.batchesDropped.Load() != 0 {
+				t.Fatal("rotation dropped a batch")
+			}
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("healthy stream did not adopt rotated token")
+}
+
+func TestAwaitTokenDiscardsPreviousStreamRefresh(t *testing.T) {
+	s, tokenFile := newTestSender(t, "127.0.0.1:1", 16, time.Second)
+	if err := os.WriteFile(tokenFile, []byte("fresh-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stale := make(chan tokenReadResult, 1)
+	stale <- tokenReadResult{token: "stale-token"}
+	s.tokenRead = stale
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	token, err := s.awaitToken(ctx)
+	if err != nil || token != "fresh-token" {
+		t.Fatalf("expected fresh credential after reconnect, error=%v", err)
+	}
+}
+
+func TestAwaitTokenRecoversWhilePreviousRefreshIsStalled(t *testing.T) {
+	s, tokenFile := newTestSender(t, "127.0.0.1:1", 16, time.Second)
+	if err := os.WriteFile(tokenFile, []byte("replacement-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.tokenRead = make(chan tokenReadResult)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	token, err := s.awaitToken(ctx)
+	if err != nil || token != "replacement-token" {
+		t.Fatalf("reconnect could not read replacement token: %v", err)
+	}
+}
+
+func TestAwaitTokenPreservesSlowReconnectRead(t *testing.T) {
+	s, _ := newTestSender(t, "127.0.0.1:1", 16, time.Second)
+	slow := make(chan tokenReadResult, 1)
+	s.connectTokenRead = slow
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := s.awaitToken(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected deadline, got %v", err)
+	}
+	if s.connectTokenRead != slow {
+		t.Fatal("slow reconnect read was discarded")
+	}
+	slow <- tokenReadResult{token: "replacement-token"}
+	ctx2, cancel2 := context.WithTimeout(context.Background(), time.Second)
+	defer cancel2()
+	token, err := s.awaitToken(ctx2)
+	if err != nil || token != "replacement-token" {
+		t.Fatalf("slow credential result not recovered: %v", err)
+	}
+}
+
+func TestRefreshReservesReconnectSlot(t *testing.T) {
+	s, _ := newTestSender(t, "127.0.0.1:1", 16, time.Second)
+	blocked := make(chan tokenReadResult)
+	s.tokenRead = blocked
+	for i := 0; i < 5; i++ {
+		s.requestTokenRead()
+	}
+	if s.tokenRead != blocked || s.connectTokenRead != nil {
+		t.Fatal("refresh attempted to consume reconnect capacity")
+	}
+}
+
+func TestRotationDueBatchSurvivesFailedDialAttempts(t *testing.T) {
+	s, _ := newTestSender(t, "127.0.0.1:1", 16, time.Second)
+	s.Add(model.Flow{SrcIP: "10.1.0.1", DstIP: "10.1.0.2", Protocol: "tcp", Direction: "egress", Bytes: 64, Packets: 1})
+	pending := pendingBatch{due: true}
+	for i := 0; i < maxBatchRetries+1; i++ {
+		s.recordBatchFailure(&pending)
+	}
+	if !pending.due || pending.batch != nil || pending.retries != 0 || s.batchesDropped.Load() != 0 || len(s.flows) != 1 {
+		t.Fatal("unsent rotation batch drained or charged against retry budget")
+	}
+}

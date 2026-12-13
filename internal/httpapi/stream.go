@@ -18,6 +18,7 @@ type wsMessage struct {
 	Type     string          `json:"type"`
 	Snapshot *model.Snapshot `json:"snapshot,omitempty"`
 	Deltas   []model.Delta   `json:"deltas,omitempty"`
+	reserved bool
 }
 
 func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
@@ -56,11 +57,19 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 	cancel()
 	_ = conn.Close()
 	wg.Wait()
+	// Producer and writer have stopped; return reservations of unsent messages.
+	close(sendCh)
+	for msg := range sendCh {
+		s.releaseMessage(msg)
+	}
 }
 
 func parseStreamResume(r *http.Request) (string, uint64, error) {
 	q := r.URL.Query()
 	epoch := strings.TrimSpace(q.Get("epoch"))
+	if len(epoch) > 128 {
+		return "", 0, errors.New("invalid epoch cursor")
+	}
 	rawAfter := strings.TrimSpace(q.Get("after"))
 	if rawAfter == "" {
 		return epoch, 0, nil
@@ -106,7 +115,9 @@ func (s *Server) runStreamWriter(ctx context.Context, conn *websocket.Conn, send
 			return
 		case msg := <-sendCh:
 			_ = conn.SetWriteDeadline(time.Now().Add(s.writeWait))
-			if err := conn.WriteJSON(msg); err != nil {
+			err := conn.WriteJSON(msg)
+			s.releaseMessage(msg)
+			if err != nil {
 				return
 			}
 		case <-pingTicker.C:
@@ -143,23 +154,21 @@ func (s *Server) runStreamLoop(ctx context.Context, sendCh chan<- wsMessage, res
 }
 
 func (s *Server) initStreamCursor(sendCh chan<- wsMessage, resumeEpoch string, resumeAfter uint64) streamCursor {
-	var cur streamCursor
-	if resumeEpoch == "" {
-		s.enqueueSnapshot(sendCh, &cur)
-		return cur
-	}
-	deltas, ok := s.store.Since(resumeEpoch, resumeAfter, s.deltaBatch)
-	if !ok {
-		s.enqueueSnapshot(sendCh, &cur)
-		return cur
-	}
-	cur.epoch = resumeEpoch
-	cur.seq = resumeAfter
-	s.enqueueDeltas(sendCh, &cur, deltas)
+	cur := streamCursor{epoch: resumeEpoch, seq: resumeAfter, needsResync: resumeEpoch == ""}
+	s.stepStreamCursor(sendCh, &cur)
 	return cur
 }
 
 func (s *Server) stepStreamCursor(sendCh chan<- wsMessage, cur *streamCursor) {
+	if s.sendQueueFull(sendCh) {
+		// Keep the cursor until the queue drains. Since will detect a real gap.
+		return
+	}
+	// Reserve capacity before allocating a snapshot or copying replay. The
+	// reservation follows the queued message through serialization and write.
+	if !s.acquireWork() {
+		return
+	}
 	if cur.needsResync {
 		s.enqueueSnapshot(sendCh, cur)
 		return
@@ -172,13 +181,10 @@ func (s *Server) stepStreamCursor(sendCh chan<- wsMessage, cur *streamCursor) {
 	s.enqueueDeltas(sendCh, cur, deltas)
 }
 
+// Both enqueue functions consume a reservation held by stepStreamCursor.
 func (s *Server) enqueueSnapshot(sendCh chan<- wsMessage, cur *streamCursor) {
-	if s.sendQueueFull(sendCh) {
-		cur.needsResync = true
-		return
-	}
 	snap := normalizeSnapshotSlices(s.store.Snapshot())
-	if !s.enqueue(sendCh, wsMessage{Type: "snapshot", Snapshot: &snap}) {
+	if !s.enqueue(sendCh, wsMessage{Type: "snapshot", Snapshot: &snap, reserved: true}) {
 		cur.needsResync = true
 		return
 	}
@@ -189,13 +195,20 @@ func (s *Server) enqueueSnapshot(sendCh chan<- wsMessage, cur *streamCursor) {
 
 func (s *Server) enqueueDeltas(sendCh chan<- wsMessage, cur *streamCursor, deltas []model.Delta) {
 	if len(deltas) == 0 {
+		s.releaseWork()
 		return
 	}
-	if !s.enqueue(sendCh, wsMessage{Type: "deltas", Deltas: deltas}) {
+	if !s.enqueue(sendCh, wsMessage{Type: "deltas", Deltas: deltas, reserved: true}) {
 		cur.needsResync = true
 		return
 	}
 	cur.seq = deltas[len(deltas)-1].Sequence
+}
+
+func (s *Server) releaseMessage(msg wsMessage) {
+	if msg.reserved {
+		s.releaseWork()
+	}
 }
 
 func (s *Server) sendQueueFull(sendCh chan<- wsMessage) bool {
@@ -211,6 +224,7 @@ func (s *Server) enqueue(sendCh chan<- wsMessage, msg wsMessage) bool {
 	case sendCh <- msg:
 		return true
 	default:
+		s.releaseMessage(msg)
 		s.wsDrops.Add(1)
 		return false
 	}

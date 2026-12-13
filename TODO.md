@@ -9,7 +9,7 @@ All unverified items remain open (`[ ]`) until implemented and directly verified
 - [x] Set up CI workflow (`gofmt`, `go vet`, `go build`, `go test -race ./...`) *(workflow definition checked in; remote CI pending)*
 
 ## 2. Kubernetes Discovery & Normalization (`clusterium-core`)
-- [x] Implement `client-go` dynamic shared informers for the 14 standard Kubernetes resource types plus optional discovered APIs (with optional `metrics.k8s.io/v1beta1` exposed as an availability gauge only)
+- [x] Implement bounded `client-go` paginated list/watch controllers for the 14 standard Kubernetes resource types plus optional discovered APIs; verify overflow rejection and relist reconciliation
 - [x] Enforce read-only `get`/`list`/`watch` scope (explicitly exclude `Secret` resources and container/network payloads)
 - [x] Implement allowlisted DTO normalizers with UID-based ownership resolution and `spec.nodeName`-only pod-to-node binding
 
