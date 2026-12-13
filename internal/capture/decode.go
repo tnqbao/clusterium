@@ -23,7 +23,7 @@ var ErrInvalidEvent = errors.New("capture: invalid packet event")
 // decodeEvent decodes a raw little-endian packet_event from the eBPF ringbuf
 // into a Packet and its TCP flags byte (0 for UDP).
 func decodeEvent(raw []byte) (Packet, uint8, error) {
-	if len(raw) < eventSize {
+	if len(raw) != eventSize {
 		return Packet{}, 0, fmt.Errorf("%w: got %d bytes, want %d", ErrInvalidEvent, len(raw), eventSize)
 	}
 
@@ -34,6 +34,9 @@ func decodeEvent(raw []byte) (Packet, uint8, error) {
 	family := raw[52]
 	proto := raw[53]
 	tcpFlags := raw[54]
+	if srcPort == 0 || dstPort == 0 || bytesLen == 0 {
+		return Packet{}, 0, fmt.Errorf("%w: invalid packet length or ports", ErrInvalidEvent)
+	}
 
 	var srcAddr, dstAddr netip.Addr
 	switch family {

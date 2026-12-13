@@ -30,5 +30,8 @@ func Run(ctx context.Context, root string, sample uint32, emit func(Packet), los
 	if emit == nil {
 		return errors.New("capture: emit callback is required")
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return runPlatform(ctx, root, sample, emit, lost, ready)
 }
