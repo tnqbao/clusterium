@@ -515,6 +515,25 @@ func TestTLSRotatesTokenOnHealthyStream(t *testing.T) {
 	if s.batchesAcked.Load() == 0 {
 		t.Fatal("initial stream never acknowledged")
 	}
+	// An empty projected file must not interrupt a stream whose token
+	// is still accepted. Allow several refresh/heartbeat intervals.
+	if err := os.WriteFile(tokenFile, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	target := s.batchesAcked.Load() + 5
+	deadline = time.Now().Add(5 * time.Second)
+	for s.batchesAcked.Load() < target && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if s.batchesAcked.Load() < target {
+		t.Fatal("transient token read failure interrupted healthy stream")
+	}
+	srv.mu.Lock()
+	streams := srv.streams
+	srv.mu.Unlock()
+	if streams != 1 {
+		t.Fatalf("transient token read failure opened %d streams", streams)
+	}
 	// Atomic replacement simulates a projected credential update.
 	next := tokenFile + ".next"
 	if err := os.WriteFile(next, []byte("token-v2"), 0o600); err != nil {
@@ -550,4 +569,79 @@ func TestTLSRotatesTokenOnHealthyStream(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatal("healthy stream did not adopt rotated token")
+}
+
+func TestAwaitTokenDiscardsPreviousStreamRefresh(t *testing.T) {
+	s, tokenFile := newTestSender(t, "127.0.0.1:1", 16, time.Second)
+	if err := os.WriteFile(tokenFile, []byte("fresh-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stale := make(chan tokenReadResult, 1)
+	stale <- tokenReadResult{token: "stale-token"}
+	s.tokenRead = stale
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	token, err := s.awaitToken(ctx)
+	if err != nil || token != "fresh-token" {
+		t.Fatalf("expected fresh credential after reconnect, error=%v", err)
+	}
+}
+
+func TestAwaitTokenRecoversWhilePreviousRefreshIsStalled(t *testing.T) {
+	s, tokenFile := newTestSender(t, "127.0.0.1:1", 16, time.Second)
+	if err := os.WriteFile(tokenFile, []byte("replacement-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.tokenRead = make(chan tokenReadResult)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	token, err := s.awaitToken(ctx)
+	if err != nil || token != "replacement-token" {
+		t.Fatalf("reconnect could not read replacement token: %v", err)
+	}
+}
+
+func TestAwaitTokenPreservesSlowReconnectRead(t *testing.T) {
+	s, _ := newTestSender(t, "127.0.0.1:1", 16, time.Second)
+	slow := make(chan tokenReadResult, 1)
+	s.connectTokenRead = slow
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := s.awaitToken(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected deadline, got %v", err)
+	}
+	if s.connectTokenRead != slow {
+		t.Fatal("slow reconnect read was discarded")
+	}
+	slow <- tokenReadResult{token: "replacement-token"}
+	ctx2, cancel2 := context.WithTimeout(context.Background(), time.Second)
+	defer cancel2()
+	token, err := s.awaitToken(ctx2)
+	if err != nil || token != "replacement-token" {
+		t.Fatalf("slow credential result not recovered: %v", err)
+	}
+}
+
+func TestRefreshReservesReconnectSlot(t *testing.T) {
+	s, _ := newTestSender(t, "127.0.0.1:1", 16, time.Second)
+	blocked := make(chan tokenReadResult)
+	s.tokenRead = blocked
+	for i := 0; i < 5; i++ {
+		s.requestTokenRead()
+	}
+	if s.tokenRead != blocked || s.connectTokenRead != nil {
+		t.Fatal("refresh attempted to consume reconnect capacity")
+	}
+}
+
+func TestRotationDueBatchSurvivesFailedDialAttempts(t *testing.T) {
+	s, _ := newTestSender(t, "127.0.0.1:1", 16, time.Second)
+	s.Add(model.Flow{SrcIP: "10.1.0.1", DstIP: "10.1.0.2", Protocol: "tcp", Direction: "egress", Bytes: 64, Packets: 1})
+	pending := pendingBatch{due: true}
+	for i := 0; i < maxBatchRetries+1; i++ {
+		s.recordBatchFailure(&pending)
+	}
+	if !pending.due || pending.batch != nil || pending.retries != 0 || s.batchesDropped.Load() != 0 || len(s.flows) != 1 {
+		t.Fatal("unsent rotation batch drained or charged against retry budget")
+	}
 }
