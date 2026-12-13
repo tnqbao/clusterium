@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -179,7 +180,7 @@ func percentileDuration(sorted []time.Duration, pct int) time.Duration {
 	if len(sorted) == 0 {
 		return 0
 	}
-	idx := (pct*len(sorted) - 1) / 100
+	idx := (pct*len(sorted)+99)/100 - 1
 	if idx < 0 {
 		idx = 0
 	}
@@ -230,6 +231,9 @@ func BenchmarkInventory(b *testing.B) {
 		if declared != expectedDeclaredEdges {
 			b.Fatalf("expected %d declared edges, got %d", expectedDeclaredEdges, declared)
 		}
+		if !store.Healthy() {
+			b.Fatal("store inventory is unhealthy")
+		}
 		if store.Dropped() != 0 {
 			b.Fatalf("expected 0 dropped items, got %d", store.Dropped())
 		}
@@ -261,6 +265,9 @@ func BenchmarkFlows(b *testing.B) {
 		}
 		if len(snap.Entities) != 2 {
 			b.Fatalf("expected 2 external endpoint entities, got %d", len(snap.Entities))
+		}
+		if !store.Healthy() {
+			b.Fatal("store inventory is unhealthy")
 		}
 		if store.Dropped() != 0 {
 			b.Fatalf("expected 0 dropped items, got %d", store.Dropped())
@@ -301,11 +308,25 @@ func BenchmarkAgentAdd(b *testing.B) {
 		}
 	}
 
+	// Measure steady-state aggregation rather than initial key allocation.
+	for _, flow := range flows {
+		snd.Add(flow)
+	}
 	b.ReportAllocs()
 	b.ResetTimer()
-
 	for i := 0; i < b.N; i++ {
 		snd.Add(flows[i%len(flows)])
+	}
+	b.StopTimer()
+	metrics := snd.Metrics()
+	for _, line := range []string{
+		"clusterium_agent_sender_lost_total 0",
+		fmt.Sprintf("clusterium_agent_sender_flows_active %d", len(flows)),
+		fmt.Sprintf("clusterium_agent_sender_flows_aggregated_total %d", b.N+len(flows)),
+	} {
+		if !strings.Contains(metrics, "\n"+line+"\n") {
+			b.Fatalf("missing expected metric %q", line)
+		}
 	}
 }
 
@@ -342,7 +363,19 @@ func TestDeltaPropagationSince(t *testing.T) {
 		if !ok || len(deltas) == 0 {
 			t.Fatalf("change %d: expected deltas from Since(epoch=%q, after=%d), ok=%v len=%d", i, epoch, seq, ok, len(deltas))
 		}
-		seq = deltas[len(deltas)-1].Sequence
+		found := false
+		for _, d := range deltas {
+			if d.Epoch != epoch || d.Sequence != seq+1 {
+				t.Fatalf("change %d: invalid replay cursor", i)
+			}
+			seq = d.Sequence
+			if d.Type == "entity_upsert" && d.Entity != nil && d.Entity.UID == ent.UID {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("change %d: missing entity upsert", i)
+		}
 		latencies = append(latencies, elapsed)
 	}
 
@@ -355,4 +388,17 @@ func TestDeltaPropagationSince(t *testing.T) {
 		"in-process store.Upsert + store.Since delta propagation distribution (n=%d, no network/gRPC): p50=%s p95=%s max=%s",
 		len(latencies), p50, p95, maxLat,
 	)
+}
+
+func TestPercentileDurationNearestRank(t *testing.T) {
+	values := []time.Duration{1, 2, 3}
+	if got := percentileDuration(values, 50); got != 2 {
+		t.Fatalf("p50=%d", got)
+	}
+	if got := percentileDuration(values, 95); got != 3 {
+		t.Fatalf("p95=%d", got)
+	}
+	if got := percentileDuration(nil, 95); got != 0 {
+		t.Fatalf("empty percentile=%d", got)
+	}
 }
