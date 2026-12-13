@@ -48,9 +48,12 @@ type flowEntry struct {
 }
 
 type replayRing struct {
-	buf   []model.Delta
-	head  int
-	count int
+	buf      []model.Delta
+	head     int
+	count    int
+	bytes    int
+	maxBytes int
+	sizes    []int
 }
 
 func newReplayRing(capacity int) replayRing {
@@ -58,7 +61,9 @@ func newReplayRing(capacity int) replayRing {
 		capacity = defaultReplayCap
 	}
 	return replayRing{
-		buf: make([]model.Delta, capacity),
+		buf:      make([]model.Delta, min(capacity, maxReplayEntries)),
+		sizes:    make([]int, min(capacity, maxReplayEntries)),
+		maxBytes: maxReplayBytes,
 	}
 }
 
@@ -66,14 +71,24 @@ func (r *replayRing) push(d model.Delta) {
 	if len(r.buf) == 0 {
 		return
 	}
-	if r.count < len(r.buf) {
-		idx := (r.head + r.count) % len(r.buf)
-		r.buf[idx] = d
-		r.count++
+	size := deltaBytes(d)
+	for r.count > 0 && (r.count == len(r.buf) || size > r.maxBytes-r.bytes) {
+		r.bytes -= r.sizes[r.head]
+		r.buf[r.head] = model.Delta{}
+		r.sizes[r.head] = 0
+		r.head = (r.head + 1) % len(r.buf)
+		r.count--
+	}
+	// Clear the previous history if the new delta cannot fit; clients
+	// must resynchronize rather than read across a gap.
+	if size > r.maxBytes {
 		return
 	}
-	r.buf[r.head] = d
-	r.head = (r.head + 1) % len(r.buf)
+	pos := (r.head + r.count) % len(r.buf)
+	r.buf[pos] = d
+	r.sizes[pos] = size
+	r.bytes += size
+	r.count++
 }
 
 func (r *replayRing) since(after, currentSeq uint64, limit int) ([]model.Delta, bool) {
@@ -113,10 +128,15 @@ type Store struct {
 	classifier Classifier
 	changes    func(*model.Entity, *model.Entity, time.Time) []model.Event
 
-	maxEntities int
-	maxFlows    int
-	maxAgents   int
-	ttl         time.Duration
+	maxEntities         int
+	maxFlows            int
+	maxAgents           int
+	flowBytes           int
+	maxFlowBytes        int
+	entityBytes         int
+	maxEntityBytes      int
+	inventoryIncomplete atomic.Bool
+	ttl                 time.Duration
 
 	epoch string
 	seq   uint64
@@ -162,8 +182,10 @@ func New(
 		index:            index,
 		classifier:       classifier,
 		changes:          changes,
-		maxEntities:      maxEntities,
-		maxFlows:         maxFlows,
+		maxEntities:      min(maxEntities, maxStoreEntities),
+		maxEntityBytes:   maxStoreEntityBytes,
+		maxFlows:         min(maxFlows, maxStoreFlows),
+		maxFlowBytes:     maxStoreFlowBytes,
 		maxAgents:        defaultMaxAgents,
 		ttl:              ttl,
 		epoch:            newEpoch(),
@@ -202,6 +224,9 @@ func (s *Store) Bind(uid, node, sa string) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
+	if !s.Healthy() {
+		return false
+	}
 	ent, ok := s.entities[uid]
 	if !ok {
 		return false
