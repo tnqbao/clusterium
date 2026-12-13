@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -25,10 +26,13 @@ import (
 )
 
 const (
-	liveSyncTimeout  = 30 * time.Second
-	livePollInterval = time.Second
-	httpTimeout      = 10 * time.Second
-	expectedManifest = 59
+	liveSyncTimeout            = 30 * time.Second
+	livePollInterval           = time.Second
+	httpTimeout                = 10 * time.Second
+	expectedManifest           = 59
+	maxLiveObjects             = 10000
+	maxLivePages               = 1000
+	maxLiveResponseBytes int64 = 256 << 20
 )
 
 var (
@@ -137,6 +141,9 @@ func fetchManifestIDs(ctx context.Context, t *testing.T, client *http.Client, ba
 		if e.ID == "" {
 			t.Fatal("manifest contains empty asset id")
 		}
+		if _, duplicate := ids[e.ID]; duplicate {
+			t.Fatalf("duplicate manifest asset %q", e.ID)
+		}
 		ids[e.ID] = struct{}{}
 	}
 	return ids
@@ -227,65 +234,88 @@ func readK8sState(ctx context.Context, dyn dynamic.Interface) (k8sClusterState, 
 		deployOwners:   make(map[string]string),
 	}
 
-	nodes, err := dyn.Resource(gvrNodes).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return st, fmt.Errorf("list nodes: %w", err)
-	}
-	for i := range nodes.Items {
-		u := &nodes.Items[i]
+	if err := visitLiveObjects(ctx, dyn.Resource(gvrNodes), func(u *unstructured.Unstructured) {
 		uid := string(u.GetUID())
 		st.nodeUIDs[uid] = struct{}{}
 		st.nodeNameToUID[u.GetName()] = uid
+	}); err != nil {
+		return st, fmt.Errorf("list nodes: %w", err)
 	}
-
-	namespaces, err := dyn.Resource(gvrNamespaces).List(ctx, metav1.ListOptions{})
-	if err != nil {
+	if err := visitLiveObjects(ctx, dyn.Resource(gvrNamespaces), func(u *unstructured.Unstructured) {
+		st.namespaceUIDs[string(u.GetUID())] = struct{}{}
+	}); err != nil {
 		return st, fmt.Errorf("list namespaces: %w", err)
 	}
-	for i := range namespaces.Items {
-		st.namespaceUIDs[string(namespaces.Items[i].GetUID())] = struct{}{}
-	}
-
-	pods, err := dyn.Resource(gvrPods).Namespace(metav1.NamespaceAll).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return st, fmt.Errorf("list pods: %w", err)
-	}
-	for i := range pods.Items {
-		u := &pods.Items[i]
+	if err := visitLiveObjects(ctx, dyn.Resource(gvrPods).Namespace(metav1.NamespaceAll), func(u *unstructured.Unstructured) {
 		uid := string(u.GetUID())
 		nodeName, _, _ := unstructured.NestedString(u.Object, "spec", "nodeName")
 		st.podUIDs[uid] = struct{}{}
 		st.pods = append(st.pods, k8sPodInfo{
-			uid:      uid,
-			name:     u.GetName(),
-			ns:       u.GetNamespace(),
-			nodeName: nodeName,
-			ownerUID: controllerUID(u),
+			uid: uid, name: u.GetName(), ns: u.GetNamespace(),
+			nodeName: nodeName, ownerUID: controllerUID(u),
 		})
+	}); err != nil {
+		return st, fmt.Errorf("list pods: %w", err)
 	}
-
-	services, err := dyn.Resource(gvrServices).Namespace(metav1.NamespaceAll).List(ctx, metav1.ListOptions{})
-	if err != nil {
+	if err := visitLiveObjects(ctx, dyn.Resource(gvrServices).Namespace(metav1.NamespaceAll), func(u *unstructured.Unstructured) {
+		st.serviceUIDs[string(u.GetUID())] = struct{}{}
+	}); err != nil {
 		return st, fmt.Errorf("list services: %w", err)
 	}
-	for i := range services.Items {
-		st.serviceUIDs[string(services.Items[i].GetUID())] = struct{}{}
-	}
-
-	deployments, err := dyn.Resource(gvrDeployments).Namespace(metav1.NamespaceAll).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return st, fmt.Errorf("list deployments: %w", err)
-	}
-	for i := range deployments.Items {
-		u := &deployments.Items[i]
+	if err := visitLiveObjects(ctx, dyn.Resource(gvrDeployments).Namespace(metav1.NamespaceAll), func(u *unstructured.Unstructured) {
 		uid := string(u.GetUID())
 		st.deploymentUIDs[uid] = struct{}{}
 		if owner := controllerUID(u); owner != "" {
 			st.deployOwners[uid] = owner
 		}
+	}); err != nil {
+		return st, fmt.Errorf("list deployments: %w", err)
 	}
 
 	return st, nil
+}
+
+type liveObjectLister interface {
+	List(context.Context, metav1.ListOptions) (*unstructured.UnstructuredList, error)
+}
+
+// Keep the smoke test read-only and bounded, matching discovery's page and
+// object limits. Never retain full Kubernetes objects across pages.
+func visitLiveObjects(ctx context.Context, client liveObjectLister, visit func(*unstructured.Unstructured)) error {
+	opts := metav1.ListOptions{Limit: 32}
+	var version string
+	count := 0
+	for page := 0; page < maxLivePages; page++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		list, err := client.List(ctx, opts)
+		if err != nil {
+			return err
+		}
+		if page == 0 {
+			version = list.GetResourceVersion()
+		}
+		if version == "" || list.GetResourceVersion() != version {
+			return errors.New("inconsistent list resource version")
+		}
+		if len(list.Items) > int(opts.Limit) || len(list.Items) > maxLiveObjects-count {
+			return errors.New("live inventory exceeds test capacity")
+		}
+		for i := range list.Items {
+			visit(&list.Items[i])
+		}
+		count += len(list.Items)
+		next := list.GetContinue()
+		if next == "" {
+			return nil
+		}
+		if next == opts.Continue {
+			return errors.New("list continuation did not advance")
+		}
+		opts.Continue = next
+	}
+	return errors.New("live list exceeds page limit")
 }
 
 type snapshotIndex struct {
@@ -347,6 +377,12 @@ func indexSnapshotEntities(snap model.Snapshot, manifestIDs map[string]struct{})
 	classifiedCount := 0
 
 	for _, e := range snap.Entities {
+		if e.UID == "" {
+			return snapshotIndex{}, errors.New("empty snapshot entity UID")
+		}
+		if _, duplicate := idx.byUID[e.UID]; duplicate {
+			return snapshotIndex{}, fmt.Errorf("duplicate snapshot entity UID %s", e.UID)
+		}
 		idx.byUID[e.UID] = e
 		switch e.Kind {
 		case "Node":
@@ -491,7 +527,7 @@ func verifyMetrics(ctx context.Context, t *testing.T, client *http.Client, baseU
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := readLiveResponse(resp.Body)
 	if err != nil {
 		t.Fatalf("read /metrics: %v", err)
 	}
@@ -540,12 +576,19 @@ func verifyWebSocketStream(ctx context.Context, t *testing.T, baseURL string) {
 		}
 		t.Fatalf("WS resume dial failed: %v", err)
 	}
-	_ = resumeConn.SetReadDeadline(time.Now().Add(1500 * time.Millisecond))
+	defer resumeConn.Close()
+	resumeConn.SetReadLimit(maxLiveResponseBytes)
+	_ = resumeConn.SetReadDeadline(liveReadDeadline(ctx, 1500*time.Millisecond))
 	var resumeMsg wsEnvelope
 	if err := resumeConn.ReadJSON(&resumeMsg); err == nil {
 		if resumeMsg.Type != "deltas" && !(resumeMsg.Type == "snapshot" && resumeMsg.Snapshot != nil && resumeMsg.Snapshot.Epoch != epoch) {
 			_ = resumeConn.Close()
 			t.Fatalf("unexpected WS resume message: %+v", resumeMsg)
+		}
+	} else {
+		var timeout net.Error
+		if !errors.As(err, &timeout) || !timeout.Timeout() || ctx.Err() != nil {
+			t.Fatalf("WS resume read failed: %v", err)
 		}
 	}
 	_ = resumeConn.Close()
@@ -575,12 +618,32 @@ func dialAndReadWS(ctx context.Context, t *testing.T, target string, timeout tim
 	}
 	defer conn.Close()
 
-	_ = conn.SetReadDeadline(time.Now().Add(timeout))
+	conn.SetReadLimit(maxLiveResponseBytes)
+	_ = conn.SetReadDeadline(liveReadDeadline(ctx, timeout))
 	var msg wsEnvelope
 	if err := conn.ReadJSON(&msg); err != nil {
 		t.Fatalf("WS read %s: %v", target, err)
 	}
 	return msg
+}
+
+func liveReadDeadline(ctx context.Context, timeout time.Duration) time.Time {
+	deadline := time.Now().Add(timeout)
+	if parent, ok := ctx.Deadline(); ok && parent.Before(deadline) {
+		return parent
+	}
+	return deadline
+}
+
+func readLiveResponse(body io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(body, maxLiveResponseBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxLiveResponseBytes {
+		return nil, errors.New("live response exceeds test capacity")
+	}
+	return data, nil
 }
 
 func wsURL(t *testing.T, baseURL, rawQuery string) string {
@@ -613,7 +676,7 @@ func getJSON(ctx context.Context, client *http.Client, target string, out any) e
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := readLiveResponse(resp.Body)
 	if err != nil {
 		return err
 	}
