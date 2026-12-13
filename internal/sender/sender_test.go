@@ -468,3 +468,86 @@ func TestRetryExhaustionAccountsLoss(t *testing.T) {
 		t.Fatalf("expected dropped batch metric, got:\n%s", s.Metrics())
 	}
 }
+
+func TestTLSRotatesTokenOnHealthyStream(t *testing.T) {
+	dir := t.TempDir()
+	pki := generateTestPKI(t, dir)
+	tokenFile := filepath.Join(dir, "token")
+	if err := os.WriteFile(tokenFile, []byte("token-v1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lis.Close()
+	srv := &loopbackServer{notifyCh: make(chan struct{}, 32)}
+	grpcSrv := grpc.NewServer(grpc.Creds(credentials.NewServerTLSFromCert(&pki.serverCert)))
+	v1.RegisterTelemetryServer(grpcSrv, srv)
+	go func() { _ = grpcSrv.Serve(lis) }()
+	defer grpcSrv.Stop()
+	s, err := New(Config{
+		Address: lis.Addr().String(), CAFile: pki.caFile, TokenFile: tokenFile,
+		AgentID: "agent-rotation", Node: "node-rotation", Interval: 30 * time.Millisecond,
+	}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- s.Run(ctx) }()
+	defer func() {
+		cancel()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("Run: %v", err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Error("sender did not stop")
+		}
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for s.batchesAcked.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if s.batchesAcked.Load() == 0 {
+		t.Fatal("initial stream never acknowledged")
+	}
+	// Atomic replacement simulates a projected credential update.
+	next := tokenFile + ".next"
+	if err := os.WriteFile(next, []byte("token-v2"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(next, tokenFile); err != nil {
+		t.Fatal(err)
+	}
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		srv.mu.Lock()
+		var rotatedSequence uint64
+		for _, received := range srv.batches {
+			if received.token == "token-v2" {
+				rotatedSequence = received.batch.Sequence
+				break
+			}
+		}
+		srv.mu.Unlock()
+		if rotatedSequence > 0 && s.batchesAcked.Load() >= rotatedSequence {
+			srv.mu.Lock()
+			defer srv.mu.Unlock()
+			for i, b := range srv.batches {
+				if b.batch.Session != srv.batches[0].batch.Session || b.batch.Sequence != uint64(i+1) {
+					t.Fatal("rotation changed session or sequence")
+				}
+			}
+			if s.batchesDropped.Load() != 0 {
+				t.Fatal("rotation dropped a batch")
+			}
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("healthy stream did not adopt rotated token")
+}

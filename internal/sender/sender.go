@@ -285,7 +285,11 @@ func (s *Sender) Run(ctx context.Context) error {
 			return err
 		}
 
-		conn, err := s.dial(ctx)
+		token, err := s.readToken()
+		var conn *grpc.ClientConn
+		if err == nil {
+			conn, err = s.dial(ctx, token)
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -300,7 +304,7 @@ func (s *Sender) Run(ctx context.Context) error {
 			continue
 		}
 
-		acked, streamErr := s.runStream(ctx, conn, &pending)
+		acked, streamErr := s.runStream(ctx, conn, token, &pending)
 		_ = conn.Close()
 
 		if ctx.Err() != nil {
@@ -321,16 +325,20 @@ func (s *Sender) Run(ctx context.Context) error {
 	}
 }
 
-func (s *Sender) dial(ctx context.Context) (*grpc.ClientConn, error) {
+func (s *Sender) readToken() (string, error) {
 	rawToken, err := readBoundedFile(s.cfg.TokenFile, maxTokenBytes+1)
 	if err != nil {
-		return nil, fmt.Errorf("read token file: %w", err)
+		return "", fmt.Errorf("read token file: %w", err)
 	}
 	token := strings.TrimSpace(string(rawToken))
 	if token == "" || len(token) > maxTokenBytes {
-		return nil, errors.New("token file is empty or exceeds limit")
+		return "", errors.New("token file is empty or exceeds limit")
 	}
 
+	return token, nil
+}
+
+func (s *Sender) dial(ctx context.Context, token string) (*grpc.ClientConn, error) {
 	tlsCfg := &tls.Config{
 		RootCAs:    s.caPool,
 		MinVersion: tls.VersionTLS12,
@@ -395,7 +403,7 @@ func startRecvLoop(ctx context.Context, stream v1.Telemetry_StreamFlowsClient) (
 	return recvCh, recvDone
 }
 
-func (s *Sender) runStream(ctx context.Context, conn *grpc.ClientConn, pending *pendingBatch) (bool, error) {
+func (s *Sender) runStream(ctx context.Context, conn *grpc.ClientConn, token string, pending *pendingBatch) (bool, error) {
 	streamCtx, streamCancel := context.WithCancel(ctx)
 	client := v1.NewTelemetryClient(conn)
 	stream, err := client.StreamFlows(streamCtx)
@@ -444,6 +452,18 @@ func (s *Sender) runStream(ctx context.Context, conn *grpc.ClientConn, pending *
 			}
 
 		case <-ticker.C:
+			// gRPC metadata is immutable for an open stream. Rotate only
+			// between acknowledged batches, retaining the session and sequence.
+			if pending.batch == nil {
+				current, err := s.readToken()
+				if err != nil {
+					return ackedAny, err
+				}
+				if current != token {
+					_ = stream.CloseSend()
+					return ackedAny, nil
+				}
+			}
 			if err := s.sendNextBatch(stream, streamCancel, ackTimer, pending); err != nil {
 				return ackedAny, err
 			}
