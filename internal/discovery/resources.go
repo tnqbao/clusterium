@@ -1,9 +1,11 @@
 package discovery
 
 import (
+	"context"
+	"maps"
 	"slices"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
@@ -46,44 +48,66 @@ var optionalAllowlist = []optionalResourceSpec{
 	{group: "argoproj.io", versions: []string{"v1alpha1"}, resource: "rollouts", namespaced: true},
 }
 
-func (e *Engine) resolveResources() ([]resourceSpec, bool) {
+func (e *Engine) resolveResources(ctx context.Context) ([]resourceSpec, bool) {
 	if e.api == nil {
 		return slices.Clone(builtinResources), false
 	}
 
-	_, lists, err := e.api.ServerGroupsAndResources()
-	if err != nil {
-		e.errors.Add(1)
-		e.log.Warn("discovery server resources error", "err", err)
+	// Probe only the finite set of group versions and resource names we use.
+	// ServerGroupsAndResources can fan out requests across every installed API.
+	wanted := make(map[string]map[string]struct{})
+	add := func(group, version, resource string) {
+		gv := schema.GroupVersion{Group: group, Version: version}.String()
+		if wanted[gv] == nil {
+			wanted[gv] = make(map[string]struct{})
+		}
+		wanted[gv][resource] = struct{}{}
 	}
-	if len(lists) == 0 {
-		return slices.Clone(builtinResources), false
+	for _, r := range builtinResources {
+		add(r.gvr.Group, r.gvr.Version, r.gvr.Resource)
 	}
-
-	available := indexAvailableResources(lists)
-	metricsAvailable := hasAnyResource(available, "metrics.k8s.io", "v1beta1")
-
-	specs := e.selectBuiltinResources(available)
-	specs = append(specs, selectOptionalResources(available)...)
-	return specs, metricsAvailable
-}
-
-func indexAvailableResources(lists []*metav1.APIResourceList) map[string]map[string]struct{} {
-	available := make(map[string]map[string]struct{}, len(lists))
-	for _, list := range lists {
+	add("autoscaling", "v1", "horizontalpodautoscalers")
+	for _, r := range optionalAllowlist {
+		for _, version := range r.versions {
+			add(r.group, version, r.resource)
+		}
+	}
+	add("metrics.k8s.io", "v1beta1", "pods")
+	add("metrics.k8s.io", "v1beta1", "nodes")
+	available := make(map[string]map[string]struct{}, len(wanted))
+	seen := false
+	for _, gv := range slices.Sorted(maps.Keys(wanted)) {
+		if ctx.Err() != nil {
+			return nil, false
+		}
+		names := wanted[gv]
+		list, err := e.api.ServerResourcesForGroupVersion(gv)
+		if err != nil {
+			if !apierrors.IsNotFound(err) {
+				e.errors.Add(1)
+				e.log.Warn("discovery group probe failed", "groupVersion", gv, "error", err)
+			}
+			continue
+		}
 		if list == nil {
 			continue
 		}
-		resSet := make(map[string]struct{}, len(list.APIResources))
+		seen = true
+		matches := make(map[string]struct{}, len(names))
 		for _, ar := range list.APIResources {
-			if ar.Name == "secrets" {
-				continue
+			if _, ok := names[ar.Name]; ok {
+				matches[ar.Name] = struct{}{}
 			}
-			resSet[ar.Name] = struct{}{}
 		}
-		available[list.GroupVersion] = resSet
+		available[gv] = matches
 	}
-	return available
+	if !seen {
+		return slices.Clone(builtinResources), false
+	}
+	metricsAvailable := hasAnyResource(available, "metrics.k8s.io", "v1beta1")
+	specs := e.selectBuiltinResources(available)
+	specs = append(specs, selectOptionalResources(available)...)
+	return specs, metricsAvailable
 }
 
 func (e *Engine) selectBuiltinResources(available map[string]map[string]struct{}) []resourceSpec {
@@ -100,7 +124,7 @@ func (e *Engine) selectBuiltinResources(available map[string]map[string]struct{}
 			})
 			continue
 		}
-		e.log.Info("resource absent from discovery, skipping informer", "resource", r.gvr.Resource)
+		e.log.Info("resource absent from discovery, skipping controller", "resource", r.gvr.Resource)
 	}
 	return specs
 }

@@ -3,22 +3,19 @@ package discovery
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"sync"
 	"sync/atomic"
 
 	"github.com/tnqbao/clusterium/internal/model"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/tools/cache"
 )
 
-// Engine watches allowlisted Kubernetes resources via dynamic SharedIndexInformers.
+// Engine watches allowlisted Kubernetes resources via bounded dynamic list/watch controllers.
 type Engine struct {
 	client    dynamic.Interface
 	api       discovery.DiscoveryInterface
@@ -28,7 +25,10 @@ type Engine struct {
 	log       *slog.Logger
 
 	mu               sync.RWMutex
-	informers        map[string]cache.SharedIndexInformer
+	controllers      map[string]*resourceController
+	running          atomic.Bool
+	budget           *inventoryBudget
+	listSlots        chan struct{}
 	tracked          map[string]bool
 	errors           atomic.Uint64
 	metricsAvailable atomic.Bool
@@ -51,18 +51,21 @@ func New(
 		tracked[r.gvr.Resource] = false
 	}
 	return &Engine{
-		client:    client,
-		api:       api,
-		namespace: namespace,
-		upsert:    upsert,
-		remove:    remove,
-		log:       log,
-		informers: make(map[string]cache.SharedIndexInformer),
-		tracked:   tracked,
+		client:      client,
+		api:         api,
+		namespace:   namespace,
+		upsert:      upsert,
+		remove:      remove,
+		log:         log,
+		controllers: make(map[string]*resourceController),
+		tracked:     tracked,
+		budget:      &inventoryBudget{limit: maxDiscoveryBytes},
+		listSlots:   make(chan struct{}, 2),
 	}
 }
 
-// Run starts informers for all available allowlisted resources and blocks until ctx is cancelled.
+// Run starts one bounded controller per allowlisted resource. Capacity exhaustion
+// cancels discovery and returns an error rather than publishing a partial inventory.
 func (e *Engine) Run(ctx context.Context) error {
 	if ctx == nil {
 		return errors.New("discovery: context is required")
@@ -70,50 +73,59 @@ func (e *Engine) Run(ctx context.Context) error {
 	if e.client == nil {
 		return errors.New("discovery: dynamic client is required")
 	}
-
-	specs, metricsAvailable := e.resolveResources()
-	e.metricsAvailable.Store(metricsAvailable)
-	active := make(map[string]cache.SharedIndexInformer, len(specs))
-
-	for _, spec := range specs {
-		inf := e.newInformer(ctx, spec)
-		active[spec.gvr.Resource] = inf
+	if !e.running.CompareAndSwap(false, true) {
+		return errors.New("discovery: engine already started")
 	}
-
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	specs, metricsAvailable := e.resolveResources(ctx)
+	e.metricsAvailable.Store(metricsAvailable)
 	e.mu.Lock()
-	for name, inf := range active {
+	for _, spec := range specs {
+		name := spec.gvr.Resource
 		e.tracked[name] = false
-		e.informers[name] = inf
+		e.controllers[name] = newResourceController(e, spec)
 	}
 	e.mu.Unlock()
 
 	var wg sync.WaitGroup
-	for name, inf := range active {
+	errs := make(chan error, 1)
+	for name, controller := range e.controllers {
 		wg.Add(1)
-		go func(resource string, informer cache.SharedIndexInformer) {
+		go func() {
 			defer wg.Done()
-			e.log.Debug("starting informer", "resource", resource, "namespace", e.namespace)
-			informer.Run(ctx.Done())
-		}(name, inf)
+			e.log.Debug("starting discovery controller", "resource", name, "namespace", e.namespace)
+			if err := controller.run(ctx); err != nil {
+				select {
+				case errs <- fmt.Errorf("discovery %s: %w", name, err):
+				default:
+				}
+				cancel()
+			}
+		}()
 	}
-
 	wg.Wait()
-	return nil
+	select {
+	case err := <-errs:
+		return err
+	default:
+		return nil
+	}
 }
 
-// Status returns a snapshot of cache sync readiness per tracked resource.
+// Status reports whether each controller has reconciled a complete list and
+// currently has an active watch. A failed/reconnecting controller is not ready.
 func (e *Engine) Status() map[string]bool {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-
 	out := maps.Clone(e.tracked)
-	for name, inf := range e.informers {
-		out[name] = inf.HasSynced()
+	for name, controller := range e.controllers {
+		out[name] = controller.ready.Load()
 	}
 	return out
 }
 
-// Errors returns the cumulative count of discovery and watch/normalize errors.
+// Errors counts discovery failures, watch interruptions and capacity rejection.
 func (e *Engine) Errors() uint64 {
 	return e.errors.Load()
 }
@@ -121,49 +133,6 @@ func (e *Engine) Errors() uint64 {
 // MetricsAvailable reports whether the optional metrics.k8s.io/v1beta1 API was present in discovery.
 func (e *Engine) MetricsAvailable() bool {
 	return e.metricsAvailable.Load()
-}
-
-func (e *Engine) newInformer(ctx context.Context, spec resourceSpec) cache.SharedIndexInformer {
-	lw := &cache.ListWatch{
-		ListFunc: func(opts metav1.ListOptions) (runtime.Object, error) {
-			return e.resourceClient(spec).List(ctx, opts)
-		},
-		WatchFunc: func(opts metav1.ListOptions) (watch.Interface, error) {
-			return e.resourceClient(spec).Watch(ctx, opts)
-		},
-	}
-
-	inf := cache.NewSharedIndexInformer(lw, &unstructured.Unstructured{}, 0, cache.Indexers{})
-
-	if err := inf.SetTransform(projectEntity); err != nil {
-		e.errors.Add(1)
-		e.log.Warn("failed to set informer transform", "resource", spec.gvr.Resource, "err", err)
-	}
-
-	if err := inf.SetWatchErrorHandler(func(_ *cache.Reflector, err error) {
-		e.errors.Add(1)
-		e.log.Warn("informer watch error", "resource", spec.gvr.Resource, "err", err)
-	}); err != nil {
-		e.errors.Add(1)
-		e.log.Warn("failed to set watch error handler", "resource", spec.gvr.Resource, "err", err)
-	}
-
-	if _, err := inf.AddEventHandler(cache.ResourceEventHandlerFuncs{
-		AddFunc: func(obj any) {
-			e.handleUpsert(obj)
-		},
-		UpdateFunc: func(_, newObj any) {
-			e.handleUpsert(newObj)
-		},
-		DeleteFunc: func(obj any) {
-			e.handleDelete(obj)
-		},
-	}); err != nil {
-		e.errors.Add(1)
-		e.log.Warn("failed to add event handler", "resource", spec.gvr.Resource, "err", err)
-	}
-
-	return inf
 }
 
 func (e *Engine) resourceClient(spec resourceSpec) dynamic.ResourceInterface {

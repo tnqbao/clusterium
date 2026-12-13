@@ -258,6 +258,7 @@ func TestEngine_FakeWatchSyncAddUpdateDeleteAndScrub(t *testing.T) {
 		{Group: "argoproj.io", Version: "v1alpha1", Resource: "rollouts"}:         "RolloutList",
 	})
 
+	seedFakeCollectionVersions(dynClient)
 	fakeWatch := watch.NewFake()
 	dynClient.PrependWatchReactor("pods", func(_ k8stesting.Action) (bool, watch.Interface, error) {
 		return true, fakeWatch, nil
@@ -384,11 +385,11 @@ func TestEngine_FakeWatchSyncAddUpdateDeleteAndScrub(t *testing.T) {
 		return ok && e.Phase == "Pending" && e.AssetHint == "redis"
 	})
 
-	// Verify the actual informer cache stores only the DTO and key metadata.
+	// Verify the actual discovery cache stores only the DTO and key metadata.
 	eng.mu.RLock()
-	podInf := eng.informers["pods"]
+	podController := eng.controllers["pods"]
 	eng.mu.RUnlock()
-	cachedObj, exists, err := podInf.GetStore().GetByKey("app-ns/worker-1")
+	cachedObj, exists, err := podController.getByKey("app-ns/worker-1")
 	if err != nil || !exists {
 		t.Fatalf("expected pod in informer cache, exists=%v err=%v", exists, err)
 	}
@@ -460,6 +461,7 @@ func TestEngine_PartialAvailabilityAndRBAC(t *testing.T) {
 		{Group: "", Version: "v1", Resource: "pods"}:            "PodList",
 		{Group: "apps", Version: "v1", Resource: "deployments"}: "DeploymentList",
 	})
+	seedFakeCollectionVersions(dynClient)
 	dynClient.PrependReactor("list", "deployments", func(_ k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, &apierrors.StatusError{
 			ErrStatus: metav1.Status{
@@ -523,6 +525,7 @@ func TestEngine_MetricsAvailable(t *testing.T) {
 		dynClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme, map[schema.GroupVersionResource]string{
 			{Group: "", Version: "v1", Resource: "pods"}: "PodList",
 		})
+		seedFakeCollectionVersions(dynClient)
 		clientset := fake.NewSimpleClientset()
 		clientset.Resources = resources
 
@@ -593,6 +596,16 @@ func TestEngine_MetricsAvailable(t *testing.T) {
 				},
 			},
 		}, false)
+	})
+}
+
+// client-go's dynamic fake does not populate collection resource versions.
+// These engine fixtures start with empty lists and then drive watch events.
+func seedFakeCollectionVersions(client *dynamicfake.FakeDynamicClient) {
+	client.PrependReactor("list", "*", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		list := &unstructured.UnstructuredList{}
+		list.SetResourceVersion("1")
+		return true, list, nil
 	})
 }
 

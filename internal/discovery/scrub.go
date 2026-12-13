@@ -13,7 +13,7 @@ import (
 )
 
 // cachedEntity retains only the normalized DTO and the metadata required by
-// client-go for cache keys and resource-version comparisons. No raw object is retained.
+// the controller for cache keys and resource-version comparisons. No raw object is retained.
 type cachedEntity struct {
 	metav1.ObjectMeta
 	entity model.Entity
@@ -30,8 +30,8 @@ func (c *cachedEntity) DeepCopyObject() runtime.Object {
 	return &cachedEntity{ObjectMeta: *c.ObjectMeta.DeepCopy(), entity: copyEntity(c.entity)}
 }
 
-// projectEntity runs at the DeltaFIFO transform boundary, before caching or
-// dispatch. The transform is idempotent for objects already projected by client-go.
+// projectEntity runs immediately after receiving an object, before caching or
+// dispatch. The projection is idempotent for objects already projected.
 func projectEntity(obj any) (any, error) {
 	if cached, ok := obj.(*cachedEntity); ok && cached != nil {
 		return cached, nil
