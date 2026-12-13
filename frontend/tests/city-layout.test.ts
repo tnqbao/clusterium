@@ -9,6 +9,7 @@ import {
   MAX_VISIBLE_MODELS,
   classifyEdgeOrigin,
   computeCityLayout,
+  nodeOverview,
   defaultGroupMode,
   isRenderableEntity,
   resolveAssetId,
@@ -478,4 +479,18 @@ test("differentiates link evidence tiers, counts, priority, and parallel offsets
   assert.equal(pairOffsets[0], 0);
   assert.equal(new Set(pairOffsets).size, 3);
   assert.equal(res.links[3].lateralOffset, 0);
+});
+
+test("node overview keeps physical placement separate from virtual inventory", () => {
+  const records = [
+    makeEntity("n", {kind:"Node", name:"worker-1", node_name:undefined}),
+    makeEntity("assigned"),
+    makeEntity("pending", {node_name:undefined}),
+    makeEntity("logical", {kind:"Service"}),
+    makeEntity("owner", {kind:"Workload"}),
+  ];
+  const visible = nodeOverview(records);
+  assert.deepEqual(visible.map(e => e.uid), ["n","assigned"]);
+  const layout = computeCityLayout(visible, [], null, "node", new LayoutMemory());
+  assert.deepEqual(layout.islands.map(i=>i.title), ["worker-1"]);
 });

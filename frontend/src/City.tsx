@@ -8,6 +8,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { Edge, Entity } from './live';
 import {
   computeCityLayout,
+  nodeOverview,
   defaultGroupMode,
   LayoutMemory,
   MAX_VISIBLE_LINES,
@@ -258,7 +259,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
   if (!memoryRef.current) memoryRef.current = new LayoutMemory();
 
   const layout: CityLayoutResult = useMemo(
-    () => computeCityLayout(entities, edges, selected, groupMode, memoryRef.current!),
+    () => computeCityLayout(groupMode === "node" ? nodeOverview(entities) : entities, edges, selected, groupMode, memoryRef.current!),
     [entities, edges, selected, groupMode],
   );
 
@@ -1338,7 +1339,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
           >
             {isl.title}{' '}
             <span style={{ fontWeight: 500, fontSize: isMobile ? 9 : 10, color: '#647678' }}>
-              ({isl.buildings.length})
+              {groupMode === "node" ? isl.buildings.filter(b => b.entity.kind === "Pod").length + " pods" : isl.buildings.length}
             </span>
           </div>
         ))}

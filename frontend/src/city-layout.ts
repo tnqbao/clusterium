@@ -697,3 +697,9 @@ export function computeCityLayout(
     bounds: { west, east, north, south },
   };
 }
+
+// Placement comes only from the Pod spec. Owners and virtual services
+// can span several nodes and belong in the namespace view.
+export function nodeOverview(entities: readonly Entity[]): Entity[] {
+  return entities.filter(e => e.kind === 'Node' || (e.kind === 'Pod' && !!e.node_name));
+}
