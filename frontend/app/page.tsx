@@ -294,6 +294,43 @@ function EntityInspector({
   );
 }
 
+function NodeDirectory({ records, onSelect }: { records: Entity[]; onSelect: (uid: string) => void }) {
+  const nodes = records.filter(e => e.kind === "Node");
+  const pods = records.filter(e => e.kind === "Pod");
+  const groups = new Map<string, Entity[]>();
+  for (const node of nodes) groups.set(node.name, []);
+  for (const pod of pods) {
+    const key = pod.node_name || "";
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(pod);
+  }
+  const byName = new Map(nodes.map(n => [n.name, n]));
+  const largest = Math.max(1, ...Array.from(groups.values(), items => items.length));
+  return <div className="directory">
+    <h2>Pod placement</h2>
+    {groups.size === 0 && <p>No nodes or pods match. See Inventory for other resources.</p>}
+    {Array.from(groups).slice(0, MAX_ROWS).map(([name, list]) => {
+      const node = byName.get(name);
+      return <section key={name}>
+        <button className="node-entry" disabled={!node} onClick={() => node && onSelect(node.uid)}>
+          <strong>{name || "Unscheduled"}</strong>
+          {node && <span data-ready={node.ready}>{node.ready ? "Ready" : "Not ready"}</span>}
+          <b>{list.length}</b>
+        </button>
+        <div className="load-track"><div style={{width: 100*list.length/largest+"%"}} /></div>
+        {list.length > 0 && <details>
+          <summary>Pods · {list.length}</summary>
+          {list.slice(0,MAX_ROWS).map(pod => <button className="pod-entry" key={pod.uid} onClick={() => onSelect(pod.uid)}>
+            <span>{pod.name}</span><small>{pod.namespace} / {pod.phase || "Unknown"}</small>
+          </button>)}
+          {list.length > MAX_ROWS && <p>Use Inventory to browse all pods.</p>}
+        </details>}
+      </section>;
+    })}
+    {groups.size > MAX_ROWS && <p>Showing the first {MAX_ROWS} groups. See Inventory for all nodes.</p>}
+  </div>;
+}
+
 export default function HomePage() {
   const { snapshot, status, error } = useCluster();
   const [tab, setTab] = useState<TabKey>("topology");
@@ -383,8 +420,9 @@ export default function HomePage() {
   const pagedFlows = useMemo(() => paginate(filteredFlows, flowPage), [filteredFlows, flowPage]);
   const pagedAgents = useMemo(() => paginate(filteredAgents, agentPage), [filteredAgents, agentPage]);
 
+  const capture = agents.some(a => a.capability?.startsWith("ebpf:"));
   const entityEmptyMessage = entities.length === 0 ? "No entities reported yet." : "No entities match the current filters.";
-  const flowEmptyMessage = podFlows.length === 0 ? "No pod flows observed yet." : "No pod flows match the current filters.";
+  const flowEmptyMessage = !capture && !podFlows.length ? "No eBPF agent connected. Kubernetes discovery provides placement only." : podFlows.length === 0 ? "No pod flows observed yet." : "No pod flows match the current filters.";
   const agentEmptyMessage = agents.length === 0 ? "No agents connected yet." : "No agents match the current filters.";
 
   return (
@@ -392,7 +430,7 @@ export default function HomePage() {
       <header className="topbar">
         <div className="brand">
           <img className="logo" src="/clusterium-icon.png" alt="Clusterium" width={28} height={28} />
-          <span className="wordmark">Clusterium</span>
+          <span className="wordmark">Cluster<span>ium</span></span>
         </div>
         <nav className="tabs" aria-label="Primary views">
           {TABS.map((t) => (
@@ -409,12 +447,12 @@ export default function HomePage() {
           <option value="">All namespaces</option>
           {namespaces.map((ns) => <option key={ns} value={ns}>{ns}</option>)}
         </select>
-        <input className="search-input" type="search" aria-label="Search entities, flows, or agents" placeholder="Search name, UID, IP, node..." value={search} onChange={(e) => handleSearchChange(e.target.value)} />
+        <input className="search-input" type="search" aria-label="Search entities, flows, or agents" placeholder="Filter by name, node or IP" value={search} onChange={(e) => handleSearchChange(e.target.value)} />
         <div className="counts">
           <span className="count-item">Nodes {counts.nodes}</span>
           <span className="count-item">Pods {counts.pods}</span>
           <span className="count-item">Services {counts.services}</span>
-          <span className="count-item">Flows {counts.flows}</span>
+          <span className="count-item">{capture || counts.flows ? "Flows " + counts.flows : snapshot ? "Discovery only" : "Connecting"}</span>
         </div>
       </section>
 
@@ -509,6 +547,15 @@ export default function HomePage() {
               onSelect={setSelectedUid}
               onReset={() => setSelectedUid(null)}
             />
+          ) : tab === "topology" ? (
+            <>
+              <NodeDirectory records={filteredEntities} onSelect={setSelectedUid} />
+              <div className="capture-note">
+                <h2>Traffic</h2>
+                {capture ? agents.filter(a => a.capability.startsWith("ebpf:")).length + " eBPF agents reporting" :
+                  snapshot ? "Discovery only. No eBPF agent connected." : "Waiting for snapshot…"}
+              </div>
+            </>
           ) : tab === "inventory" ? (
             <KindBreakdown breakdown={kindBreakdown} total={filteredEntities.length} />
           ) : (

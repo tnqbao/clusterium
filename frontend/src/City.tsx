@@ -430,7 +430,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
 
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMapping = THREE.NoToneMapping;
     renderer.toneMappingExposure = 1.02;
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
@@ -440,8 +440,8 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
 
     // Light sea / warm island town palette.
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#d8edf0');
-    scene.fog = new THREE.Fog('#d8edf0', 280, 680);
+    scene.background = new THREE.Color('#336f79');
+    scene.fog = new THREE.Fog('#336f79', 800, 1600);
 
     const camera = new THREE.OrthographicCamera(-65, 65, 45, -45, -300, 1600);
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -451,15 +451,15 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
     controls.maxZoom = 4.5;
     controls.maxPolarAngle = Math.PI * 0.46;
 
-    const hemi = new THREE.HemisphereLight(0xf6fcff, 0x9ca982, 1.55);
-    const sun = new THREE.DirectionalLight(0xfff0d4, 2.4);
+    const hemi = new THREE.HemisphereLight(0xf6fcff, 0x9ca982, 1.23);
+    const sun = new THREE.DirectionalLight(0xfff0d4, 1.95);
     sun.position.set(-52, 84, 42);
     const fill = new THREE.DirectionalLight(0xdaf0f7, 0.55);
     fill.position.set(48, 42, -45);
     scene.add(hemi, sun, fill);
 
     const waterGeo = new THREE.PlaneGeometry(1800, 1800);
-    const waterMat = new THREE.MeshStandardMaterial({ color: 0x6bb5c3, roughness: 0.86, metalness: 0.03 });
+    const waterMat = new THREE.MeshBasicMaterial({ color: 0x336f79 });
     const water = new THREE.Mesh(waterGeo, waterMat);
     water.rotation.x = -Math.PI / 2;
     water.position.y = 0.12;
@@ -490,7 +490,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
     sharedGeos.add(treeFallbackGeo);
 
     const ringSelectedMat = new THREE.MeshBasicMaterial({
-      color: 0x0d9488,
+      color: 0x65eac7,
       side: THREE.DoubleSide,
       transparent: true,
       opacity: 0.92,
@@ -554,8 +554,8 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
       treeFallbackTrunkMat: makeStdMat(0x7d654e),
       treeFallbackLeafMat: makeStdMat(0x5f884b),
       treeFallbackGeo,
-      islandMats: [makeStdMat(0x9bb57b), makeStdMat(0xe2d2b0), makeStdMat(0x8a9488)],
-      roadMat: makeStdMat(0x454f52),
+      islandMats: [makeStdMat(0xa5b67b), makeStdMat(0xe2d2b0), makeStdMat(0x8a9488)],
+      roadMat: makeStdMat(0x303638),
       curbMat: makeStdMat(0xcfc4ae),
       stripeMat: makeStdMat(0xf3e4b7),
       plazaMat: makeStdMat(0xe0d6c2),
@@ -643,7 +643,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
           const halfSpanX = Math.max(0.05, (maxX - minX) / 2);
           const halfSpanY = Math.max(0.05, (maxY - minY) / 2);
           const extent = Math.max(halfSpanX, halfSpanY);
-          camera.zoom = THREE.MathUtils.clamp(0.86 / extent, controls.minZoom, 1.85);
+          camera.zoom = THREE.MathUtils.clamp(0.91 / extent, controls.minZoom, 1.85);
         } else {
           camera.zoom = 1;
         }
@@ -1122,7 +1122,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
 
         if (link.tier === 'observed') {
           const radius = link.highlighted ? 0.23 : 0.15;
-          const color = link.highlighted ? 0x06b6d4 : 0x0d9488;
+          const color = link.highlighted ? 0x06b6d4 : 0x65eac7;
           const opacity = dimmed ? 0.28 : 0.94;
           const tubeGeo = new THREE.TubeGeometry(curve, 28, radius, 6, false);
           const tubeMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity });
@@ -1137,7 +1137,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
           cone.scale.setScalar(link.highlighted ? 1.25 : 0.95);
           engine.linksGroup.add(cone);
         } else if (link.tier === 'inferred') {
-          const color = link.highlighted ? 0xf59e0b : 0xd97706;
+          const color = link.highlighted ? 0xf59e0b : 0xffbd66;
           const opacity = dimmed ? 0.24 : link.highlighted ? 0.95 : 0.82;
           const pts = curve.getPoints(32);
           const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
@@ -1160,7 +1160,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
           cone.scale.setScalar(0.82);
           engine.linksGroup.add(cone);
         } else {
-          const color = link.highlighted ? 0x3b82f6 : 0x52657a;
+          const color = link.highlighted ? 0x3b82f6 : 0xccdcde;
           const opacity = dimmed ? 0.16 : link.highlighted ? 0.88 : 0.5;
           const pts = curve.getPoints(26);
           const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
@@ -1311,6 +1311,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
         {layout.islands.map((isl) => (
           <div
             key={isl.key}
+            data-island={isl.key}
             ref={(el) => {
               if (el) islandLabelElsRef.current.set(isl.key, el);
               else islandLabelElsRef.current.delete(isl.key);
@@ -1325,10 +1326,10 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
               overflow: 'hidden',
               textOverflow: 'ellipsis',
               padding: isMobile ? '2px 7px' : '3px 9px',
-              borderRadius: 999,
-              background: 'rgba(250, 244, 230, 0.92)',
-              border: '1px solid rgba(154, 137, 108, 0.65)',
-              color: '#2c3e42',
+              borderRadius: 4,
+              background: '#102630',
+              border: '1px solid #75bbae',
+              color: '#ffffff',
               fontSize: isMobile ? 10 : 11,
               fontWeight: 700,
               letterSpacing: '0.03em',
@@ -1337,8 +1338,8 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
               zIndex: 3,
             }}
           >
-            {isl.title}{' '}
-            <span style={{ fontWeight: 500, fontSize: isMobile ? 9 : 10, color: '#647678' }}>
+            {isl.title}{'  ·  '}
+            <span style={{ fontWeight: 500, fontSize: isMobile ? 9 : 10, color: '#88e5cd' }}>
               {groupMode === "node" ? isl.buildings.filter(b => b.entity.kind === "Pod").length + " pods" : isl.buildings.length}
             </span>
           </div>
@@ -1476,9 +1477,9 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
             left: isMobile ? 8 : 12,
             maxWidth: isMobile ? 'calc(100% - 16px)' : 'min(460px, calc(100% - 290px))',
             padding: isMobile ? '5px 8px' : '7px 11px',
-            borderRadius: 8,
+            borderRadius: 4,
             background: 'rgba(251, 247, 238, 0.93)',
-            border: '1px solid rgba(182, 166, 136, 0.75)',
+            border: '1px solid #45626b',
             color: '#263a40',
             fontSize: isMobile ? 10 : 12,
             boxShadow: '0 2px 8px rgba(32, 56, 64, 0.12)',
@@ -1507,10 +1508,10 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
           alignItems: 'center',
           flexWrap: 'wrap',
           padding: isMobile ? '4px 8px' : '6px 12px',
-          borderRadius: 8,
-          background: 'rgba(251, 247, 238, 0.92)',
-          border: '1px solid rgba(182, 166, 136, 0.75)',
-          color: '#253940',
+          borderRadius: 4,
+          background: '#102630',
+          border: '1px solid #45626b',
+          color: '#d0e5e7',
           fontSize: isMobile ? 10 : 11,
           fontWeight: 600,
           boxShadow: '0 2px 8px rgba(32, 56, 64, 0.12)',
@@ -1518,15 +1519,15 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
         }}
       >
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-          <i style={{ width: 16, height: 3, borderRadius: 2, background: '#0d9488', display: 'inline-block' }} />
+          <i style={{ width: 16, height: 3, borderRadius: 2, background: '#65eac7', display: 'inline-block' }} />
           Observed ({layout.tierCounts.observed})
         </span>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-          <i style={{ width: 16, height: 0, borderTop: '2.5px dashed #d97706', display: 'inline-block' }} />
+          <i style={{ width: 16, height: 0, borderTop: '2.5px dashed #ffd184', display: 'inline-block' }} />
           Inferred ({layout.tierCounts.inferred})
         </span>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-          <i style={{ width: 16, height: 0, borderTop: '2px dotted #52657a', display: 'inline-block' }} />
+          <i style={{ width: 16, height: 0, borderTop: '2px dotted #ccdcde', display: 'inline-block' }} />
           Declared ({layout.tierCounts.declared})
         </span>
       </div>
@@ -1536,10 +1537,10 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
 
 const controlBtnStyle: React.CSSProperties = {
   padding: '6px 10px',
-  borderRadius: 7,
-  border: '1px solid rgba(173, 157, 128, 0.85)',
-  background: 'rgba(251, 247, 238, 0.94)',
-  color: '#20343b',
+  borderRadius: 4,
+  border: '1px solid #45626b',
+  background: '#152e39',
+  color: '#eefafa',
   fontSize: 12,
   fontWeight: 600,
   cursor: 'pointer',
