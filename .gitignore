@@ -1,0 +1,28 @@
+# Go build outputs and test artifacts
+bin/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.txt
+coverage.html
+
+# Profiles
+*.prof
+*.pprof
+cpu.out
+mem.out
+
+# Keep compiled eBPF object files (*.o) checked in
+
+# JetBrains IDEs
+.idea/
+
+# Editor / OS temporary files
+*.swp
+*.swo
+*~
+.DS_Store
