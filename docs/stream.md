@@ -10,7 +10,7 @@
   - `after` (`uint64`): Last sequence number processed by the client within `epoch`.
 - **HTTP Pre-Upgrade Responses**:
   - `101 Switching Protocols`: WebSocket upgrade succeeded.
-  - `400 Bad Request`: Returned as JSON `{"error": "invalid after cursor"}` if after cannot be parsed as a base-10 unsigned 64-bit integer or epoch exceeds 128 bytes after trimming. Invalid WebSocket upgrade headers produce a plain-text HTTP error.
+  - `400 Bad Request`: Returned as JSON `{"error": "invalid after cursor"}` if after cannot be parsed as a base-10 unsigned 64-bit integer, or `{"error": "invalid epoch cursor"}` if epoch exceeds 128 bytes after trimming. Invalid WebSocket upgrade headers produce a plain-text HTTP error.
   - `403 Forbidden`: Returned when the `Origin` header is non-empty and fails the same-origin check (`http`/`https` scheme and case-insensitive `Host` match against `Request.Host`). Clients without an `Origin` header (such as CLI/Go clients) are allowed.
   - `503 Service Unavailable`: Returned as JSON `{"error": "too many stream subscribers"}` when active subscribers reach the cap (`defaultMaxSubscribers = 64`).
 
