@@ -12,6 +12,7 @@ import (
 	"net/http/pprof"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -71,7 +72,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	restCfg, err := loadKubeConfig(cfg.Kubeconfig)
+	restCfg, err := loadKubeConfig(cfg.Kubeconfig, cfg.KubeContext)
 	if err != nil {
 		log.Error("failed to load kubernetes configuration", "error", err)
 		os.Exit(1)
@@ -436,7 +437,15 @@ func loadAssetOverrides(path string) (map[string]string, error) {
 	return overrides, nil
 }
 
-func loadKubeConfig(kubeconfigPath string) (*rest.Config, error) {
+func loadKubeConfig(kubeconfigPath, contextName string) (*rest.Config, error) {
+	if contextName != "" {
+		rules := clientcmd.NewDefaultClientConfigLoadingRules()
+		if kubeconfigPath != "" {
+			rules.Precedence = filepath.SplitList(kubeconfigPath)
+		}
+		overrides := &clientcmd.ConfigOverrides{CurrentContext: contextName}
+		return clientcmd.NewNonInteractiveDeferredLoadingClientConfig(rules, overrides).ClientConfig()
+	}
 	if kubeconfigPath != "" {
 		return clientcmd.BuildConfigFromFlags("", kubeconfigPath)
 	}

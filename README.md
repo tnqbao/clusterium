@@ -51,8 +51,10 @@ go build ./...
 `clusterium-core` can run locally against an explicit `KUBECONFIG` in discovery-only mode (`GRPC_ADDR` unset disables gRPC ingest; discovery uses read-only `get`/`list`/`watch` and never accesses `Secret` resources):
 
 ```bash
-HTTP_ADDR=127.0.0.1:8080 KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config}" ./bin/clusterium-core
+HTTP_ADDR=127.0.0.1:18080 KUBE_CONTEXT=default KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config}" ./bin/clusterium-core
 ```
+
+Use the context name from `kubectl config get-contexts` in place of `default`. Open http://127.0.0.1:18080 after `make build-webui` and startup. Local discovery leaves the current context unchanged. Traffic requires connected agents.
 
 By default, `HTTP_ADDR` binds to `127.0.0.1:8080` and `WATCH_NAMESPACE` watches all namespaces. Keep `HTTP_ADDR` bound to loopback for local runs: the read-only API and UI have no user authentication.
 
@@ -102,6 +104,7 @@ Both binaries are configured exclusively via environment variables (no CLI flags
 | `WATCH_NAMESPACE` | `""` (all) | Restrict namespaced informers to a single namespace |
 | `FLOW_TTL` | `5m` | Expiration TTL for flows, observed edges, and stale agents |
 | `BATCH_INTERVAL` | `500ms` | WebSocket delta flush interval |
+| `KUBE_CONTEXT` | `""` | Explicit kubeconfig context for discovery. Unknown names fail at startup. |
 | `KUBECONFIG` | `""` | Local kubeconfig path; falls back to in-cluster, then default rules |
 | `ASSET_OVERRIDES` | `""` | Optional JSON file path (`map[string]string`) for asset classification overrides |
 | `MAX_ENTITIES` | `50000` | Maximum entities retained in the in-memory store |

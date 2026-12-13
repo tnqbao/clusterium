@@ -311,3 +311,40 @@ func TestAgentPodBinder(t *testing.T) {
 		t.Fatal("expected deleted pod to be rejected")
 	}
 }
+
+func TestExplicitKubeContext(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config")
+	const cfg = `apiVersion: v1
+kind: Config
+current-context: local
+clusters:
+- name: local
+  cluster: {server: "https://local.example"}
+- name: target
+  cluster: {server: "https://target.example"}
+contexts:
+- name: local
+  context: {cluster: local}
+- name: target
+  context: {cluster: target}
+`
+	if err := os.WriteFile(path, []byte(cfg), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"target", ""} {
+		c, err := loadKubeConfig(path, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expected := "https://target.example"
+		if name == "" {
+			expected = "https://local.example"
+		}
+		if c.Host != expected {
+			t.Fatalf("context %q selected %q", name, c.Host)
+		}
+	}
+	if _, err := loadKubeConfig(path, "missing"); err == nil {
+		t.Fatal("unknown context must fail closed")
+	}
+}
