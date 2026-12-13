@@ -352,6 +352,8 @@ function resolveIslandIdentity(
 ): { key: string; title: string; subtitle: string } {
   const k = normalizeKind(entity);
   if (mode === 'node') {
+    // A virtual Service IP has no physical node. Never guess the selected backend.
+    if (k === 'service') return { key: 'virtual:services', title: 'Services', subtitle: 'Virtual endpoints' };
     if (k === 'node') {
       return { key: `node:${entity.name}`, title: entity.name, subtitle: 'Node Island' };
     }

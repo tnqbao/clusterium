@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { TrafficLayer, controlPairs } from './traffic';
+import { TrafficLayer } from './traffic';
 import type { Aggregate, Edge, Entity } from './live';
 import {
   computeCityLayout,
@@ -28,6 +28,8 @@ export interface CityProps {
   onSelect: (uid: string) => void;
   filterKey?: string;
   flows: Aggregate[];
+  baseline: number;
+  onTrip: (flow: Aggregate, packets: number) => void;
   connected: boolean;
 }
 
@@ -260,7 +262,7 @@ interface SceneEngine {
   requestFrame: () => void;
 }
 
-export default function City({ entities, edges, selected, onSelect, filterKey, flows, connected }: CityProps): React.ReactElement {
+export default function City({ entities, edges, selected, onSelect, filterKey, flows, connected, baseline, onTrip }: CityProps): React.ReactElement {
   const autoMode = useMemo(() => defaultGroupMode(entities), [entities]);
   const [manualMode, setManualMode] = useState<GroupMode | null>(null);
   const groupMode: GroupMode = manualMode ?? autoMode;
@@ -274,9 +276,18 @@ export default function City({ entities, edges, selected, onSelect, filterKey, f
   const memoryRef = useRef<LayoutMemory | null>(null);
   if (!memoryRef.current) memoryRef.current = new LayoutMemory();
 
+  const destinations = useMemo(() => {
+    const ids = new Set(flows.map(f => f.to));
+    return entities.filter(e => e.kind === "Service" && ids.has(e.uid)).map(e => e.uid).sort().join(",");
+  }, [flows, entities]);
+  const mapEntities = useMemo(() => {
+    if (groupMode !== "node") return entities;
+    const ids = new Set(destinations.split(","));
+    return [...nodeOverview(entities), ...entities.filter(e => e.kind === "Service" && ids.has(e.uid))];
+  }, [groupMode, entities, destinations]);
   const layout: CityLayoutResult = useMemo(
-    () => computeCityLayout(groupMode === "node" ? nodeOverview(entities) : entities, edges, selected, groupMode, memoryRef.current!),
-    [entities, edges, selected, groupMode],
+    () => computeCityLayout(mapEntities, edges, selected, groupMode, memoryRef.current!),
+    [mapEntities, edges, selected, groupMode],
   );
 
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -1224,8 +1235,8 @@ export default function City({ entities, edges, selected, onSelect, filterKey, f
   }, [layout, selected, groupMode, filterKey]);
 
   useEffect(() => {
-    engineRef.current?.traffic.ingest(layoutRef.current, flows, connected && !paused && !reducedMotion && !document.hidden);
-  }, [flows, connected, paused, reducedMotion]);
+    engineRef.current?.traffic.ingest(layoutRef.current, flows, connected && !paused && !reducedMotion && !document.hidden, baseline, onTrip);
+  }, [flows, connected, paused, reducedMotion, baseline, onTrip]);
 
   const handleToggleGroupMode = () => {
     const next: GroupMode = groupMode === 'node' ? 'namespace' : 'node';
@@ -1379,7 +1390,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, f
             {isl.buildings.some(b => b.kindNorm === 'node' && (b.entity.control_plane ?? b.assetId === 'control-plane-dome')) && <span style={{color:'#ffcf75'}}>{isMobile ? 'CP · ' : 'Control plane · '}</span>}
             {isl.title}{'  ·  '}
             <span style={{ fontWeight: 500, fontSize: isMobile ? 9 : 10, color: '#88e5cd' }}>
-              {groupMode === "node" ? isl.buildings.filter(b => b.entity.kind === "Pod").length + " pods" : isl.buildings.length}
+              {isl.key === "virtual:services" ? "virtual" : groupMode === "node" ? isl.buildings.filter(b => b.entity.kind === "Pod").length + " pods" : isl.buildings.length}
             </span>
           </div>
         ))}
@@ -1562,9 +1573,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, f
           zIndex: 6,
         }}
       >
-        {groupMode === 'node' && controlPairs(layout).length > 0 &&
-          <span style={{color:'#83eaff'}}>┄ Control plane ↔ kubelet · illustrative</span>}
-        <span style={{color:'#89ebb6'}}>▰ Vehicles · observed pod flows</span>
+        <span style={{color:'#89ebb6'}}>Vehicles · observed eBPF traffic</span>
       </div>
     </div>
   );

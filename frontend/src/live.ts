@@ -116,6 +116,7 @@ export interface Event {
 }
 
 export interface Snapshot {
+  baseline?: number;
   epoch: string;
   sequence: number;
   entities: Entity[];
@@ -365,6 +366,7 @@ function stageDeltaMutation(delta: Delta): StagedMutation | null {
  * Applies delta batches atomically in sequence order and detects duplicates, gaps, and epoch resets.
  */
 export class ClusterStore {
+  private baseline = 0;
   private entities = new Map<string, Entity>();
   private edges = new Map<string, Edge>();
   private flows = new Map<string, Aggregate>();
@@ -403,6 +405,7 @@ export class ClusterStore {
         this.cachedAgents = Array.from(this.agents.values());
       }
       this.cachedSnapshot = {
+        baseline: this.baseline,
         epoch: this.epoch,
         sequence: this.sequence,
         entities: this.cachedEntities,
@@ -448,6 +451,7 @@ export class ClusterStore {
       }
     }
 
+    this.baseline++;
     this.epoch = snap.epoch;
     this.sequence = snap.sequence;
     this.hasSnapshot = true;

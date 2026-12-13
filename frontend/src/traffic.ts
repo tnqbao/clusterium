@@ -2,15 +2,6 @@ import * as THREE from 'three';
 import type { Aggregate } from './live';
 import type { BuildingPlacement, CityLayoutResult, IslandLayout } from './city-layout';
 
-export function controlPairs(layout: CityLayoutResult) {
-  const nodes = layout.buildings.filter(b => b.kindNorm === 'node');
-  const servers = nodes.filter(b => b.entity.control_plane ?? b.assetId === 'control-plane-dome');
-  if (!servers.length) return [];
-  return nodes.filter(b => !servers.includes(b)).map((worker,i) => ({
-    server: servers[i % servers.length], worker,
-  }));
-}
-
 // A flow is an L3/L4 aggregate. Never replay an initial snapshot or count rollups twice.
 export function newActivity(previous: Map<string, Aggregate> | null, current: Aggregate[]) {
   if (!previous) return [];
@@ -18,7 +9,9 @@ export function newActivity(previous: Map<string, Aggregate> | null, current: Ag
   for (const a of current) {
     if (a.level !== 'pod' || a.from === a.to || !a.flow.packets) continue;
     const before = previous.get(a.key)?.flow;
-    if (before && (before.observed >= a.flow.observed || before.packets >= a.flow.packets)) continue;
+    const seen = Date.parse(a.flow.observed);
+    if (!Number.isFinite(seen) || !Number.isSafeInteger(a.flow.packets) || a.flow.packets <= 0) continue;
+    if (before && (Date.parse(before.observed) > seen || before.packets >= a.flow.packets)) continue;
     updates.push(a);
   }
   return updates;
@@ -41,41 +34,6 @@ function attach(group: THREE.Group, geometry: THREE.BufferGeometry, material: TH
   mesh.userData.transient = true;
   group.add(mesh);
   return mesh;
-}
-
-// The management layer illustrates kubelet watch and API response, not captured packets.
-function signal(server: BuildingPlacement, worker: BuildingPlacement, offset: number): Actor {
-  const group = new THREE.Group();
-  const start = new THREE.Vector3(server.x,11,server.z);
-  const end = new THREE.Vector3(worker.x,6,worker.z);
-  const mid = start.clone().lerp(end,0.5);
-  mid.y += 18;
-  const path = new THREE.QuadraticBezierCurve3(start,mid,end);
-  const color = 0x66eaff;
-  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(path.getPoints(50)),
-    new THREE.LineDashedMaterial({color, dashSize:2.2, gapSize:1.1, transparent:true, opacity:0.72}));
-  line.computeLineDistances();
-  line.userData.transient = true;
-  group.add(line);
-  const dot = attach(group,new THREE.SphereGeometry(0.82,12,10),new THREE.MeshBasicMaterial({color:0xddffff}));
-  const rings = [0,1,2].map(() => attach(group,new THREE.RingGeometry(0.9,1,32),
-    new THREE.MeshBasicMaterial({color,transparent:true,side:THREE.DoubleSide,depthWrite:false})));
-  return {group,update(time) {
-    const phase = (time + offset) % 6;
-    const forward = phase >= 3;
-    const progress = Math.min(1,phase % 3 / 2.1);
-    path.getPointAt(forward ? progress : 1-progress,dot.position);
-    dot.visible = progress < 1;
-    rings.forEach((ring,i) => {
-      const r = (phase % 3 - 1.8 - i*0.19);
-      ring.visible = r >= 0 && r < 0.8;
-      ring.position.copy(forward ? end : start);
-      ring.rotation.x = Math.PI/2;
-      ring.scale.setScalar(1+Math.max(0,r)*5);
-      ring.material.opacity = Math.max(0,1-r/0.8);
-    });
-    return true;
-  }};
 }
 
 // Use one shared bridge for each connected island pair. Approach from the
@@ -170,7 +128,7 @@ export class TrafficLayer {
   private generation = 0;
   private signature = '';
   private pending = 0;
-  private signals: Actor[] = [];
+  private baseline = -1;
 
   constructor(private scene: THREE.Scene, private load: (id:string)=>Promise<THREE.Group>) {}
 
@@ -179,20 +137,22 @@ export class TrafficLayer {
     if (this.signature===signature) return;
     this.clear();
     this.signature=signature;
-    if (!nodeMode) return;
-    this.signals=controlPairs(layout).slice(0,64).map(({server,worker},i)=>signal(server,worker,i*1.4));
-    for(const s of this.signals) this.scene.add(s.group);
   }
 
-  ingest(layout: CityLayoutResult, flows: Aggregate[], enabled: boolean) {
-    const changes = enabled ? newActivity(this.previous,flows) : [];
+  ingest(layout: CityLayoutResult, flows: Aggregate[], enabled: boolean, baseline = 0,
+         onTrip?: (flow: Aggregate, packets: number) => void) {
+    const previous = this.previous;
+    const changes = enabled && baseline === this.baseline ? newActivity(previous,flows) : [];
+    if (!enabled || this.baseline !== baseline) this.generation++;
+    if (this.baseline !== baseline) this.clear();
+    this.baseline = baseline;
     this.previous = new Map(flows.map(f=>[f.key,f]));
     const generation = this.generation;
     const pairs = new Set<string>();
     for(const flow of changes) {
       if(this.pending+this.actors.length>=24) break;
       const a=layout.buildingByUid.get(flow.from), b=layout.buildingByUid.get(flow.to);
-      if(!a||!b||a.kindNorm!=='pod'||b.kindNorm!=='pod') continue;
+      if(!a||!b||a.kindNorm!=='pod'||(b.kindNorm!=='pod' && b.kindNorm!=='service')) continue;
       if(a.islandKey!==b.islandKey){
         const pair=JSON.stringify([a.islandKey,b.islandKey].sort());
         if(!this.bridges.has(pair)){
@@ -209,19 +169,20 @@ export class TrafficLayer {
       pairs.add(key);
       const id = ['database','redis'].includes(b.assetId) ? 'vehicle-box' :
         b.assetId==='message-broker' ? 'vehicle-van' : 'vehicle-car';
+      const packets = flow.flow.packets - (previous?.get(flow.key)?.flow.packets ?? 0);
       this.pending++;
       this.load(id).then(template=>{
         if (this.generation!==generation) return;
         const actor=vehicle(template,journey(layout,a,b),this.time);
         this.scene.add(actor.group);
         this.actors.push(actor);
+        onTrip?.(flow, packets);
       }).catch(()=>console.warn('Vehicle asset unavailable',id)).finally(()=>this.pending--);
     }
   }
 
   tick(seconds: number) {
     this.time=seconds;
-    for(const s of this.signals) s.update(seconds);
     for(let i=this.actors.length-1;i>=0;i--) {
       const actor=this.actors[i];
       if(!actor.update(seconds)) {
@@ -236,8 +197,8 @@ export class TrafficLayer {
     this.generation++;
     for(const bridge of this.bridges.values()) release(bridge);
     this.bridges.clear();
-    for(const actor of [...this.actors,...this.signals]) release(actor);
+    for(const actor of this.actors) release(actor);
     this.actors=[];
-    this.signals=[];
+
   }
 }

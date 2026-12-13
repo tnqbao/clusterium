@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useCallback, useMemo, useState } from "react";
 import type { Aggregate, Edge, Entity } from "../src/live";
 import { useCluster } from "../src/useCluster";
 
@@ -12,6 +12,8 @@ interface CityProps {
   onSelect: (uid: string) => void;
   filterKey?: string;
   flows: Aggregate[];
+  baseline: number;
+  onTrip: (flow: Aggregate, packets: number) => void;
   connected: boolean;
 }
 
@@ -336,6 +338,11 @@ function NodeDirectory({ records, onSelect }: { records: Entity[]; onSelect: (ui
 
 export default function HomePage() {
   const { snapshot, status, error } = useCluster();
+  const baseline = snapshot?.baseline ?? 0;
+  const [trips, setTrips] = useState<{agg: Aggregate; packets: number; baseline: number}[]>([]);
+  const recordTrip = useCallback((agg: Aggregate, packets: number) => {
+    setTrips(old => [{agg, packets, baseline}, ...old].slice(0, 5));
+  }, [baseline]);
   const [tab, setTab] = useState<TabKey>("topology");
   const [namespace, setNamespace] = useState("");
   const [search, setSearch] = useState("");
@@ -462,7 +469,7 @@ export default function HomePage() {
       <main className="workspace">
         {tab === "topology" && (
           <section className="map" aria-label="Cluster topology map">
-            <City flows={podFlows} connected={capture && status === "live"} entities={filteredEntities} edges={filteredEdges} selected={selectedUid} onSelect={setSelectedUid} filterKey={JSON.stringify([namespace, query])} />
+            <City flows={podFlows} baseline={baseline} onTrip={recordTrip} connected={capture && status === "live"} entities={filteredEntities} edges={filteredEdges} selected={selectedUid} onSelect={setSelectedUid} filterKey={JSON.stringify([namespace, query])} />
           </section>
         )}
 
@@ -554,14 +561,17 @@ export default function HomePage() {
             <>
               <NodeDirectory records={filteredEntities} onSelect={setSelectedUid} />
               <div className="capture-note">
-                <h2>Control plane</h2>
-                Blue pulses illustrate kubelet watches and API responses. They are not measured requests.
-              </div>
-              <div className="capture-note">
-                <h2>Traffic</h2>
-                {capture ? agents.filter(a => a.capability.startsWith("ebpf:")).length + " eBPF agents reporting" :
-                  snapshot ? "Discovery only. No eBPF agent connected." : "Waiting for snapshot…"}
-                {capture && <p>Vehicles follow new traffic between visible pods. One trip can represent multiple packets.</p>}
+                <h2>Recent trips · eBPF</h2>
+                {status !== "live" ? "Waiting for the live stream" : !capture ? "No eBPF agent connected" :
+                  !trips.some(t => t.baseline === baseline) ? "Waiting for new traffic between visible endpoints" :
+                  trips.filter(t => t.baseline === baseline).map(({agg, packets}, i) => (
+                    <button className="pod-entry" key={agg.key + i} data-flow-key={agg.key}
+                      data-observed={agg.flow.observed} onClick={() => setSelectedUid(agg.to)}>
+                      <span>{resolveName(agg.from, entityByUid)} → {resolveName(agg.to, entityByUid)}</span>
+                      <small>{entityByUid.get(agg.to)?.kind} · {agg.flow.protocol}/{agg.flow.dst_port} · +{packets} packets · {new Date(agg.flow.observed).toLocaleTimeString()}</small>
+                    </button>
+                  ))}
+                <p>Trips sample network activity. Service IPs are virtual destinations, not confirmed backend pods.</p>
               </div>
             </>
           ) : tab === "inventory" ? (
