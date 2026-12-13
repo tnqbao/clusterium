@@ -19,6 +19,10 @@ type resolution struct {
 // Resolve maps a single observed flow into a raw "pod" aggregate plus
 // "workload", "namespace", and "node" rollups where supported.
 func (idx *Index) Resolve(f model.Flow) []model.Aggregate {
+	if !idx.Healthy() {
+		idx.droppedFlows.Add(1)
+		return nil
+	}
 	srcRes := idx.resolveSource(f)
 	dstRes := idx.resolveDestination(f)
 
@@ -293,10 +297,10 @@ func (idx *Index) lookupEndpoint(addr netip.Addr, role string) (resolution, bool
 	}
 
 	if rec, exists := idx.byUID[targetUID]; exists {
-		if rec.entity.HostNetwork {
+		if rec.snap.hostNetwork {
 			return ambiguousResolution(addr, role+"=host_network_ambiguous"), true
 		}
-		snap := snapshotFromEntity(rec.entity)
+		snap := rec.snap
 		return resolution{id: targetUID, snap: &snap, evidence: role + "=endpoint_target", confidence: 0.85}, true
 	}
 	snap := entitySnapshot{uid: targetUID, kind: "Pod", nodeName: nodeName}
@@ -305,6 +309,9 @@ func (idx *Index) lookupEndpoint(addr netip.Addr, role string) (resolution, bool
 
 func uniqueEndpointTarget(slices map[string]endpointBinding) (targetUID, nodeName string, ambiguous bool) {
 	for _, ep := range slices {
+		if ep.ambiguous {
+			return "", "", true
+		}
 		if ep.targetUID == "" {
 			continue
 		}
@@ -313,6 +320,8 @@ func uniqueEndpointTarget(slices map[string]endpointBinding) (targetUID, nodeNam
 			nodeName = ep.nodeName
 		} else if targetUID != ep.targetUID {
 			return "", "", true
+		} else if nodeName != ep.nodeName {
+			nodeName = ""
 		}
 	}
 	return targetUID, nodeName, false
@@ -326,7 +335,7 @@ func (idx *Index) lookupNodePort(proto string, port int32) (entitySnapshot, bool
 	}
 	for uid := range svcs {
 		if rec, exists := idx.byUID[uid]; exists {
-			return snapshotFromEntity(rec.entity), true
+			return rec.snap, true
 		}
 	}
 	return entitySnapshot{}, false
@@ -351,7 +360,7 @@ func (idx *Index) workloadID(res resolution) string {
 		if !ok {
 			break
 		}
-		owner = rec.entity.OwnerUID
+		owner = rec.snap.ownerUID
 	}
 	return cur
 }
