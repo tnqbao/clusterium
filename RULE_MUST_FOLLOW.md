@@ -13,7 +13,7 @@ All contributors and implementation workers for `github.com/tnqbao/clusterium` M
 - **Narrow Interfaces**: Define small, consumer-owned interfaces at the point of use rather than large provider-side interfaces.
 - **Contexts**: Pass `context.Context` as the first parameter of all blocking, I/O, and lifecycle methods. Respect cancellation and deadlines; never call `context.Background()` inside internal packages.
 - **Structured Logging**: Use `log/slog` exclusively with structured key-value fields. Do not use `fmt.Print*` or the standard `log` package for runtime logging.
-- **Graceful Shutdown**: Handle `SIGINT`/`SIGTERM` cleanly, cancel root contexts, drain or bound-wait for goroutines, close gRPC/HTTP/eBPF/informer resources within a bounded shutdown timeout.
+- **Graceful Shutdown**: Handle `SIGINT`/`SIGTERM` cleanly, cancel root contexts, drain or bound-wait for goroutines, close gRPC/HTTP/eBPF/discovery resources within a bounded shutdown timeout.
 
 ## 3. Bounded Memory, Concurrency & Backpressure
 - **Bounded Resources**: Every queue, channel, cache, ring buffer, IP history, and delta stream MUST have explicit upper bounds and deterministic eviction or drop policies.
@@ -21,7 +21,7 @@ All contributors and implementation workers for `github.com/tnqbao/clusterium` M
 - **Backpressure & Loss Accounting**: When buffers saturate, apply explicit backpressure or drop with atomic loss counters and capability heartbeats—never block the kernel/eBPF fast path or OOM the process.
 
 ## 4. Kubernetes & Security Boundaries
-- **Read-Only Discovery**: Use `client-go` dynamic shared informers with `get`, `list`, and `watch` only. Never request `Secret` resources or inspect packet/application payloads.
+- **Read-Only Discovery**: Use `client-go` dynamic clients with bounded, paginated list/watch controllers; allow only `get`, `list`, and `watch` operations. Do not use unbounded informer notification queues. Require complete-snapshot reconciliation, readiness invalidation on interruption, and fail-closed capacity rejection. Never request `Secret` resources or inspect packet/application payloads.
 - **Allowlisted Normalization**: Normalize Kubernetes objects into strict allowlisted DTOs immediately. Use UID-based ownership resolution and `spec.nodeName` only for pod-to-node placement.
 - **Agent Authentication**: `clusterium-agent` authenticates to `clusterium-core` gRPC v1 over TLS using projected, audience-bound Kubernetes ServiceAccount tokens. Core validates tokens against Kubernetes public JWKS and binds each stream/batch to live Pod UID and node identity.
 - **Least Privilege**: Helm charts and manifests MUST enforce least-privilege RBAC, minimal Linux capabilities for `clusterium-agent` eBPF (`cgroup/skb`), and non-root execution for `clusterium-core`.

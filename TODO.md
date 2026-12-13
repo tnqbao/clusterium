@@ -9,7 +9,7 @@ All unverified items remain open (`[ ]`) until implemented and directly verified
 - [ ] Set up CI workflow (`gofmt`, `go vet`, `go build`, `go test -race ./...`)
 
 ## 2. Kubernetes Discovery & Normalization (`clusterium-core`)
-- [ ] Implement `client-go` dynamic shared informers for the 14 standard Kubernetes resource types plus optional discovered APIs
+- [ ] Implement bounded `client-go` paginated list/watch controllers for the 14 standard Kubernetes resource types plus optional discovered APIs; verify overflow rejection and relist reconciliation
 - [ ] Enforce read-only `get`/`list`/`watch` scope (explicitly exclude `Secret` resources and container/network payloads)
 - [ ] Implement allowlisted DTO normalizers with UID-based ownership resolution and `spec.nodeName`-only pod-to-node binding
 
