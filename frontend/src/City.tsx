@@ -1,12 +1,13 @@
 'use client';
 
-import { animateModel, drive, movingPart, type Motion } from './city-motion';
+import { animateModel, movingPart, type Motion } from './city-motion';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { Edge, Entity } from './live';
+import { TrafficLayer, controlPairs } from './traffic';
+import type { Aggregate, Edge, Entity } from './live';
 import {
   computeCityLayout,
   nodeOverview,
@@ -26,6 +27,8 @@ export interface CityProps {
   selected: string | null;
   onSelect: (uid: string) => void;
   filterKey?: string;
+  flows: Aggregate[];
+  connected: boolean;
 }
 
 const GROUND_Y = 1.615;
@@ -238,7 +241,7 @@ interface SceneEngine {
   ringSelectedMat: THREE.MeshBasicMaterial;
   padSelectedMat: THREE.MeshBasicMaterial;
   padTerminatingMat: THREE.MeshBasicMaterial;
-  cars: Motion[];
+  traffic: TrafficLayer;
   islandSignature: string;
   linkSignature: string;
   bounds: { west: number; east: number; north: number; south: number };
@@ -257,7 +260,7 @@ interface SceneEngine {
   requestFrame: () => void;
 }
 
-export default function City({ entities, edges, selected, onSelect, filterKey }: CityProps): React.ReactElement {
+export default function City({ entities, edges, selected, onSelect, filterKey, flows, connected }: CityProps): React.ReactElement {
   const autoMode = useMemo(() => defaultGroupMode(entities), [entities]);
   const [manualMode, setManualMode] = useState<GroupMode | null>(null);
   const groupMode: GroupMode = manualMode ?? autoMode;
@@ -577,7 +580,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
       ringSelectedMat,
       padSelectedMat,
       padTerminatingMat,
-      cars: [],
+      traffic: new TrafficLayer(scene, loadTemplate),
       islandSignature: '',
       linkSignature: '',
       bounds: { west: -40, east: 40, north: -35, south: 35 },
@@ -730,7 +733,8 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
       }
       if (ambient) elapsed += Math.min(0.1, (now - lastFrame) / 1000);
       lastFrame = now;
-      for (const car of engine.cars) car(elapsed);
+      const active = String(engine.traffic.tick(elapsed));
+      if (renderer.domElement.dataset.vehicles !== active) renderer.domElement.dataset.vehicles = active;
       for (const building of engine.buildings.values()) {
         if (building.placement.entity.terminating) continue;
         building.animate?.(elapsed);
@@ -805,6 +809,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       controls.dispose();
+      engine.traffic.clear();
 
       disposeObjectTree(islandsGroup, sharedGeos, sharedMats);
       disposeObjectTree(propsGroup, sharedGeos, sharedMats);
@@ -838,6 +843,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
     const engine = engineRef.current;
     if (!engine || engine.disposed) return;
 
+    engine.traffic.reconcile(layout, groupMode === 'node');
     engine.bounds = layout.bounds;
     engine.islands = layout.islands.map((isl) => ({
       xMin: isl.xMin,
@@ -872,22 +878,6 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
       disposeObjectTree(engine.propsGroup, engine.sharedGeos, engine.sharedMats);
       engine.islandsGroup.clear();
       engine.propsGroup.clear();
-      engine.cars = [];
-      const routes = engine.cars;
-      const streets = layout.islands.flatMap(i => i.streets).slice(0, 24);
-      streets.forEach((street, i) => {
-        if (street.xMax - street.xMin < 6) return;
-        engine.loadTemplate(i % 2 ? 'vehicle-car' : 'vehicle-van').then(template => {
-          if (engine.disposed || routes !== engine.cars) return;
-          const car = template.clone(true);
-          car.scale.setScalar(0.70);
-          car.position.y = ROAD_Y + 0.02;
-          engine.propsGroup.add(car);
-          routes.push(drive(car, street, i * 9.3));
-          engine.requestFrame();
-        }).catch(() => { if (!engine.disposed) setAssetError('Vehicle model unavailable'); });
-      });
-
       const addBox = (
         parent: THREE.Group,
         mat: THREE.Material,
@@ -1154,6 +1144,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
       const hasActiveSelection = Boolean(selected && layout.buildingByUid.has(selected));
 
       for (const link of layout.links) {
+        if (link.tier === 'observed' || (groupMode === 'node' && !link.highlighted)) continue;
         const fromB = layout.buildingByUid.get(link.fromUid);
         const toB = layout.buildingByUid.get(link.toUid);
         if (!fromB || !toB) continue;
@@ -1173,29 +1164,13 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
           mid.z += dirXZ.x * link.lateralOffset;
         }
 
-        const tierLift = link.tier === 'observed' ? 0.24 : link.tier === 'inferred' ? 0.17 : 0.11;
+        const tierLift = link.tier === 'inferred' ? 0.17 : 0.11;
         mid.y = Math.max(start.y, end.y) + Math.min(18, Math.max(2.4, dist * tierLift));
 
         const curve = new THREE.QuadraticBezierCurve3(start, mid, end);
         const dimmed = hasActiveSelection && !link.highlighted;
 
-        if (link.tier === 'observed') {
-          const radius = link.highlighted ? 0.23 : 0.15;
-          const color = link.highlighted ? 0x06b6d4 : 0x65eac7;
-          const opacity = dimmed ? 0.28 : 0.94;
-          const tubeGeo = new THREE.TubeGeometry(curve, 28, radius, 6, false);
-          const tubeMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity });
-          engine.linksGroup.add(new THREE.Mesh(tubeGeo, tubeMat));
-
-          const arrowMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity });
-          const cone = new THREE.Mesh(engine.coneGeo, arrowMat);
-          const pt = curve.getPoint(0.76);
-          const tan = curve.getTangent(0.76);
-          cone.position.copy(pt);
-          cone.lookAt(pt.clone().add(tan));
-          cone.scale.setScalar(link.highlighted ? 1.25 : 0.95);
-          engine.linksGroup.add(cone);
-        } else if (link.tier === 'inferred') {
+        if (link.tier === 'inferred') {
           const color = link.highlighted ? 0xf59e0b : 0xffbd66;
           const opacity = dimmed ? 0.24 : link.highlighted ? 0.95 : 0.82;
           const pts = curve.getPoints(32);
@@ -1247,6 +1222,10 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
 
     engine.requestFrame();
   }, [layout, selected, groupMode, filterKey]);
+
+  useEffect(() => {
+    engineRef.current?.traffic.ingest(layoutRef.current, flows, connected && !paused && !reducedMotion && !document.hidden);
+  }, [flows, connected, paused, reducedMotion]);
 
   const handleToggleGroupMode = () => {
     const next: GroupMode = groupMode === 'node' ? 'namespace' : 'node';
@@ -1397,7 +1376,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
               zIndex: 3,
             }}
           >
-            {isl.buildings.some(b => b.entity.control_plane) && <span style={{color:'#ffcf75'}}>{isMobile ? 'CP · ' : 'Control plane · '}</span>}
+            {isl.buildings.some(b => b.kindNorm === 'node' && (b.entity.control_plane ?? b.assetId === 'control-plane-dome')) && <span style={{color:'#ffcf75'}}>{isMobile ? 'CP · ' : 'Control plane · '}</span>}
             {isl.title}{'  ·  '}
             <span style={{ fontWeight: 500, fontSize: isMobile ? 9 : 10, color: '#88e5cd' }}>
               {groupMode === "node" ? isl.buildings.filter(b => b.entity.kind === "Pod").length + " pods" : isl.buildings.length}
@@ -1489,7 +1468,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
         }}
       >
         <button type="button" style={btnStyle} disabled={reducedMotion} aria-pressed={paused}
-          title="Illustrative city motion, independent of network traffic"
+          title="Pause motion only. Live data keeps updating."
           onClick={() => setPaused(!paused)}>
           {reducedMotion ? 'Reduced motion' : paused ? 'Play' : 'Pause'}
         </button>
@@ -1583,18 +1562,9 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
           zIndex: 6,
         }}
       >
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-          <i style={{ width: 16, height: 3, borderRadius: 2, background: '#65eac7', display: 'inline-block' }} />
-          Observed ({layout.tierCounts.observed})
-        </span>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-          <i style={{ width: 16, height: 0, borderTop: '2.5px dashed #ffd184', display: 'inline-block' }} />
-          Inferred ({layout.tierCounts.inferred})
-        </span>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-          <i style={{ width: 16, height: 0, borderTop: '2px dotted #ccdcde', display: 'inline-block' }} />
-          Declared ({layout.tierCounts.declared})
-        </span>
+        {groupMode === 'node' && controlPairs(layout).length > 0 &&
+          <span style={{color:'#83eaff'}}>┄ Control plane ↔ kubelet · illustrative</span>}
+        <span style={{color:'#89ebb6'}}>▰ Vehicles · observed pod flows</span>
       </div>
     </div>
   );

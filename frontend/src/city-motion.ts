@@ -1,35 +1,7 @@
 import * as THREE from 'three';
-import type { StreetSpec } from './city-layout';
+
 
 export type Motion = (seconds: number) => void;
-
-// A capsule-shaped circuit keeps each return trip on the opposite lane.
-export function streetPose(street: StreetSpec, distance: number) {
-  const radius = 0.83;
-  const left = street.xMin + 1.55;
-  const right = street.xMax - 1.55;
-  const span = right - left;
-  const turn = Math.PI * radius;
-  const half = span + turn;
-  const d = distance % (2 * half);
-  const sign = d < half ? 1 : -1;
-  const offset = d % half;
-  const angle = Math.max(0, offset - span) / radius;
-  return {
-    x: (sign > 0 ? left : right) + sign * (Math.min(span, offset) + radius * Math.sin(angle)),
-    z: street.z - sign * radius * Math.cos(angle),
-    yaw: sign * Math.PI / 2 - angle,
-  };
-}
-
-export function drive(car: THREE.Group, street: StreetSpec, start: number): Motion {
-  return t => {
-    const pose = streetPose(street, start + t * 4.8);
-    car.position.x = pose.x;
-    car.position.z = pose.z;
-    car.rotation.y = pose.yaw;
-  };
-}
 
 // Keep the demo's movable parts out of the static geometry batches.
 export function movingPart(asset: string, name: string) {

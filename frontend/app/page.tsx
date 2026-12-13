@@ -11,6 +11,8 @@ interface CityProps {
   selected: string | null;
   onSelect: (uid: string) => void;
   filterKey?: string;
+  flows: Aggregate[];
+  connected: boolean;
 }
 
 const City = dynamic<CityProps>(() => import("../src/City"), { ssr: false });
@@ -460,7 +462,7 @@ export default function HomePage() {
       <main className="workspace">
         {tab === "topology" && (
           <section className="map" aria-label="Cluster topology map">
-            <City entities={filteredEntities} edges={filteredEdges} selected={selectedUid} onSelect={setSelectedUid} filterKey={JSON.stringify([namespace, query])} />
+            <City flows={podFlows} connected={capture && status === "live"} entities={filteredEntities} edges={filteredEdges} selected={selectedUid} onSelect={setSelectedUid} filterKey={JSON.stringify([namespace, query])} />
           </section>
         )}
 
@@ -552,9 +554,14 @@ export default function HomePage() {
             <>
               <NodeDirectory records={filteredEntities} onSelect={setSelectedUid} />
               <div className="capture-note">
+                <h2>Control plane</h2>
+                Blue pulses illustrate kubelet watches and API responses. They are not measured requests.
+              </div>
+              <div className="capture-note">
                 <h2>Traffic</h2>
                 {capture ? agents.filter(a => a.capability.startsWith("ebpf:")).length + " eBPF agents reporting" :
                   snapshot ? "Discovery only. No eBPF agent connected." : "Waiting for snapshot…"}
+                {capture && <p>Vehicles follow new traffic between visible pods. One trip can represent multiple packets.</p>}
               </div>
             </>
           ) : tab === "inventory" ? (
