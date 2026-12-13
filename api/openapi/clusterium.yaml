@@ -1,0 +1,1055 @@
+openapi: 3.0.3
+info:
+  title: Clusterium HTTP & WebSocket API
+  version: 1.0.0
+  description: |
+    Versioned HTTP/REST, Prometheus metrics, and WebSocket streaming API served by `clusterium-core` (`internal/httpapi`).
+    All JSON schemas reflect the allowlisted DTOs in `internal/model` and response envelopes in `internal/httpapi`.
+    All JSON examples in this specification are illustrative examples only.
+    Unsigned 64-bit counters are JSON numbers; JavaScript consumers must account for precision above 2^53-1.
+
+servers:
+  - url: /
+    description: Clusterium Core HTTP server
+
+tags:
+  - name: Health
+    description: Liveness, readiness, and Prometheus metrics endpoints.
+  - name: Cluster
+    description: Cluster summary, capabilities, and asset manifest.
+  - name: Inventory
+    description: Paginated and filterable Kubernetes entity endpoints.
+  - name: Topology
+    description: Graph snapshot, observed network flows, and node agents.
+  - name: Stream
+    description: WebSocket incremental state stream.
+
+paths:
+  /healthz:
+    get:
+      tags: [Health]
+      summary: Liveness probe
+      description: Returns 200 OK when the HTTP server is alive.
+      responses:
+        "200":
+          description: Server is alive.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusResponse"
+              example:
+                status: ok
+                ready: true
+
+  /readyz:
+    get:
+      tags: [Health]
+      summary: Readiness probe
+      description: Returns 200 OK when the pods controller and every tracked discovery controller are ready and the inventory store is healthy, or 503 otherwise.
+      responses:
+        "200":
+          description: Server is ready.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusResponse"
+              example:
+                status: ready
+                ready: true
+                resources:
+                  pods: true
+                  nodes: true
+        "503":
+          description: Server is not ready.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusResponse"
+              example:
+                status: not_ready
+                ready: false
+                resources:
+                  pods: false
+                  nodes: true
+
+  /metrics:
+    get:
+      tags: [Health]
+      summary: Prometheus metrics
+      description: |
+        Exposes Prometheus text format (`text/plain; version=0.0.4; charset=utf-8`) metrics for snapshot counts,
+        snapshot duration, WebSocket subscriber/drop counters, snapshot work rejection counter, Go runtime stats, and optional extra metrics.
+      responses:
+        "200":
+          description: Prometheus text exposition payload.
+          content:
+            text/plain; version=0.0.4; charset=utf-8:
+              schema:
+                type: string
+              example: |
+                # HELP clusterium_entities_total Current number of entities in snapshot.
+                # TYPE clusterium_entities_total gauge
+                clusterium_entities_total 0
+                # HELP clusterium_edges_total Current number of edges in snapshot.
+                # TYPE clusterium_edges_total gauge
+                clusterium_edges_total 0
+                # HELP clusterium_flows_total Current number of aggregated flows in snapshot.
+                # TYPE clusterium_flows_total gauge
+                clusterium_flows_total 0
+                # HELP clusterium_agents_total Current number of reporting agents in snapshot.
+                # TYPE clusterium_agents_total gauge
+                clusterium_agents_total 0
+                # HELP clusterium_snapshot_duration_seconds Time spent generating the snapshot in seconds.
+                # TYPE clusterium_snapshot_duration_seconds gauge
+                clusterium_snapshot_duration_seconds 0.0001
+                # HELP clusterium_ws_subscribers Current number of active WebSocket stream subscribers.
+                # TYPE clusterium_ws_subscribers gauge
+                clusterium_ws_subscribers 0
+                # HELP clusterium_ws_drops_total Total number of dropped WebSocket messages due to slow consumers.
+                # TYPE clusterium_ws_drops_total counter
+                clusterium_ws_drops_total 0
+        "503":
+          $ref: "#/components/responses/SnapshotCapacity"
+
+
+  /api/v1/cluster:
+    get:
+      tags: [Cluster]
+      summary: Cluster summary
+      description: Returns current snapshot epoch, sequence, readiness state, and entity/edge/flow/agent counts.
+      responses:
+        "200":
+          description: Cluster summary.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClusterSummary"
+              example:
+                epoch: epoch-1
+                sequence: 42
+                ready: true
+                counts:
+                  entities: 9
+                  nodes: 2
+                  namespaces: 2
+                  workloads: 2
+                  pods: 2
+                  services: 1
+                  edges: 4
+                  flows: 2
+                  agents: 2
+        "503":
+          $ref: "#/components/responses/SnapshotCapacity"
+
+
+  /api/v1/nodes:
+    get:
+      tags: [Inventory]
+      summary: List Node entities
+      description: Returns a paginated list of entities where `kind` is `Node` (case-insensitive), with optional filters.
+      parameters:
+        - $ref: "#/components/parameters/NamespaceFilter"
+        - $ref: "#/components/parameters/WorkloadFilter"
+        - $ref: "#/components/parameters/NodeFilter"
+        - $ref: "#/components/parameters/TypeFilter"
+        - $ref: "#/components/parameters/OffsetParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: Paginated list of Node entities.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EntityListResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "503":
+          $ref: "#/components/responses/SnapshotCapacity"
+
+
+  /api/v1/namespaces:
+    get:
+      tags: [Inventory]
+      summary: List Namespace entities
+      description: Returns a paginated list of entities where `kind` is `Namespace` (case-insensitive), with optional filters.
+      parameters:
+        - $ref: "#/components/parameters/NamespaceFilter"
+        - $ref: "#/components/parameters/WorkloadFilter"
+        - $ref: "#/components/parameters/NodeFilter"
+        - $ref: "#/components/parameters/TypeFilter"
+        - $ref: "#/components/parameters/OffsetParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: Paginated list of Namespace entities.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EntityListResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "503":
+          $ref: "#/components/responses/SnapshotCapacity"
+
+
+  /api/v1/workloads:
+    get:
+      tags: [Inventory]
+      summary: List Workload entities
+      description: |
+        Returns a paginated list of workload entities (`Deployment`, `ReplicaSet`, `StatefulSet`, `DaemonSet`,
+        `Job`, `CronJob`, `ReplicationController`, or `Workload`, case-insensitive), with optional filters.
+      parameters:
+        - $ref: "#/components/parameters/NamespaceFilter"
+        - $ref: "#/components/parameters/WorkloadFilter"
+        - $ref: "#/components/parameters/NodeFilter"
+        - $ref: "#/components/parameters/TypeFilter"
+        - $ref: "#/components/parameters/OffsetParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: Paginated list of workload entities.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EntityListResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "503":
+          $ref: "#/components/responses/SnapshotCapacity"
+
+
+  /api/v1/pods:
+    get:
+      tags: [Inventory]
+      summary: List Pod entities
+      description: Returns a paginated list of entities where `kind` is `Pod` (case-insensitive), with optional filters.
+      parameters:
+        - $ref: "#/components/parameters/NamespaceFilter"
+        - $ref: "#/components/parameters/WorkloadFilter"
+        - $ref: "#/components/parameters/NodeFilter"
+        - $ref: "#/components/parameters/TypeFilter"
+        - $ref: "#/components/parameters/OffsetParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: Paginated list of Pod entities.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EntityListResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "503":
+          $ref: "#/components/responses/SnapshotCapacity"
+
+
+  /api/v1/services:
+    get:
+      tags: [Inventory]
+      summary: List Service entities
+      description: Returns a paginated list of entities where `kind` is `Service` (case-insensitive), with optional filters.
+      parameters:
+        - $ref: "#/components/parameters/NamespaceFilter"
+        - $ref: "#/components/parameters/WorkloadFilter"
+        - $ref: "#/components/parameters/NodeFilter"
+        - $ref: "#/components/parameters/TypeFilter"
+        - $ref: "#/components/parameters/OffsetParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: Paginated list of Service entities.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EntityListResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "503":
+          $ref: "#/components/responses/SnapshotCapacity"
+
+
+  /api/v1/topology:
+    get:
+      tags: [Topology]
+      summary: Get filtered topology snapshot
+      description: |
+        Returns the full or filtered `Snapshot` containing entities, edges, flows, and agents.
+        When entity filters (`namespace`, `workload`, `node`, `type`) are provided, edges are pruned so no
+        dangling edges remain, flows are filtered to matching endpoints (or matching `node`), and agents are
+        filtered by `node` when specified. `offset` and `limit` are validated if provided but not applied to the snapshot.
+      parameters:
+        - $ref: "#/components/parameters/NamespaceFilter"
+        - $ref: "#/components/parameters/WorkloadFilter"
+        - $ref: "#/components/parameters/NodeFilter"
+        - $ref: "#/components/parameters/TypeFilter"
+        - $ref: "#/components/parameters/OffsetParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: Topology snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Snapshot"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "503":
+          $ref: "#/components/responses/SnapshotCapacity"
+
+
+  /api/v1/flows:
+    get:
+      tags: [Topology]
+      summary: List aggregated network flows
+      description: |
+        Returns a paginated list of aggregated flows (`Aggregate`).
+        `node` matches `flow.node`. `type` matches `level`, `flow.protocol`, or `flow.direction` (case-insensitive).
+        `namespace` and `workload` match either the `from` or `to` resolved entity in the current snapshot.
+      parameters:
+        - $ref: "#/components/parameters/NamespaceFilter"
+        - $ref: "#/components/parameters/WorkloadFilter"
+        - $ref: "#/components/parameters/NodeFilter"
+        - $ref: "#/components/parameters/TypeFilter"
+        - $ref: "#/components/parameters/OffsetParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: Paginated list of aggregated flows.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AggregateListResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "503":
+          $ref: "#/components/responses/SnapshotCapacity"
+
+
+  /api/v1/agents:
+    get:
+      tags: [Topology]
+      summary: List reporting node agents
+      description: Returns a paginated list of reporting Agent records, optionally filtered by node. Namespace, workload and type are validated but not applied.
+      parameters:
+        - $ref: "#/components/parameters/NamespaceFilter"
+        - $ref: "#/components/parameters/WorkloadFilter"
+        - $ref: "#/components/parameters/NodeFilter"
+        - $ref: "#/components/parameters/TypeFilter"
+        - $ref: "#/components/parameters/OffsetParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: Paginated list of agents.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentListResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "503":
+          $ref: "#/components/responses/SnapshotCapacity"
+
+
+  /api/v1/capabilities:
+    get:
+      tags: [Cluster]
+      summary: Get discovery and agent capabilities
+      description: Returns discovery controller readiness and the list of reporting agents sorted by `id`.
+      responses:
+        "200":
+          description: Discovery and agent capability state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CapabilitiesResponse"
+              example:
+                ready: true
+                resources:
+                  pods: true
+                  nodes: true
+                agents:
+                  - id: agent-1
+                    node: worker-1
+                    session: sess-1
+                    capability: ebpf
+                    lost: 0
+                    sequence: 15
+                    last_seen: "2026-01-01T00:00:00Z"
+        "503":
+          $ref: "#/components/responses/SnapshotCapacity"
+
+
+  /api/v1/assets/manifest:
+    get:
+      tags: [Cluster]
+      summary: Get embedded asset manifest
+      description: Returns the embedded `assets/manifest.json` array (or `{}` if no manifest bytes are configured).
+      responses:
+        "200":
+          description: Asset manifest JSON payload.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: array
+                    items:
+                      $ref: "#/components/schemas/AssetManifestEntry"
+                  - type: object
+                    additionalProperties: true
+              example:
+                - id: application
+                  file: application.glb
+                  sheet: 01 Buildings
+                  bounds_m: [7.97, 5.685, 6.08]
+                  base_triangles: 1332
+                  pivot: bottom-center
+                  exported_nodes: 112
+                  bytes: 175352
+                  exported_triangles: 1332
+
+  /api/v1/stream:
+    get:
+      tags: [Stream]
+      summary: WebSocket state stream
+      description: |
+        Upgrades the HTTP connection to a WebSocket (`101 Switching Protocols`) streaming an initial `Snapshot`
+        (or incremental `Delta` batches when resuming with a valid `epoch` and `after` cursor), followed by
+        periodic delta batches, sequence/epoch resync snapshots, and WebSocket Ping/Pong heartbeats.
+        See `docs/stream.md` for full protocol and slow-consumer semantics.
+      parameters:
+        - name: epoch
+          in: query
+          required: false
+          description: Epoch identifier from a prior Snapshot or Delta for reconnect resume; trimmed value must not exceed 128 bytes.
+          schema:
+            type: string
+        - name: after
+          in: query
+          required: false
+          description: Last processed `sequence` number (unsigned 64-bit integer) within `epoch`.
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 18446744073709551615
+      responses:
+        "101":
+          description: Switching Protocols — WebSocket connection established (`WSMessage` JSON frames).
+        "400":
+          description: Invalid epoch or after cursor (JSON error), or malformed WebSocket upgrade request (plain text).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error: invalid after cursor
+            text/plain:
+              schema:
+                type: string
+        "403":
+          description: Cross-origin `Origin` header rejected by same-origin check.
+        "503":
+          description: Maximum concurrent WebSocket subscriber cap reached (`64` by default).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error: too many stream subscribers
+
+components:
+  parameters:
+    NamespaceFilter:
+      name: namespace
+      in: query
+      required: false
+      description: Filter by exact Kubernetes namespace name; trimmed value must not exceed 1024 bytes.
+      schema:
+        type: string
+    WorkloadFilter:
+      name: workload
+      in: query
+      required: false
+      description: Filter by exact UID/name or case-insensitive Kind/Name, through at most 32 owner-chain entries. Trimmed value must not exceed 1024 bytes.
+      schema:
+        type: string
+    NodeFilter:
+      name: node
+      in: query
+      required: false
+      description: Filter by exact node name; trimmed value must not exceed 1024 bytes.
+      schema:
+        type: string
+    TypeFilter:
+      name: type
+      in: query
+      required: false
+      description: Filter by entity kind/resource_kind or flow level/protocol/direction (case-insensitive). Trimmed value must not exceed 1024 bytes.
+      schema:
+        type: string
+    OffsetParam:
+      name: offset
+      in: query
+      required: false
+      description: Zero-based pagination offset (must be >= 0).
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+    LimitParam:
+      name: limit
+      in: query
+      required: false
+      description: Maximum number of items to return (0 defaults to 100; values > 1000 are clamped to 1000).
+      schema:
+        type: integer
+        minimum: 0
+        default: 100
+
+  responses:
+    SnapshotCapacity:
+      description: Shared snapshot work capacity exhausted; retry later.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error: snapshot capacity exceeded
+    BadRequest:
+      description: Invalid query parameter (including oversized filters or negative/non-numeric pagination).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error: invalid offset "-1"
+
+  schemas:
+    StatusResponse:
+      type: object
+      required: [status, ready]
+      properties:
+        status:
+          type: string
+          example: ok
+        ready:
+          type: boolean
+        resources:
+          type: object
+          additionalProperties:
+            type: boolean
+
+    ClusterCounts:
+      type: object
+      required:
+        - entities
+        - nodes
+        - namespaces
+        - workloads
+        - pods
+        - services
+        - edges
+        - flows
+        - agents
+      properties:
+        entities:
+          type: integer
+        nodes:
+          type: integer
+        namespaces:
+          type: integer
+        workloads:
+          type: integer
+        pods:
+          type: integer
+        services:
+          type: integer
+        edges:
+          type: integer
+        flows:
+          type: integer
+        agents:
+          type: integer
+
+    ClusterSummary:
+      type: object
+      required: [epoch, sequence, ready, counts]
+      properties:
+        epoch:
+          type: string
+        sequence:
+          type: integer
+          minimum: 0
+          maximum: 18446744073709551615
+        ready:
+          type: boolean
+        counts:
+          $ref: "#/components/schemas/ClusterCounts"
+
+    CapabilitiesResponse:
+      type: object
+      required: [ready, resources, agents]
+      properties:
+        ready:
+          type: boolean
+        resources:
+          type: object
+          additionalProperties:
+            type: boolean
+        agents:
+          type: array
+          items:
+            $ref: "#/components/schemas/Agent"
+
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+
+    EntityListResponse:
+      type: object
+      required: [items, total, offset, limit]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Entity"
+        total:
+          type: integer
+        offset:
+          type: integer
+        limit:
+          type: integer
+
+    AggregateListResponse:
+      type: object
+      required: [items, total, offset, limit]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Aggregate"
+        total:
+          type: integer
+        offset:
+          type: integer
+        limit:
+          type: integer
+
+    AgentListResponse:
+      type: object
+      required: [items, total, offset, limit]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Agent"
+        total:
+          type: integer
+        offset:
+          type: integer
+        limit:
+          type: integer
+
+    Entity:
+      type: object
+      required: [uid, kind, name, host_network, terminating, created]
+      properties:
+        uid:
+          type: string
+        kind:
+          type: string
+        resource_kind:
+          type: string
+        name:
+          type: string
+        namespace:
+          type: string
+        node_name:
+          type: string
+        owner_uid:
+          type: string
+        phase:
+          type: string
+        service_name:
+          type: string
+        service_type:
+          type: string
+        external_name:
+          type: string
+        ips:
+          type: array
+          items:
+            type: string
+        backends:
+          type: array
+          items:
+            type: string
+        containers:
+          type: array
+          items:
+            $ref: "#/components/schemas/Container"
+        endpoints:
+          type: array
+          items:
+            $ref: "#/components/schemas/Endpoint"
+        ports:
+          type: array
+          items:
+            $ref: "#/components/schemas/Port"
+        ready:
+          type: boolean
+          nullable: true
+        replicas:
+          type: integer
+          format: int32
+          nullable: true
+        desired:
+          type: integer
+          format: int32
+          nullable: true
+        updated:
+          type: integer
+          format: int32
+          nullable: true
+        host_network:
+          type: boolean
+        terminating:
+          type: boolean
+        created:
+          type: string
+          format: date-time
+        asset:
+          allOf:
+            - $ref: "#/components/schemas/Asset"
+          nullable: true
+
+    Container:
+      type: object
+      required: [name, image, id, state, restarts, ready, cgroup_id]
+      properties:
+        name:
+          type: string
+        image:
+          type: string
+        id:
+          type: string
+        state:
+          type: string
+        restarts:
+          type: integer
+          format: int32
+        ready:
+          type: boolean
+        cgroup_id:
+          type: integer
+          minimum: 0
+          maximum: 18446744073709551615
+
+    Endpoint:
+      type: object
+      required: [ip]
+      properties:
+        ip:
+          type: string
+        target_uid:
+          type: string
+        node_name:
+          type: string
+        ready:
+          type: boolean
+          nullable: true
+
+    Port:
+      type: object
+      required: [protocol, port]
+      properties:
+        protocol:
+          type: string
+        port:
+          type: integer
+          format: int32
+        node_port:
+          type: integer
+          format: int32
+
+    Asset:
+      type: object
+      required:
+        - asset_id
+        - category
+        - matched_rule
+        - evidence
+        - classification_source
+        - confidence
+      properties:
+        asset_id:
+          type: string
+        category:
+          type: string
+        matched_rule:
+          type: string
+        evidence:
+          type: string
+        classification_source:
+          type: string
+        confidence:
+          type: number
+          format: double
+
+    Edge:
+      type: object
+      required: [id, from, to, type, origin, evidence, confidence]
+      properties:
+        id:
+          type: string
+        from:
+          type: string
+        to:
+          type: string
+        type:
+          type: string
+        origin:
+          type: string
+        evidence:
+          type: string
+        confidence:
+          type: number
+          format: double
+
+    Flow:
+      type: object
+      required:
+        - src_ip
+        - dst_ip
+        - protocol
+        - direction
+        - node
+        - src_port
+        - dst_port
+        - bytes
+        - packets
+        - observed
+      properties:
+        src_ip:
+          type: string
+        dst_ip:
+          type: string
+        protocol:
+          type: string
+        direction:
+          type: string
+        node:
+          type: string
+        backend_ip:
+          type: string
+        src_port:
+          type: integer
+          minimum: 0
+          maximum: 4294967295
+        dst_port:
+          type: integer
+          minimum: 0
+          maximum: 4294967295
+        backend_port:
+          type: integer
+          minimum: 0
+          maximum: 4294967295
+        bytes:
+          type: integer
+          minimum: 0
+          maximum: 18446744073709551615
+        packets:
+          type: integer
+          minimum: 0
+          maximum: 18446744073709551615
+        cgroup_id:
+          type: integer
+          minimum: 0
+          maximum: 18446744073709551615
+        observed:
+          type: string
+          format: date-time
+
+    Aggregate:
+      type: object
+      required: [key, level, from, to, evidence, confidence, flow]
+      properties:
+        key:
+          type: string
+        level:
+          type: string
+        from:
+          type: string
+        to:
+          type: string
+        evidence:
+          type: string
+        confidence:
+          type: number
+          format: double
+        flow:
+          $ref: "#/components/schemas/Flow"
+
+    Agent:
+      type: object
+      required: [id, node, session, capability, lost, sequence, last_seen]
+      properties:
+        id:
+          type: string
+        node:
+          type: string
+        session:
+          type: string
+        capability:
+          type: string
+        lost:
+          type: integer
+          minimum: 0
+          maximum: 18446744073709551615
+        sequence:
+          type: integer
+          minimum: 0
+          maximum: 18446744073709551615
+        last_seen:
+          type: string
+          format: date-time
+
+    Event:
+      type: object
+      required: [id, uid, type, source, observed, sequence]
+      properties:
+        id:
+          type: string
+        uid:
+          type: string
+        type:
+          type: string
+        source:
+          type: string
+        previous:
+          type: string
+        current:
+          type: string
+        observed:
+          type: string
+          format: date-time
+        sequence:
+          type: integer
+          minimum: 0
+          maximum: 18446744073709551615
+
+    Snapshot:
+      type: object
+      required: [epoch, sequence, entities, edges, flows, agents]
+      properties:
+        epoch:
+          type: string
+        sequence:
+          type: integer
+          minimum: 0
+          maximum: 18446744073709551615
+        entities:
+          type: array
+          items:
+            $ref: "#/components/schemas/Entity"
+        edges:
+          type: array
+          items:
+            $ref: "#/components/schemas/Edge"
+        flows:
+          type: array
+          items:
+            $ref: "#/components/schemas/Aggregate"
+        agents:
+          type: array
+          items:
+            $ref: "#/components/schemas/Agent"
+
+    Delta:
+      type: object
+      required: [epoch, type, id, sequence]
+      properties:
+        epoch:
+          type: string
+        type:
+          type: string
+          description: Delta operation type (e.g., `entity_upsert`, `entity_remove`, `edge_upsert`, `edge_remove`, `flow_upsert`, `flow_remove`, `agent_upsert`, `agent_remove`, `lifecycle`).
+        id:
+          type: string
+        sequence:
+          type: integer
+          minimum: 0
+          maximum: 18446744073709551615
+        entity:
+          allOf:
+            - $ref: "#/components/schemas/Entity"
+          nullable: true
+        edge:
+          allOf:
+            - $ref: "#/components/schemas/Edge"
+          nullable: true
+        flow:
+          allOf:
+            - $ref: "#/components/schemas/Aggregate"
+          nullable: true
+        agent:
+          allOf:
+            - $ref: "#/components/schemas/Agent"
+          nullable: true
+        event:
+          allOf:
+            - $ref: "#/components/schemas/Event"
+          nullable: true
+
+    WSMessage:
+      type: object
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [snapshot, deltas]
+        snapshot:
+          allOf:
+            - $ref: "#/components/schemas/Snapshot"
+          nullable: true
+        deltas:
+          type: array
+          items:
+            $ref: "#/components/schemas/Delta"
+
+    AssetManifestEntry:
+      type: object
+      required:
+        - id
+        - file
+        - sheet
+        - bounds_m
+        - base_triangles
+        - pivot
+        - exported_nodes
+        - bytes
+        - exported_triangles
+      properties:
+        id:
+          type: string
+        file:
+          type: string
+        sheet:
+          type: string
+        bounds_m:
+          type: array
+          items:
+            type: number
+        base_triangles:
+          type: integer
+        pivot:
+          type: string
+        exported_nodes:
+          type: integer
+        bytes:
+          type: integer
+        exported_triangles:
+          type: integer
