@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -30,6 +31,17 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 )
+
+const (
+	pipelineTimeout             = 10 * time.Second
+	pipelineResponseLimit int64 = 16 << 20
+	pipelineDeltaLimit          = 4096
+)
+
+type pipelineCursor struct {
+	epoch    string
+	sequence uint64
+}
 
 type wsEnvelope struct {
 	Type     string          `json:"type"`
@@ -69,7 +81,9 @@ func startBufconnIngest(t *testing.T, srv *ingest.Server) (v1.TelemetryClient, f
 	gs := grpc.NewServer()
 	v1.RegisterTelemetryServer(gs, srv)
 
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		_ = gs.Serve(lis)
 	}()
 
@@ -83,6 +97,7 @@ func startBufconnIngest(t *testing.T, srv *ingest.Server) (v1.TelemetryClient, f
 	if err != nil {
 		gs.Stop()
 		_ = lis.Close()
+		<-done
 		t.Fatalf("grpc.NewClient: %v", err)
 	}
 
@@ -90,6 +105,7 @@ func startBufconnIngest(t *testing.T, srv *ingest.Server) (v1.TelemetryClient, f
 		_ = conn.Close()
 		gs.Stop()
 		_ = lis.Close()
+		<-done
 	}
 }
 
@@ -165,7 +181,8 @@ func makeNamespaceEntity(uid, name string, now time.Time) model.Entity {
 func makeDeploymentEntity(uid, name, ns, rv string, count int32, now time.Time) model.Entity {
 	return model.Entity{
 		UID:             uid,
-		Kind:            "Deployment",
+		Kind:            "Workload",
+		ResourceKind:    "Deployment",
 		Name:            name,
 		Namespace:       ns,
 		ResourceVersion: rv,
@@ -179,7 +196,8 @@ func makeDeploymentEntity(uid, name, ns, rv string, count int32, now time.Time) 
 func makeReplicaSetEntity(uid, name, ns, ownerUID string, count int32, now time.Time) model.Entity {
 	return model.Entity{
 		UID:             uid,
-		Kind:            "ReplicaSet",
+		Kind:            "Workload",
+		ResourceKind:    "ReplicaSet",
 		Name:            name,
 		Namespace:       ns,
 		OwnerUID:        ownerUID,
@@ -321,13 +339,16 @@ func dialWS(t *testing.T, baseURL, query string) *websocket.Conn {
 	if query != "" {
 		wsURL += "?" + query
 	}
-	conn, resp, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	ctx, cancel := context.WithTimeout(t.Context(), pipelineTimeout)
+	defer cancel()
+	conn, resp, err := websocket.DefaultDialer.DialContext(ctx, wsURL, nil)
 	if err != nil {
 		if resp != nil {
 			_ = resp.Body.Close()
 		}
 		t.Fatalf("websocket.Dial(%s): %v", wsURL, err)
 	}
+	conn.SetReadLimit(pipelineResponseLimit)
 	return conn
 }
 
@@ -345,7 +366,12 @@ func readWSMessage(t *testing.T, conn *websocket.Conn, timeout time.Duration) ws
 
 func getJSON[T any](t *testing.T, url string) T {
 	t.Helper()
-	resp, err := http.Get(url)
+	client := &http.Client{Timeout: pipelineTimeout}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatalf("build GET %s: %v", url, err)
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatalf("GET %s: %v", url, err)
 	}
@@ -353,14 +379,21 @@ func getJSON[T any](t *testing.T, url string) T {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET %s: status %d", url, resp.StatusCode)
 	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, pipelineResponseLimit+1))
+	if err != nil {
+		t.Fatalf("read %s: %v", url, err)
+	}
+	if int64(len(body)) > pipelineResponseLimit {
+		t.Fatalf("response exceeds test capacity: %s", url)
+	}
 	var out T
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+	if err := json.Unmarshal(body, &out); err != nil {
 		t.Fatalf("decode %s: %v", url, err)
 	}
 	return out
 }
 
-func waitForDeltas(t *testing.T, conn *websocket.Conn, timeout time.Duration, pred func([]model.Delta) bool) []model.Delta {
+func waitForDeltas(t *testing.T, conn *websocket.Conn, cursor *pipelineCursor, timeout time.Duration, pred func([]model.Delta) bool) []model.Delta {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	var collected []model.Delta
@@ -372,8 +405,17 @@ func waitForDeltas(t *testing.T, conn *websocket.Conn, timeout time.Duration, pr
 		if err := conn.ReadJSON(&msg); err != nil {
 			t.Fatalf("timed out waiting for expected WS deltas (%v); collected %d deltas: %+v", err, len(collected), collected)
 		}
-		if msg.Type != "deltas" {
-			continue
+		if msg.Type != "deltas" || len(msg.Deltas) == 0 {
+			t.Fatalf("expected nonempty deltas without resync, got type=%q", msg.Type)
+		}
+		if len(msg.Deltas) > pipelineDeltaLimit-len(collected) {
+			t.Fatal("delta collection exceeds test capacity")
+		}
+		for _, d := range msg.Deltas {
+			if d.Epoch != cursor.epoch || d.Sequence != cursor.sequence+1 {
+				t.Fatalf("unexpected delta epoch/sequence: got %s/%d, want %s/%d", d.Epoch, d.Sequence, cursor.epoch, cursor.sequence+1)
+			}
+			cursor.sequence = d.Sequence
 		}
 		collected = append(collected, msg.Deltas...)
 		if pred(collected) {
@@ -386,7 +428,7 @@ func waitForDeltas(t *testing.T, conn *websocket.Conn, timeout time.Duration, pr
 
 func assertUnauthenticatedAgent(t *testing.T, client v1.TelemetryClient, now time.Time) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 
 	ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", "bearer agent-pod-1|wrong-sa"))
@@ -427,7 +469,7 @@ func sendBatchAndExpectAck(t *testing.T, stream v1.Telemetry_StreamFlowsClient, 
 		t.Fatalf("Send %s: %v", label, err)
 	}
 	ack, err := stream.Recv()
-	if err != nil || ack.Sequence != batch.Sequence {
+	if err != nil || ack == nil || ack.Sequence != batch.Sequence {
 		t.Fatalf("Recv ack %s: ack=%+v err=%v", label, ack, err)
 	}
 }
@@ -527,7 +569,11 @@ func assertObservedTopologyEdge(t *testing.T, baseURL string) {
 func assertAgentState(t *testing.T, baseURL string) {
 	t.Helper()
 	agentsResp := getJSON[httpapi.ListResponse[model.Agent]](t, baseURL+"/api/v1/agents")
-	if agentsResp.Total != 1 || agentsResp.Items[0].Sequence != 2 || agentsResp.Items[0].Capability != "ebpf+conntrack" {
+	if agentsResp.Total != 1 || len(agentsResp.Items) != 1 {
+		t.Fatalf("unexpected agent count: total=%d items=%d", agentsResp.Total, len(agentsResp.Items))
+	}
+	agent := agentsResp.Items[0]
+	if agent.ID != "agent-pod-1" || agent.Node != "node-1" || agent.Sequence != 2 || agent.Capability != "ebpf+conntrack" || agent.Lost != 1 {
 		t.Fatalf("unexpected agent state after heartbeat: %+v", agentsResp.Items)
 	}
 }
@@ -558,7 +604,7 @@ func hasRolloutAndEdgeDeltas(deltas []model.Delta) bool {
 		hasReplicas = hasReplicas || isLifecycleEvent(d, "workload.replicas_changed", "dep-web")
 		hasRollout = hasRollout || isLifecycleEvent(d, "workload.rollout_progress", "dep-web")
 		hasPodRunning = hasPodRunning || isLifecycleEvent(d, "pod.running", "pod-web-2")
-		if d.Type == "edge_upsert" && d.Edge != nil && d.Edge.From == "pod-web-2" {
+		if d.Type == "edge_upsert" && d.Edge != nil && d.Edge.Type == "SCHEDULED_ON" && d.Edge.From == "pod-web-2" && d.Edge.To == "node-2" {
 			hasEdgeUpsert = true
 		}
 		if d.Type == "edge_remove" && d.ID == "SELECTS:svc-api->pod-api-1" {
@@ -607,6 +653,9 @@ func verifyUIDAndIPReuse(t *testing.T, store *state.Store, stream v1.Telemetry_S
 	reusedFlows := getJSON[httpapi.ListResponse[model.Aggregate]](t, baseURL+"/api/v1/flows")
 	for _, f := range reusedFlows.Items {
 		if f.Level == "pod" && f.From == "pod-web-reused" && f.To == "pod-api-1" {
+			if f.Flow.Bytes != 512 || f.Flow.Packets != 4 {
+				t.Fatalf("unexpected totals for reused pod flow: %+v", f)
+			}
 			return reuseTime
 		}
 	}
@@ -621,7 +670,7 @@ func hasPruneDeltas(deltas []model.Delta) bool {
 		case "flow_remove":
 			hasFlowRemove = true
 		case "edge_remove":
-			if d.Edge != nil && d.Edge.Type == "OBSERVED_NETWORK_FLOW" {
+			if d.Edge != nil && d.Edge.Type == "OBSERVED_NETWORK_FLOW" && d.Edge.From == "pod-web-reused" && d.Edge.To == "pod-api-1" {
 				hasObservedEdgeRemove = true
 			}
 		case "agent_remove":
@@ -633,10 +682,17 @@ func hasPruneDeltas(deltas []model.Delta) bool {
 	return hasFlowRemove && hasObservedEdgeRemove && hasAgentRemove
 }
 
-func verifyTTLExpiry(t *testing.T, store *state.Store, ws *websocket.Conn, baseURL string, pruneAt time.Time) {
+func verifyTTLExpiry(t *testing.T, store *state.Store, ws *websocket.Conn, cursor *pipelineCursor, baseURL string, pruneAt time.Time) {
 	t.Helper()
+	before := store.Snapshot().Sequence
 	store.Prune(pruneAt)
-	waitForDeltas(t, ws, 2*time.Second, hasPruneDeltas)
+	waitForDeltas(t, ws, cursor, 2*time.Second, func(deltas []model.Delta) bool {
+		first := 0
+		for first < len(deltas) && deltas[first].Sequence <= before {
+			first++
+		}
+		return hasPruneDeltas(deltas[first:])
+	})
 
 	afterPruneFlows := getJSON[httpapi.ListResponse[model.Aggregate]](t, baseURL+"/api/v1/flows")
 	if afterPruneFlows.Total != 0 {
@@ -645,6 +701,11 @@ func verifyTTLExpiry(t *testing.T, store *state.Store, ws *websocket.Conn, baseU
 	afterPruneAgents := getJSON[httpapi.ListResponse[model.Agent]](t, baseURL+"/api/v1/agents")
 	if afterPruneAgents.Total != 0 {
 		t.Fatalf("expected 0 agents after TTL prune, got %d", afterPruneAgents.Total)
+	}
+	for _, edge := range getJSON[model.Snapshot](t, baseURL+"/api/v1/topology").Edges {
+		if edge.Type == "OBSERVED_NETWORK_FLOW" {
+			t.Fatalf("observed edge survived TTL prune: %+v", edge)
+		}
 	}
 }
 
@@ -681,7 +742,7 @@ func TestPipelineIntegration(t *testing.T) {
 	assertUnauthenticatedAgent(t, env.grpcClient, now)
 
 	// 2. Send batch with flow, duplicate retry, and heartbeat over bufconn gRPC v1.
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithTimeout(t.Context(), pipelineTimeout)
 	defer cancel()
 	stream := openAgentStream(t, ctx, env.grpcClient, "agent-pod-1|clusterium-agent")
 	sendInitialFlowAndHeartbeat(t, stream, now, flowTime)
@@ -695,14 +756,15 @@ func TestPipelineIntegration(t *testing.T) {
 	ws := dialWS(t, env.httpSrv.URL, "")
 	defer ws.Close()
 	initialEpoch, initialSeq := readInitialSnapshot(t, ws)
+	cursor := &pipelineCursor{epoch: initialEpoch, sequence: initialSeq}
 	applyScaleAndRolloutMutations(env.store, now)
-	waitForDeltas(t, ws, 2*time.Second, hasRolloutAndEdgeDeltas)
+	waitForDeltas(t, ws, cursor, 2*time.Second, hasRolloutAndEdgeDeltas)
 
 	// 5. UID / IP reuse: delete pod-web-1, reuse IP 10.244.1.10 with pod-web-reused, and verify deleted agent UID cannot bind.
 	reuseTime := verifyUIDAndIPReuse(t, env.store, stream, env.httpSrv.URL)
 
 	// 6. TTL expiry: prune past TTL and verify flow_remove, edge_remove, and agent_remove deltas.
-	verifyTTLExpiry(t, env.store, ws, env.httpSrv.URL, reuseTime.Add(10*time.Minute))
+	verifyTTLExpiry(t, env.store, ws, cursor, env.httpSrv.URL, reuseTime.Add(10*time.Minute))
 
 	// 7. Restart fresh epoch gap snapshot: simulate core restart with a new Store and resume with old epoch/seq.
 	verifyRestartFreshEpoch(t, env.statusFn, initialEpoch, initialSeq)
