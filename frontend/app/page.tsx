@@ -224,6 +224,7 @@ function EntityInspector({
         <button type="button" className="reset-btn" onClick={onReset}>Reset</button>
       </div>
       <dl className="detail-grid">
+        {entity.control_plane && <><dt>Role</dt><dd>Control plane</dd></>}
         <dt>UID</dt><dd>{entity.uid}</dd>
         {entity.resource_kind && <><dt>Resource</dt><dd>{entity.resource_kind}</dd></>}
         {entity.namespace && <><dt>Namespace</dt><dd>{entity.namespace}</dd></>}
@@ -313,7 +314,7 @@ function NodeDirectory({ records, onSelect }: { records: Entity[]; onSelect: (ui
       const node = byName.get(name);
       return <section key={name}>
         <button className="node-entry" disabled={!node} onClick={() => node && onSelect(node.uid)}>
-          <strong>{name || "Unscheduled"}</strong>
+          <strong>{name || "Unscheduled"}{node?.control_plane && <small className="role-label">Control plane</small>}</strong>
           {node && <span data-ready={node.ready}>{node.ready ? "Ready" : "Not ready"}</span>}
           <b>{list.length}</b>
         </button>

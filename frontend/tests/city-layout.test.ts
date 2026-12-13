@@ -494,3 +494,17 @@ test("node overview keeps physical placement separate from virtual inventory", (
   const layout = computeCityLayout(visible, [], null, "node", new LayoutMemory());
   assert.deepEqual(layout.islands.map(i=>i.title), ["worker-1"]);
 });
+
+test("node role wins over hostname and replicas use the same model across nodes", () => {
+  assert.equal(resolveAssetId(makeEntity("x", {kind:"Node", name:"plain", control_plane:true})), "control-plane-dome");
+  assert.equal(resolveAssetId(makeEntity("y", {kind:"Node", name:"master", control_plane:false})), "kubelet-depot");
+  const asset = {asset_id:"application", category:"Application", matched_rule:"app", evidence:"", classification_source:"label", confidence:1};
+  const pods = ["one","two"].map(n=>makeEntity(n,{node_name:n,asset}));
+  const result = computeCityLayout(pods, [], null,"node",new LayoutMemory());
+  assert.equal(result.buildings.length,2);
+  for (const b of result.buildings) {
+    assert.equal(b.assetId,"application-urban-small");
+    assert.equal(b.scale,result.buildings[0].scale);
+  }
+  assert.equal(resolveAssetId(makeEntity("special",{asset:{...asset,classification_source:"override"}})), "application");
+});

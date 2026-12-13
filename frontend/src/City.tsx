@@ -1,5 +1,6 @@
 'use client';
 
+import { animateModel, drive, movingPart, type Motion } from './city-motion';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -134,6 +135,7 @@ function createIslandGeometry(xmin: number, xmax: number, zmin: number, zmax: nu
 }
 
 function optimizeGltfTemplate(
+  asset: string,
   root: THREE.Object3D,
   sharedGeos: Set<THREE.BufferGeometry>,
   sharedMats: Set<THREE.Material>,
@@ -157,6 +159,14 @@ function optimizeGltfTemplate(
     sharedMats.add(mat);
     const g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
     g.applyMatrix4(mesh.matrixWorld);
+    const motion = movingPart(asset, mesh.name);
+    if (motion) {
+      const part = new THREE.Mesh(g, mat);
+      part.userData.motion = motion;
+      sharedGeos.add(g);
+      result.add(part);
+      return;
+    }
     const sig = Object.entries(g.attributes)
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([k, v]) => `${k}:${v.itemSize}:${v.normalized}:${v.array.constructor.name}`)
@@ -196,6 +206,7 @@ interface MountedBuilding {
   x: number;
   z: number;
   placement: BuildingPlacement;
+  animate?: Motion;
 }
 
 interface SceneEngine {
@@ -227,6 +238,7 @@ interface SceneEngine {
   ringSelectedMat: THREE.MeshBasicMaterial;
   padSelectedMat: THREE.MeshBasicMaterial;
   padTerminatingMat: THREE.MeshBasicMaterial;
+  cars: Motion[];
   islandSignature: string;
   linkSignature: string;
   bounds: { west: number; east: number; north: number; south: number };
@@ -253,6 +265,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
   const [webglUnavailable, setWebglUnavailable] = useState(false);
   const [assetError, setAssetError] = useState<string | null>(null);
   const [reducedMotion, setReducedMotion] = useState(false);
+  const [paused, setPaused] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
 
   const memoryRef = useRef<LayoutMemory | null>(null);
@@ -275,7 +288,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
   const reducedMotionRef = useRef(reducedMotion);
-  reducedMotionRef.current = reducedMotion;
+  reducedMotionRef.current = reducedMotion || paused;
 
   // Track prefers-reduced-motion.
   useEffect(() => {
@@ -302,7 +315,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
     const padX = mobile ? 6 : 10;
     const topSafe = mobile ? 50 : 52;
     const bottomSafe = mobile ? 44 : 48;
-    const maxLabelW = mobile ? 132 : 196;
+    const maxLabelW = mobile ? 185 : 245;
     const vec = new THREE.Vector3();
     const occupied: Array<{ l: number; r: number; t: number; b: number }> = [];
 
@@ -517,7 +530,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
       if (!pending) {
         pending = loader
           .loadAsync(`/models/${assetId}.glb`)
-          .then((gltf) => optimizeGltfTemplate(gltf.scene, sharedGeos, sharedMats));
+          .then((gltf) => optimizeGltfTemplate(assetId, gltf.scene, sharedGeos, sharedMats));
         templateCache.set(assetId, pending);
       }
       return pending;
@@ -564,6 +577,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
       ringSelectedMat,
       padSelectedMat,
       padTerminatingMat,
+      cars: [],
       islandSignature: '',
       linkSignature: '',
       bounds: { west: -40, east: 40, north: -35, south: 35 },
@@ -702,10 +716,25 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
       engine.requestFrame();
     };
 
+    let elapsed = 0;
+    let lastFrame = 0;
     const tick = (now: number) => {
       rafId = 0;
       if (engine.disposed) return;
 
+      const moving = !reducedMotionRef.current && !document.hidden;
+      const ambient = moving && engine.buildings.size > 0;
+      if (ambient && !engine.needsRender && now - lastFrame < 32) {
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
+      if (ambient) elapsed += Math.min(0.1, (now - lastFrame) / 1000);
+      lastFrame = now;
+      for (const car of engine.cars) car(elapsed);
+      for (const building of engine.buildings.values()) {
+        if (building.placement.entity.terminating) continue;
+        building.animate?.(elapsed);
+      }
       controls.enableDamping = !reducedMotionRef.current;
       const dampingMoved = runControlsUpdate();
 
@@ -721,7 +750,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
       projectOverlayLabels();
       engine.needsRender = false;
 
-      if ((dampingMoved || (hasSelection && !reducedMotionRef.current)) && !rafId && !engine.disposed) {
+      if ((dampingMoved || ambient) && !rafId && !engine.disposed) {
         rafId = window.requestAnimationFrame(tick);
       }
     };
@@ -761,6 +790,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
 
+    document.addEventListener('visibilitychange', engine.requestFrame);
     const ro = new ResizeObserver(resize);
     ro.observe(host);
     engineRef.current = engine;
@@ -770,6 +800,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
       engine.disposed = true;
       engineRef.current = null;
       if (rafId) window.cancelAnimationFrame(rafId);
+      document.removeEventListener('visibilitychange', engine.requestFrame);
       ro.disconnect();
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
@@ -800,7 +831,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
   // Wake render when reducedMotion changes.
   useEffect(() => {
     engineRef.current?.requestFrame();
-  }, [reducedMotion]);
+  }, [reducedMotion, paused]);
 
   // Reconcile islands, town roads/trees, buildings, and observed/inferred/declared links on telemetry updates.
   useEffect(() => {
@@ -841,6 +872,21 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
       disposeObjectTree(engine.propsGroup, engine.sharedGeos, engine.sharedMats);
       engine.islandsGroup.clear();
       engine.propsGroup.clear();
+      engine.cars = [];
+      const routes = engine.cars;
+      const streets = layout.islands.flatMap(i => i.streets).slice(0, 24);
+      streets.forEach((street, i) => {
+        if (street.xMax - street.xMin < 6) return;
+        engine.loadTemplate(i % 2 ? 'vehicle-car' : 'vehicle-van').then(template => {
+          if (engine.disposed || routes !== engine.cars) return;
+          const car = template.clone(true);
+          car.scale.setScalar(0.70);
+          car.position.y = ROAD_Y + 0.02;
+          engine.propsGroup.add(car);
+          routes.push(drive(car, street, i * 9.3));
+          engine.requestFrame();
+        }).catch(() => { if (!engine.disposed) setAssetError('Vehicle model unavailable'); });
+      });
 
       const addBox = (
         parent: THREE.Group,
@@ -1053,10 +1099,23 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
           instance.scale.setScalar(b.scale);
           instance.rotation.y = b.z < b.streetZ ? 0 : Math.PI;
           root.add(instance);
+          mounted.animate = animateModel(instance);
           root.updateMatrixWorld(true);
           const sz = new THREE.Box3().setFromObject(instance).getSize(new THREE.Vector3());
           if (Number.isFinite(sz.y) && sz.y > 0.2) {
             mounted.height = sz.y;
+            if (b.entity.control_plane) {
+              const beacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.74), new THREE.MeshBasicMaterial({color: 0xffcb61}));
+              const halo = new THREE.Mesh(new THREE.RingGeometry(1.15, 1.32, 32), new THREE.MeshBasicMaterial({color: 0xffdd89, side: THREE.DoubleSide}));
+              halo.rotation.x = -Math.PI / 2;
+              halo.position.y = sz.y + 0.55;
+              root.add(beacon, halo);
+              mounted.animate = t => {
+                beacon.rotation.y = t * 1.7;
+                beacon.position.y = sz.y + 2 + Math.sin(t * 2.6) * 0.48;
+                halo.scale.setScalar(1.25 + 0.25 * Math.sin(t * 2.6));
+              };
+            }
           }
           // Rebuild link anchors if this building height changed significantly.
           engine.linkSignature = '';
@@ -1322,7 +1381,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
               top: 0,
               visibility: 'hidden',
               willChange: 'transform',
-              maxWidth: isMobile ? 132 : 196,
+              maxWidth: isMobile ? 185 : 245,
               overflow: 'hidden',
               textOverflow: 'ellipsis',
               padding: isMobile ? '2px 7px' : '3px 9px',
@@ -1338,6 +1397,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
               zIndex: 3,
             }}
           >
+            {isl.buildings.some(b => b.entity.control_plane) && <span style={{color:'#ffcf75'}}>{isMobile ? 'CP · ' : 'Control plane · '}</span>}
             {isl.title}{'  ·  '}
             <span style={{ fontWeight: 500, fontSize: isMobile ? 9 : 10, color: '#88e5cd' }}>
               {groupMode === "node" ? isl.buildings.filter(b => b.entity.kind === "Pod").length + " pods" : isl.buildings.length}
@@ -1428,6 +1488,11 @@ export default function City({ entities, edges, selected, onSelect, filterKey }:
           zIndex: 6,
         }}
       >
+        <button type="button" style={btnStyle} disabled={reducedMotion} aria-pressed={paused}
+          title="Illustrative city motion, independent of network traffic"
+          onClick={() => setPaused(!paused)}>
+          {reducedMotion ? 'Reduced motion' : paused ? 'Play' : 'Pause'}
+        </button>
         <button
           type="button"
           onClick={handleToggleGroupMode}

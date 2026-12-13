@@ -34,6 +34,7 @@ export interface Entity {
   uid: string;
   kind: string;
   resource_kind?: string;
+  control_plane?: boolean;
   name: string;
   namespace?: string;
   node_name?: string;

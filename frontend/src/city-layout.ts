@@ -196,15 +196,25 @@ function entityPriority(entity: Entity, selected: string | null): number {
   return 6;
 }
 
+// One visual family per semantic type, independent of UID and replica order.
+const demoModels = new Map([
+  ['application', 'application-urban-small'],
+  ['ingress-controller', 'ingress-dispatch-center'],
+  ['object-storage', 'object-storage-animated'],
+  ['control-plane', 'control-plane-civic'],
+]);
+
 export function resolveAssetId(entity: Entity): string {
   const candidate = entity.asset?.asset_id?.trim();
   if (candidate && ALLOWLISTED_ASSET_IDS.has(candidate)) {
-    return candidate;
+    const source = entity.asset?.classification_source;
+    if (source === 'override' || source === 'asset_hint') return candidate;
+    return demoModels.get(candidate) ?? candidate;
   }
   const k = normalizeKind(entity);
   const name = entity.name.toLowerCase();
   if (k === 'node') {
-    return name.includes('control-plane') || name.includes('master')
+    return (entity.control_plane ?? (name.includes('control-plane') || name.includes('master')))
       ? 'control-plane-dome'
       : 'kubelet-depot';
   }
@@ -220,7 +230,8 @@ export function resolveAssetId(entity: Entity): string {
 }
 
 function buildingScale(kindNorm: string, assetId: string): number {
-  if (assetId === 'control-plane-dome' || assetId === 'control-plane-civic' || assetId === 'control-plane') {
+  if (assetId === 'control-plane-dome') return 0.86;
+  if (assetId === 'control-plane-civic' || assetId === 'control-plane') {
     return 0.72;
   }
   if (kindNorm === 'node') return 0.88;

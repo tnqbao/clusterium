@@ -900,3 +900,5 @@ select:focus-visible {
   .counts { justify-content:space-between; gap: 5px; }
   .inspector { padding: 16px; }
 }
+
+.role-label { display: block; color: #ffd184; font-size: 11px; font-weight: 500; text-align: left; }
