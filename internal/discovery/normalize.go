@@ -71,6 +71,8 @@ func Normalize(u *unstructured.Unstructured) (model.Entity, error) {
 		normalizeGateway(u, &entity)
 	case "HTTPRoute", "GRPCRoute", "TCPRoute", "TLSRoute", "UDPRoute":
 		normalizeGatewayRoute(u, &entity)
+	default:
+		return model.Entity{}, errors.New("discovery: object kind is not allowlisted")
 	}
 
 	return entity, nil

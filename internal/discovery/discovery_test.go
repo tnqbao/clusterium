@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -333,7 +334,11 @@ func TestEngine_FakeWatchSyncAddUpdateDeleteAndScrub(t *testing.T) {
 			"metadata":   map[string]any{"uid": "ns-other", "name": "kube-system"},
 		},
 	}
-	eng.handleUpsert(otherNS)
+	projectedNS, err := projectEntity(otherNS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng.handleUpsert(projectedNS)
 	mu.Lock()
 	_, gotOtherNS := upserts["ns-other"]
 	mu.Unlock()
@@ -379,7 +384,7 @@ func TestEngine_FakeWatchSyncAddUpdateDeleteAndScrub(t *testing.T) {
 		return ok && e.Phase == "Pending" && e.AssetHint == "redis"
 	})
 
-	// Verify scrubUnstructured stripped sensitive fields from cached object.
+	// Verify the actual informer cache stores only the DTO and key metadata.
 	eng.mu.RLock()
 	podInf := eng.informers["pods"]
 	eng.mu.RUnlock()
@@ -387,15 +392,20 @@ func TestEngine_FakeWatchSyncAddUpdateDeleteAndScrub(t *testing.T) {
 	if err != nil || !exists {
 		t.Fatalf("expected pod in informer cache, exists=%v err=%v", exists, err)
 	}
-	cachedU := cachedObj.(*unstructured.Unstructured)
-	if len(cachedU.GetManagedFields()) != 0 {
-		t.Fatal("expected managedFields to be stripped")
+	cached, ok := cachedObj.(*cachedEntity)
+	if !ok {
+		t.Fatalf("unexpected raw cache object %T", cachedObj)
 	}
-	if _, ok := cachedU.GetAnnotations()["kubectl.kubernetes.io/last-applied-configuration"]; ok {
-		t.Fatal("expected non-allowlisted annotation to be stripped")
+	want, err := Normalize(podObj)
+	if err != nil || !reflect.DeepEqual(cached.entity, want) {
+		t.Fatalf("unexpected cached DTO: %+v err=%v", cached.entity, err)
 	}
-	if _, ok, _ := unstructured.NestedSlice(cachedU.Object, "spec", "volumes"); ok {
-		t.Fatal("expected spec.volumes to be stripped")
+	wantMeta := metav1.ObjectMeta{Name: "worker-1", Namespace: "app-ns", UID: "p1"}
+	if !reflect.DeepEqual(cached.ObjectMeta, wantMeta) {
+		t.Fatalf("unexpected retained metadata: %+v", cached.ObjectMeta)
+	}
+	if _, exists, _ := unstructured.NestedSlice(podObj.Object, "spec", "volumes"); !exists {
+		t.Fatal("projection mutated original input")
 	}
 
 	podUpdated := podObj.DeepCopy()
@@ -415,16 +425,17 @@ func TestEngine_FakeWatchSyncAddUpdateDeleteAndScrub(t *testing.T) {
 	})
 
 	// Tombstone delete handling.
-	eng.handleDelete(cache.DeletedFinalStateUnknown{
-		Key: "app-ns/worker-tomb",
-		Obj: &unstructured.Unstructured{
-			Object: map[string]any{
-				"apiVersion": "v1",
-				"kind":       "Pod",
-				"metadata":   map[string]any{"uid": "p-tomb", "name": "worker-tomb", "namespace": "app-ns"},
-			},
+	tomb, err := projectEntity(&unstructured.Unstructured{
+		Object: map[string]any{
+			"apiVersion": "v1",
+			"kind":       "Pod",
+			"metadata":   map[string]any{"uid": "p-tomb", "name": "worker-tomb", "namespace": "app-ns"},
 		},
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng.handleDelete(cache.DeletedFinalStateUnknown{Key: "app-ns/worker-tomb", Obj: tomb})
 	mu.Lock()
 	gotTomb := len(removed) == 2 && removed[1] == "p-tomb"
 	mu.Unlock()

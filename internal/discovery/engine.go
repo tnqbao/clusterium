@@ -135,7 +135,7 @@ func (e *Engine) newInformer(ctx context.Context, spec resourceSpec) cache.Share
 
 	inf := cache.NewSharedIndexInformer(lw, &unstructured.Unstructured{}, 0, cache.Indexers{})
 
-	if err := inf.SetTransform(scrubUnstructured); err != nil {
+	if err := inf.SetTransform(projectEntity); err != nil {
 		e.errors.Add(1)
 		e.log.Warn("failed to set informer transform", "resource", spec.gvr.Resource, "err", err)
 	}
@@ -175,23 +175,17 @@ func (e *Engine) resourceClient(spec resourceSpec) dynamic.ResourceInterface {
 }
 
 func (e *Engine) handleUpsert(obj any) {
-	u, ok := obj.(*unstructured.Unstructured)
-	if !ok {
+	cached, ok := obj.(*cachedEntity)
+	if !ok || cached == nil {
 		e.errors.Add(1)
 		e.log.Warn("unexpected object type in upsert handler")
 		return
 	}
-	if e.namespace != "" && u.GetKind() == "Namespace" && u.GetName() != e.namespace {
-		return
-	}
-	entity, err := Normalize(u)
-	if err != nil {
-		e.errors.Add(1)
-		e.log.Warn("normalize object failed", "kind", u.GetKind(), "name", u.GetName(), "err", err)
+	if e.namespace != "" && cached.entity.ResourceKind == "Namespace" && cached.Name != e.namespace {
 		return
 	}
 	if e.upsert != nil {
-		e.upsert(entity)
+		e.upsert(copyEntity(cached.entity))
 	}
 }
 
@@ -199,17 +193,16 @@ func (e *Engine) handleDelete(obj any) {
 	if tombstone, ok := obj.(cache.DeletedFinalStateUnknown); ok {
 		obj = tombstone.Obj
 	}
-	u, ok := obj.(*unstructured.Unstructured)
-	if !ok {
+	cached, ok := obj.(*cachedEntity)
+	if !ok || cached == nil {
 		e.errors.Add(1)
 		e.log.Warn("unexpected object type in delete handler")
 		return
 	}
-	if e.namespace != "" && u.GetKind() == "Namespace" && u.GetName() != e.namespace {
+	if e.namespace != "" && cached.entity.ResourceKind == "Namespace" && cached.Name != e.namespace {
 		return
 	}
-	uid := string(u.GetUID())
-	if uid != "" && e.remove != nil {
-		e.remove(uid)
+	if cached.UID != "" && e.remove != nil {
+		e.remove(string(cached.UID))
 	}
 }
