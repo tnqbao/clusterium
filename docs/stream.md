@@ -10,7 +10,7 @@
   - `after` (`uint64`): Last sequence number processed by the client within `epoch`.
 - **HTTP Pre-Upgrade Responses**:
   - `101 Switching Protocols`: WebSocket upgrade succeeded.
-  - `400 Bad Request`: Returned as JSON `{"error": "invalid after cursor"}` if `after` cannot be parsed as a base-10 unsigned 64-bit integer, or if WebSocket upgrade headers are invalid.
+  - `400 Bad Request`: Returned as JSON `{"error": "invalid after cursor"}` if after cannot be parsed as a base-10 unsigned 64-bit integer or epoch exceeds 128 bytes after trimming. Invalid WebSocket upgrade headers produce a plain-text HTTP error.
   - `403 Forbidden`: Returned when the `Origin` header is non-empty and fails the same-origin check (`http`/`https` scheme and case-insensitive `Host` match against `Request.Host`). Clients without an `Origin` header (such as CLI/Go clients) are allowed.
   - `503 Service Unavailable`: Returned as JSON `{"error": "too many stream subscribers"}` when active subscribers reach the cap (`defaultMaxSubscribers = 64`).
 
@@ -94,15 +94,16 @@ If `store.Since(curEpoch, curSeq, 500)` returns `ok == false` during an active s
 - **Ping Interval**: `defaultPingPeriod = 15s` — the writer goroutine sends a WebSocket `Ping` control frame on this interval.
 - **Pong Wait**: `defaultPongWait = 30s` — the reader goroutine sets a `30s` read deadline and extends it by `30s` whenever a `Pong` frame is received.
 - **Write Wait**: `defaultWriteWait = 5s` — applied to every JSON message, `Ping`, and `Close` frame write.
-- **Read Limit**: `maxWSReadBytes = 4096` bytes per incoming frame.
+- **Read Limit**: `maxWSReadBytes = 4096` bytes per incoming message.
 
 ## 6. Slow Consumer Behavior
 
 Each subscriber has a bounded outbound buffer (`defaultSendBuffer = 16` messages).
 
-- Enqueueing is **non-blocking**: if `sendCh` is full, the message is dropped, `clusterium_ws_drops_total` (`wsDrops`) is incremented atomically, and `dropResync` is marked `true` for that subscriber.
-- Slow consumers never block the stream loop or other subscribers.
-- On subsequent ticks while `dropResync` is `true`, the server attempts to enqueue a fresh `snapshot` instead of incremental deltas. Once the snapshot is enqueued, `dropResync` resets to `false` and delta streaming resumes from that snapshot's `(epoch, sequence)`.
+- When the queue is full, the producer defers work without advancing the cursor; the WebSocket drop counter counts these pressure events, not necessarily lost deltas.
+- Once capacity is available, replay resumes from the retained cursor. If a replay gap exists, the producer sends a fresh snapshot.
+- A failed enqueue releases its reservation and requests a fresh snapshot on a later tick.
+- Slow consumers never block the stream producer or other subscribers.
 
 ### Shared snapshot work budget
 REST inventory and metrics requests and queued/in-flight WebSocket snapshots or delta batches share four work reservations. A saturated REST request returns 503; a WebSocket producer defers until capacity is available. Reservations are acquired before copying state and released after writing or discarding the message. Health/readiness probes and the static manifest do not consume these slots. Readiness requires every tracked discovery controller and a healthy store. These are concurrency bounds, not a measured heap or network throughput budget.

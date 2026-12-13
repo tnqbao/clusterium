@@ -6,6 +6,7 @@ info:
     Versioned HTTP/REST, Prometheus metrics, and WebSocket streaming API served by `clusterium-core` (`internal/httpapi`).
     All JSON schemas reflect the allowlisted DTOs in `internal/model` and response envelopes in `internal/httpapi`.
     All JSON examples in this specification are illustrative examples only.
+    Unsigned 64-bit counters are JSON numbers; JavaScript consumers must account for precision above 2^53-1.
 
 servers:
   - url: /
@@ -44,7 +45,7 @@ paths:
     get:
       tags: [Health]
       summary: Readiness probe
-      description: Returns 200 OK when the `pods` informer is synced (case-insensitive check), or 503 Service Unavailable otherwise.
+      description: Returns 200 OK when the pods controller and every tracked discovery controller are ready and the inventory store is healthy, or 503 otherwise.
       responses:
         "200":
           description: Server is ready.
@@ -77,7 +78,7 @@ paths:
       summary: Prometheus metrics
       description: |
         Exposes Prometheus text format (`text/plain; version=0.0.4; charset=utf-8`) metrics for snapshot counts,
-        snapshot duration, WebSocket subscriber/drop counters, Go runtime stats, and optional extra metrics.
+        snapshot duration, WebSocket subscriber/drop counters, snapshot work rejection counter, Go runtime stats, and optional extra metrics.
       responses:
         "200":
           description: Prometheus text exposition payload.
@@ -107,6 +108,9 @@ paths:
                 # HELP clusterium_ws_drops_total Total number of dropped WebSocket messages due to slow consumers.
                 # TYPE clusterium_ws_drops_total counter
                 clusterium_ws_drops_total 0
+        "503":
+          $ref: "#/components/responses/SnapshotCapacity"
+
 
   /api/v1/cluster:
     get:
@@ -134,6 +138,9 @@ paths:
                   edges: 4
                   flows: 2
                   agents: 2
+        "503":
+          $ref: "#/components/responses/SnapshotCapacity"
+
 
   /api/v1/nodes:
     get:
@@ -156,6 +163,9 @@ paths:
                 $ref: "#/components/schemas/EntityListResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "503":
+          $ref: "#/components/responses/SnapshotCapacity"
+
 
   /api/v1/namespaces:
     get:
@@ -178,6 +188,9 @@ paths:
                 $ref: "#/components/schemas/EntityListResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "503":
+          $ref: "#/components/responses/SnapshotCapacity"
+
 
   /api/v1/workloads:
     get:
@@ -202,6 +215,9 @@ paths:
                 $ref: "#/components/schemas/EntityListResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "503":
+          $ref: "#/components/responses/SnapshotCapacity"
+
 
   /api/v1/pods:
     get:
@@ -224,6 +240,9 @@ paths:
                 $ref: "#/components/schemas/EntityListResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "503":
+          $ref: "#/components/responses/SnapshotCapacity"
+
 
   /api/v1/services:
     get:
@@ -246,6 +265,9 @@ paths:
                 $ref: "#/components/schemas/EntityListResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "503":
+          $ref: "#/components/responses/SnapshotCapacity"
+
 
   /api/v1/topology:
     get:
@@ -272,6 +294,9 @@ paths:
                 $ref: "#/components/schemas/Snapshot"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "503":
+          $ref: "#/components/responses/SnapshotCapacity"
+
 
   /api/v1/flows:
     get:
@@ -297,12 +322,15 @@ paths:
                 $ref: "#/components/schemas/AggregateListResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "503":
+          $ref: "#/components/responses/SnapshotCapacity"
+
 
   /api/v1/agents:
     get:
       tags: [Topology]
       summary: List reporting node agents
-      description: Returns a paginated list of reporting `Agent` records, optionally filtered by `node`.
+      description: Returns a paginated list of reporting Agent records, optionally filtered by node. Namespace, workload and type are validated but not applied.
       parameters:
         - $ref: "#/components/parameters/NamespaceFilter"
         - $ref: "#/components/parameters/WorkloadFilter"
@@ -319,12 +347,15 @@ paths:
                 $ref: "#/components/schemas/AgentListResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "503":
+          $ref: "#/components/responses/SnapshotCapacity"
+
 
   /api/v1/capabilities:
     get:
       tags: [Cluster]
       summary: Get discovery and agent capabilities
-      description: Returns informer resource sync readiness and the list of reporting agents sorted by `id`.
+      description: Returns discovery controller readiness and the list of reporting agents sorted by `id`.
       responses:
         "200":
           description: Discovery and agent capability state.
@@ -345,6 +376,9 @@ paths:
                     lost: 0
                     sequence: 15
                     last_seen: "2026-01-01T00:00:00Z"
+        "503":
+          $ref: "#/components/responses/SnapshotCapacity"
+
 
   /api/v1/assets/manifest:
     get:
@@ -387,7 +421,7 @@ paths:
         - name: epoch
           in: query
           required: false
-          description: Epoch identifier from a prior `Snapshot` or `Delta` for reconnect resume.
+          description: Epoch identifier from a prior Snapshot or Delta for reconnect resume; trimmed value must not exceed 128 bytes.
           schema:
             type: string
         - name: after
@@ -396,19 +430,22 @@ paths:
           description: Last processed `sequence` number (unsigned 64-bit integer) within `epoch`.
           schema:
             type: integer
-            format: int64
             minimum: 0
+            maximum: 18446744073709551615
       responses:
         "101":
           description: Switching Protocols — WebSocket connection established (`WSMessage` JSON frames).
         "400":
-          description: Invalid `after` cursor or malformed WebSocket upgrade request.
+          description: Invalid epoch or after cursor (JSON error), or malformed WebSocket upgrade request (plain text).
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
               example:
                 error: invalid after cursor
+            text/plain:
+              schema:
+                type: string
         "403":
           description: Cross-origin `Origin` header rejected by same-origin check.
         "503":
@@ -426,28 +463,28 @@ components:
       name: namespace
       in: query
       required: false
-      description: Filter by Kubernetes namespace name.
+      description: Filter by exact Kubernetes namespace name; trimmed value must not exceed 1024 bytes.
       schema:
         type: string
     WorkloadFilter:
       name: workload
       in: query
       required: false
-      description: Filter by workload UID, name, or `Kind/Name` (case-insensitive) via `owner_uid` chain traversal.
+      description: Filter by exact UID/name or case-insensitive Kind/Name, through at most 32 owner-chain entries. Trimmed value must not exceed 1024 bytes.
       schema:
         type: string
     NodeFilter:
       name: node
       in: query
       required: false
-      description: Filter by node name.
+      description: Filter by exact node name; trimmed value must not exceed 1024 bytes.
       schema:
         type: string
     TypeFilter:
       name: type
       in: query
       required: false
-      description: Filter by entity `kind`/`resource_kind` or flow `level`/`protocol`/`direction` (case-insensitive).
+      description: Filter by entity kind/resource_kind or flow level/protocol/direction (case-insensitive). Trimmed value must not exceed 1024 bytes.
       schema:
         type: string
     OffsetParam:
@@ -467,12 +504,19 @@ components:
       schema:
         type: integer
         minimum: 0
-        maximum: 1000
         default: 100
 
   responses:
+    SnapshotCapacity:
+      description: Shared snapshot work capacity exhausted; retry later.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error: snapshot capacity exceeded
     BadRequest:
-      description: Invalid query parameter (for example, negative or non-numeric `offset` or `limit`).
+      description: Invalid query parameter (including oversized filters or negative/non-numeric pagination).
       content:
         application/json:
           schema:
@@ -535,8 +579,8 @@ components:
           type: string
         sequence:
           type: integer
-          format: int64
           minimum: 0
+          maximum: 18446744073709551615
         ready:
           type: boolean
         counts:
@@ -701,8 +745,8 @@ components:
           type: boolean
         cgroup_id:
           type: integer
-          format: int64
           minimum: 0
+          maximum: 18446744073709551615
 
     Endpoint:
       type: object
@@ -803,28 +847,28 @@ components:
           type: string
         src_port:
           type: integer
-          format: int64
           minimum: 0
+          maximum: 4294967295
         dst_port:
           type: integer
-          format: int64
           minimum: 0
+          maximum: 4294967295
         backend_port:
           type: integer
-          format: int64
           minimum: 0
+          maximum: 4294967295
         bytes:
           type: integer
-          format: int64
           minimum: 0
+          maximum: 18446744073709551615
         packets:
           type: integer
-          format: int64
           minimum: 0
+          maximum: 18446744073709551615
         cgroup_id:
           type: integer
-          format: int64
           minimum: 0
+          maximum: 18446744073709551615
         observed:
           type: string
           format: date-time
@@ -863,12 +907,12 @@ components:
           type: string
         lost:
           type: integer
-          format: int64
           minimum: 0
+          maximum: 18446744073709551615
         sequence:
           type: integer
-          format: int64
           minimum: 0
+          maximum: 18446744073709551615
         last_seen:
           type: string
           format: date-time
@@ -894,8 +938,8 @@ components:
           format: date-time
         sequence:
           type: integer
-          format: int64
           minimum: 0
+          maximum: 18446744073709551615
 
     Snapshot:
       type: object
@@ -905,8 +949,8 @@ components:
           type: string
         sequence:
           type: integer
-          format: int64
           minimum: 0
+          maximum: 18446744073709551615
         entities:
           type: array
           items:
@@ -937,8 +981,8 @@ components:
           type: string
         sequence:
           type: integer
-          format: int64
           minimum: 0
+          maximum: 18446744073709551615
         entity:
           allOf:
             - $ref: "#/components/schemas/Entity"
