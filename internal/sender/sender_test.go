@@ -515,6 +515,25 @@ func TestTLSRotatesTokenOnHealthyStream(t *testing.T) {
 	if s.batchesAcked.Load() == 0 {
 		t.Fatal("initial stream never acknowledged")
 	}
+	// An empty projected file must not interrupt a stream whose token
+	// is still accepted. Allow several refresh/heartbeat intervals.
+	if err := os.WriteFile(tokenFile, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	target := s.batchesAcked.Load() + 5
+	deadline = time.Now().Add(5 * time.Second)
+	for s.batchesAcked.Load() < target && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if s.batchesAcked.Load() < target {
+		t.Fatal("transient token read failure interrupted healthy stream")
+	}
+	srv.mu.Lock()
+	streams := srv.streams
+	srv.mu.Unlock()
+	if streams != 1 {
+		t.Fatalf("transient token read failure opened %d streams", streams)
+	}
 	// Atomic replacement simulates a projected credential update.
 	next := tokenFile + ".next"
 	if err := os.WriteFile(next, []byte("token-v2"), 0o600); err != nil {
@@ -550,4 +569,36 @@ func TestTLSRotatesTokenOnHealthyStream(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatal("healthy stream did not adopt rotated token")
+}
+
+func TestAwaitTokenDiscardsPreviousStreamRefresh(t *testing.T) {
+	s, tokenFile := newTestSender(t, "127.0.0.1:1", 16, time.Second)
+	if err := os.WriteFile(tokenFile, []byte("fresh-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stale := make(chan tokenReadResult, 1)
+	stale <- tokenReadResult{token: "stale-token"}
+	s.tokenRead = stale
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	token, err := s.awaitToken(ctx)
+	if err != nil || token != "fresh-token" {
+		t.Fatalf("expected fresh credential after reconnect, error=%v", err)
+	}
+}
+
+func TestAwaitTokenCancellationKeepsSingleOutstandingRead(t *testing.T) {
+	s, _ := newTestSender(t, "127.0.0.1:1", 16, time.Second)
+	blocked := make(chan tokenReadResult)
+	s.tokenRead = blocked
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for i := 0; i < 2; i++ {
+		if _, err := s.awaitToken(ctx); !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected cancellation, got %v", err)
+		}
+		if s.requestTokenRead() != blocked {
+			t.Fatal("cancellation spawned a second credential read")
+		}
+	}
 }
