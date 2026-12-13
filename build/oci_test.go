@@ -290,3 +290,62 @@ func readAndVerifyBlob(t *testing.T, outDir, digest string, expectedSize int64) 
 	}
 	return data
 }
+
+func TestRejectUnsafeEntrypoint(t *testing.T) {
+	for _, entry := range []string{"/", "/../escape", "/bin/../agent", "//agent", "/agent/", "/bin/./agent", "/bin\\agent", "/agent\n"} {
+		if err := validateEntrypoint(entry); err == nil {
+			t.Errorf("accepted unsafe entrypoint %q", entry)
+		}
+	}
+	for _, entry := range []string{"/agent", "/bin/agent"} {
+		if err := validateEntrypoint(entry); err != nil {
+			t.Errorf("rejected %q: %v", entry, err)
+		}
+	}
+}
+
+func TestRejectOversizedBinary(t *testing.T) {
+	f, err := os.Create(filepath.Join(t.TempDir(), "binary"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := f.Truncate(maxBinaryBytes + 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readRegularBinary(f.Name()); err == nil {
+		t.Fatal("oversized binary accepted")
+	}
+}
+
+func TestRejectSymlinkedBlobDirectory(t *testing.T) {
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "binary")
+	if err := os.WriteFile(binary, []byte("test"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, nested := range []bool{false, true} {
+		out := t.TempDir()
+		outside := t.TempDir()
+		if err := os.WriteFile(filepath.Join(out, "oci-layout"), []byte(`{"imageLayoutVersion":"1.0.0"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(out, "blobs")
+		if nested {
+			if err := os.Mkdir(link, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			link = filepath.Join(link, "sha256")
+		}
+		if err := os.Symlink(outside, link); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := BuildOCIImage(context.Background(), ImageConfig{BinaryPath: binary, OutputDir: out}); err == nil {
+			t.Fatal("symlinked blob directory accepted")
+		}
+		entries, err := os.ReadDir(outside)
+		if err != nil || len(entries) != 0 {
+			t.Fatalf("outside directory modified: %v %v", entries, err)
+		}
+	}
+}

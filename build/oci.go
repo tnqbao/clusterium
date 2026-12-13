@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -23,12 +25,13 @@ import (
 )
 
 const (
-	ociLayoutVersion      = "1.0.0"
-	ociIndexMediaType     = "application/vnd.oci.image.index.v1+json"
-	ociManifestMediaType  = "application/vnd.oci.image.manifest.v1+json"
-	ociConfigMediaType    = "application/vnd.oci.image.config.v1+json"
-	ociLayerGzipMediaType = "application/vnd.oci.image.layer.v1.tar+gzip"
-	ociRefNameAnnotation  = "org.opencontainers.image.ref.name"
+	maxBinaryBytes        int64 = 128 << 20
+	ociLayoutVersion            = "1.0.0"
+	ociIndexMediaType           = "application/vnd.oci.image.index.v1+json"
+	ociManifestMediaType        = "application/vnd.oci.image.manifest.v1+json"
+	ociConfigMediaType          = "application/vnd.oci.image.config.v1+json"
+	ociLayerGzipMediaType       = "application/vnd.oci.image.layer.v1.tar+gzip"
+	ociRefNameAnnotation        = "org.opencontainers.image.ref.name"
 )
 
 // ImageConfig defines the inputs for building a single-binary scratch OCI image layout.
@@ -142,6 +145,9 @@ func BuildOCIImage(ctx context.Context, cfg ImageConfig) (*ImageResult, error) {
 	}
 
 	entrypoint := resolveEntrypoint(cfg.Entrypoint, cfg.BinaryPath)
+	if err := validateEntrypoint(entrypoint); err != nil {
+		return nil, err
+	}
 	arch := resolveArch(cfg.Arch)
 	targetOS := resolveOS(cfg.OS)
 	tag := resolveTag(cfg.Tag)
@@ -169,12 +175,16 @@ func BuildOCIImage(ctx context.Context, cfg ImageConfig) (*ImageResult, error) {
 	if err := prepareOutputDir(outputDir); err != nil {
 		return nil, err
 	}
-	blobsDir := filepath.Join(outputDir, "blobs", "sha256")
-	if err := os.MkdirAll(blobsDir, 0o755); err != nil {
-		return nil, fmt.Errorf("create blobs directory: %w", err)
+	root, err := os.OpenRoot(outputDir)
+	if err != nil {
+		return nil, fmt.Errorf("open output directory: %w", err)
+	}
+	defer root.Close()
+	if err := ensureBlobDirectories(root); err != nil {
+		return nil, err
 	}
 
-	layerDigest, layerSize, err := writeBlob(blobsDir, gzipBytes)
+	layerDigest, layerSize, err := writeBlob(root, gzipBytes)
 	if err != nil {
 		return nil, fmt.Errorf("write layer blob: %w", err)
 	}
@@ -194,7 +204,7 @@ func BuildOCIImage(ctx context.Context, cfg ImageConfig) (*ImageResult, error) {
 	if err != nil {
 		return nil, fmt.Errorf("marshal image config: %w", err)
 	}
-	configDigest, configSize, err := writeBlob(blobsDir, configBytes)
+	configDigest, configSize, err := writeBlob(root, configBytes)
 	if err != nil {
 		return nil, fmt.Errorf("write config blob: %w", err)
 	}
@@ -219,7 +229,7 @@ func BuildOCIImage(ctx context.Context, cfg ImageConfig) (*ImageResult, error) {
 	if err != nil {
 		return nil, fmt.Errorf("marshal manifest: %w", err)
 	}
-	manifestDigest, manifestSize, err := writeBlob(blobsDir, manifestBytes)
+	manifestDigest, manifestSize, err := writeBlob(root, manifestBytes)
 	if err != nil {
 		return nil, fmt.Errorf("write manifest blob: %w", err)
 	}
@@ -228,7 +238,7 @@ func BuildOCIImage(ctx context.Context, cfg ImageConfig) (*ImageResult, error) {
 	if err != nil {
 		return nil, fmt.Errorf("marshal oci-layout: %w", err)
 	}
-	if err := writeFileAtomic(filepath.Join(outputDir, "oci-layout"), layoutBytes, 0o644); err != nil {
+	if err := writeFileAtomic(root, "oci-layout", layoutBytes, 0o644); err != nil {
 		return nil, fmt.Errorf("write oci-layout: %w", err)
 	}
 
@@ -254,7 +264,7 @@ func BuildOCIImage(ctx context.Context, cfg ImageConfig) (*ImageResult, error) {
 	if err != nil {
 		return nil, fmt.Errorf("marshal index.json: %w", err)
 	}
-	if err := writeFileAtomic(filepath.Join(outputDir, "index.json"), indexBytes, 0o644); err != nil {
+	if err := writeFileAtomic(root, "index.json", indexBytes, 0o644); err != nil {
 		return nil, fmt.Errorf("write index.json: %w", err)
 	}
 
@@ -278,6 +288,18 @@ func resolveEntrypoint(entrypoint, binaryPath string) string {
 		ep = "/" + ep
 	}
 	return ep
+}
+
+func validateEntrypoint(entrypoint string) error {
+	if entrypoint == "/" || path.Clean(entrypoint) != entrypoint || strings.Contains(entrypoint, "\\") {
+		return errors.New("entrypoint must be a canonical absolute container file path")
+	}
+	for _, r := range entrypoint {
+		if r < 32 || r == 127 {
+			return errors.New("entrypoint contains a control character")
+		}
+	}
+	return nil
 }
 
 func resolveArch(arch string) string {
@@ -312,17 +334,27 @@ func readRegularBinary(path string) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("binary %q is not a regular file", path)
 	}
-	if info.Size() == 0 {
-		return nil, fmt.Errorf("binary %q is empty", path)
+	if info.Size() <= 0 || info.Size() > maxBinaryBytes {
+		return nil, fmt.Errorf("binary %q must contain 1 to %d bytes", path, maxBinaryBytes)
 	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("open binary %q: %w", path, err)
 	}
 	defer f.Close()
-	data, err := io.ReadAll(f)
+	info, err = f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("stat opened binary: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maxBinaryBytes {
+		return nil, errors.New("opened binary is not a regular file within the size limit")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxBinaryBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read binary %q: %w", path, err)
+	}
+	if len(data) == 0 || int64(len(data)) > maxBinaryBytes {
+		return nil, errors.New("binary content is outside size limit")
 	}
 	return data, nil
 }
@@ -405,19 +437,32 @@ func prepareOutputDir(outputDir string) error {
 	return nil
 }
 
-func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".tmp-*")
+// Reject symlinked blob directories in existing layouts, and confine all
+// writes to the opened output root even if a directory is replaced.
+func ensureBlobDirectories(root *os.Root) error {
+	for _, dir := range []string{"blobs", "blobs/sha256"} {
+		if err := root.Mkdir(dir, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("create blob directory %s: %w", dir, err)
+		}
+		info, err := root.Lstat(dir)
+		if err != nil || !info.IsDir() {
+			return fmt.Errorf("invalid blob directory %s", dir)
+		}
+	}
+	return nil
+}
+
+func writeFileAtomic(root *os.Root, name string, data []byte, perm os.FileMode) error {
+	var suffix [16]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		return err
+	}
+	tmpPath := filepath.Join(filepath.Dir(name), ".tmp-"+hex.EncodeToString(suffix[:]))
+	tmp, err := root.OpenFile(tmpPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm)
 	if err != nil {
 		return err
 	}
-	tmpPath := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
-		}
-	}()
+	defer root.Remove(tmpPath)
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
 		return err
@@ -429,18 +474,14 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
+	return root.Rename(tmpPath, name)
 }
 
-func writeBlob(blobsDir string, data []byte) (string, int64, error) {
+func writeBlob(root *os.Root, data []byte) (string, int64, error) {
 	sum := sha256.Sum256(data)
 	hexSum := hex.EncodeToString(sum[:])
-	blobPath := filepath.Join(blobsDir, hexSum)
-	if err := writeFileAtomic(blobPath, data, 0o644); err != nil {
+	blobPath := filepath.Join("blobs", "sha256", hexSum)
+	if err := writeFileAtomic(root, blobPath, data, 0o644); err != nil {
 		return "", 0, err
 	}
 	return "sha256:" + hexSum, int64(len(data)), nil
