@@ -84,7 +84,7 @@ func newTestOIDCServer(t *testing.T, issuer string, keys []jwkKey, oidcHits, jwk
 		}
 		_ = json.NewEncoder(w).Encode(jwkSet{Keys: keys})
 	})
-	return httptest.NewServer(mux)
+	return httptest.NewTLSServer(mux)
 }
 
 func TestVerify_ValidAndCases(t *testing.T) {
@@ -237,7 +237,7 @@ func TestVerify_CacheExpiryAndFailClosed(t *testing.T) {
 	}
 
 	// Oversized response must fail closed.
-	bigSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	bigSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"issuer":"` + strings.Repeat("a", maxResponseBytes+10) + `"}`))
 	}))
 	defer bigSrv.Close()
@@ -442,7 +442,7 @@ func TestFailureReason_ClassificationsAndUnwrap(t *testing.T) {
 	})
 
 	t.Run("metadata_network", func(t *testing.T) {
-		closedSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+		closedSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 		closedSrv.Close()
 		vNet := New(closedSrv.Client(), closedSrv.URL, "clusterium-system", "clusterium-agent", allowBind)
 		err := vNet.Verify(ctx, validTok, "node-1", "pod-uid-1")
@@ -452,7 +452,7 @@ func TestFailureReason_ClassificationsAndUnwrap(t *testing.T) {
 	})
 
 	t.Run("metadata_oidc_http_403", func(t *testing.T) {
-		oidcErrSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		oidcErrSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusForbidden)
 		}))
 		defer oidcErrSrv.Close()
@@ -471,7 +471,7 @@ func TestFailureReason_ClassificationsAndUnwrap(t *testing.T) {
 		mux.HandleFunc("/openid/v1/jwks", func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusUnauthorized)
 		})
-		jwksErrSrv := httptest.NewServer(mux)
+		jwksErrSrv := httptest.NewTLSServer(mux)
 		defer jwksErrSrv.Close()
 		vJWKS := New(jwksErrSrv.Client(), jwksErrSrv.URL, "clusterium-system", "clusterium-agent", allowBind)
 		err := vJWKS.Verify(ctx, validTok, "node-1", "pod-uid-1")
@@ -481,7 +481,7 @@ func TestFailureReason_ClassificationsAndUnwrap(t *testing.T) {
 	})
 
 	t.Run("metadata_parse_invalid_json", func(t *testing.T) {
-		badJSONSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		badJSONSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte("{not-json"))
 		}))
 		defer badJSONSrv.Close()
@@ -516,7 +516,7 @@ func TestVerify_JWKSAcceptHeader(t *testing.T) {
 		w.Header().Set("Content-Type", "application/jwk-set+json")
 		_ = json.NewEncoder(w).Encode(jwkSet{Keys: []jwkKey{jwkFromPublicKey(kid, &priv.PublicKey)}})
 	})
-	srv := httptest.NewServer(mux)
+	srv := httptest.NewTLSServer(mux)
 	defer srv.Close()
 
 	v := New(srv.Client(), srv.URL, "clusterium-system", "clusterium-agent", func(uid, node, sa string) bool {
