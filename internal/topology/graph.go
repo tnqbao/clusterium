@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/tnqbao/clusterium/internal/model"
 )
@@ -40,6 +41,7 @@ type nsLabel struct {
 
 // nodeState stores only the topology-relevant projection of an entity.
 type nodeState struct {
+	bytes             int
 	uid               string
 	kind              string
 	name              string
@@ -79,7 +81,12 @@ func (n *nodeState) equal(o *nodeState) bool {
 // Graph maintains an incremental, indexed declared topology graph over model.Entity.
 // Graph is not thread-safe; callers must synchronize concurrent access.
 type Graph struct {
-	nodes map[string]*nodeState
+	maxNodes     int
+	maxEdges     int
+	maxNodeBytes int
+	nodeBytes    int
+	dropped      atomic.Uint64
+	nodes        map[string]*nodeState
 
 	edges    map[string]model.Edge
 	outgoing map[string]map[string]struct{}
@@ -100,7 +107,14 @@ type Graph struct {
 
 // New creates an empty incremental declared topology Graph.
 func New() *Graph {
+	return newGraph(defaultMaxNodes, defaultMaxEdges, defaultMaxNodeBytes)
+}
+
+func newGraph(maxNodes, maxEdges, maxNodeBytes int) *Graph {
 	return &Graph{
+		maxNodes:           maxNodes,
+		maxEdges:           maxEdges,
+		maxNodeBytes:       maxNodeBytes,
 		nodes:              make(map[string]*nodeState),
 		edges:              make(map[string]model.Edge),
 		outgoing:           make(map[string]map[string]struct{}),
@@ -125,60 +139,68 @@ func (g *Graph) Upsert(e model.Entity) []model.Delta {
 	if e.UID == "" {
 		return nil
 	}
-
-	cur := projectEntity(e)
-	old := g.nodes[cur.uid]
-	if old != nil && old.equal(cur) {
+	if !g.Healthy() {
+		g.dropped.Add(1)
 		return nil
 	}
 
+	old := g.nodes[e.UID]
+	size, ok := projectionBytes(e)
+	if !ok || (old == nil && len(g.nodes) >= g.maxNodes) {
+		return g.failCapacity()
+	}
+	oldBytes := 0
+	if old != nil {
+		oldBytes = old.bytes
+	}
+	if size > g.maxNodeBytes-g.nodeBytes+oldBytes {
+		return g.failCapacity()
+	}
+
+	cur := projectEntity(e)
+	cur.bytes = size
+	if old != nil && old.equal(cur) {
+		return nil
+	}
 	if old != nil {
 		g.unindexNode(old)
 	}
 	g.nodes[cur.uid] = cur
+	g.nodeBytes += size - oldBytes
 	g.indexNode(cur)
 
-	var deltas []model.Delta
-	if old == nil {
-		g.visitDesiredEdges(cur, func(edge model.Edge) {
-			if g.putEdge(edge) {
-				edgeCopy := edge
-				deltas = append(deltas, model.Delta{
-					Type: DeltaEdgeUpsert,
-					ID:   edgeCopy.ID,
-					Edge: &edgeCopy,
-				})
-			}
-		})
-	} else {
-		desired := make(map[string]model.Edge, len(g.outgoing[cur.uid])+len(g.incoming[cur.uid]))
-		g.visitDesiredEdges(cur, func(edge model.Edge) {
-			desired[edge.ID] = edge
-		})
-
-		for _, id := range g.incidentEdgeIDs(cur.uid) {
-			if _, keep := desired[id]; !keep {
-				if g.removeEdge(id) {
-					deltas = append(deltas, model.Delta{
-						Type: DeltaEdgeRemove,
-						ID:   id,
-					})
-				}
-			}
+	// Stage the desired incident edges before mutating the published edge set.
+	// If a dense selector exceeds the budget, never retain an arbitrary subset.
+	incident := g.incidentEdgeIDs(cur.uid)
+	available := g.maxEdges - (len(g.edges) - len(incident))
+	desired := make(map[string]model.Edge, len(incident))
+	overflow := false
+	g.visitDesiredEdges(cur, func(edge model.Edge) {
+		if overflow {
+			return
 		}
-
-		for _, edge := range desired {
-			if g.putEdge(edge) {
-				edgeCopy := edge
-				deltas = append(deltas, model.Delta{
-					Type: DeltaEdgeUpsert,
-					ID:   edgeCopy.ID,
-					Edge: &edgeCopy,
-				})
-			}
+		if _, exists := desired[edge.ID]; !exists && len(desired) >= available {
+			overflow = true
+			return
 		}
+		desired[edge.ID] = edge
+	})
+	if overflow {
+		return g.failCapacity()
 	}
 
+	var deltas []model.Delta
+	for _, id := range incident {
+		if _, keep := desired[id]; !keep && g.removeEdge(id) {
+			deltas = append(deltas, model.Delta{Type: DeltaEdgeRemove, ID: id})
+		}
+	}
+	for _, edge := range desired {
+		if g.putEdge(edge) {
+			edgeCopy := edge
+			deltas = append(deltas, model.Delta{Type: DeltaEdgeUpsert, ID: edge.ID, Edge: &edgeCopy})
+		}
+	}
 	sortDeltas(deltas)
 	return deltas
 }
@@ -196,6 +218,7 @@ func (g *Graph) Delete(uid string) []model.Delta {
 
 	g.unindexNode(old)
 	delete(g.nodes, uid)
+	g.nodeBytes -= old.bytes
 
 	ids := g.incidentEdgeIDs(uid)
 	if len(ids) == 0 {
