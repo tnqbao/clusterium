@@ -48,4 +48,19 @@ images: build
 	$(GO) run ./build -binary $(BIN_DIR)/clusterium-agent -output $(BIN_DIR)/oci-agent -entrypoint /clusterium-agent -arch $(ARCH) -tag $(IMAGE_TAG)
 
 clean:
-	rm -f $(BIN_DIR)/clusterium-core $(BIN_DIR)/clusterium-agent
+	@test -n "$(BIN_DIR)" && test "$(BIN_DIR)" != /
+	rm -f -- "$(BIN_DIR)/clusterium-core" "$(BIN_DIR)/clusterium-agent"
+	@for dir in "$(BIN_DIR)/oci-core" "$(BIN_DIR)/oci-agent"; do \
+		if [ -L "$$dir" ] || [ ! -f "$$dir/oci-layout" ] || [ -L "$$dir/oci-layout" ]; then continue; fi; \
+		if [ -L "$$dir/blobs" ] || [ -L "$$dir/blobs/sha256" ]; then continue; fi; \
+		if [ -d "$$dir/blobs/sha256" ]; then \
+			find "$$dir/blobs/sha256" -maxdepth 1 -type f -regextype posix-extended -regex '.*/[0-9a-f]{64}' -delete || exit 1; \
+			rmdir "$$dir/blobs/sha256" 2>/dev/null || true; \
+			rmdir "$$dir/blobs" 2>/dev/null || true; \
+		fi; \
+		rm -f -- "$$dir/index.json" || exit 1; \
+		if [ -z "$$(find "$$dir" -mindepth 1 -maxdepth 1 ! -name oci-layout -print -quit)" ]; then \
+			rm -f -- "$$dir/oci-layout" || exit 1; \
+			rmdir "$$dir" || exit 1; \
+		fi; \
+	done
