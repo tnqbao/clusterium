@@ -1,0 +1,425 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"runtime"
+	"sort"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/tnqbao/clusterium/internal/model"
+)
+
+const (
+	defaultInterval       = 500 * time.Millisecond
+	defaultMaxSubscribers = 64
+	defaultSendBuffer     = 16
+	defaultWriteWait      = 5 * time.Second
+	defaultPongWait       = 30 * time.Second
+	defaultPingPeriod     = 15 * time.Second
+	defaultDeltaBatch     = 500
+	maxWSReadBytes        = 4096
+	maxSnapshotWork       = 4
+)
+
+// Store provides point-in-time snapshots and incremental deltas.
+type Store interface {
+	Snapshot() model.Snapshot
+	Since(epoch string, after uint64, limit int) ([]model.Delta, bool)
+}
+
+// Server serves Clusterium's HTTP REST, Prometheus metrics, and WebSocket APIs.
+type Server struct {
+	store        Store
+	status       func() map[string]bool
+	manifest     []byte
+	extraMetrics func() string
+	interval     time.Duration
+	mux          *http.ServeMux
+
+	wsSubscribers atomic.Int64
+	wsDrops       atomic.Uint64
+	workRejects   atomic.Uint64
+	workSlots     chan struct{}
+
+	maxSubscribers int64
+	sendBuffer     int
+	writeWait      time.Duration
+	pongWait       time.Duration
+	pingPeriod     time.Duration
+	deltaBatch     int
+}
+
+// New constructs a Server implementing http.Handler.
+func New(store Store, status func() map[string]bool, manifest []byte, extraMetrics func() string, interval time.Duration) *Server {
+	if interval <= 0 {
+		interval = defaultInterval
+	}
+	manifestCopy := make([]byte, len(manifest))
+	copy(manifestCopy, manifest)
+
+	s := &Server{
+		store:          store,
+		status:         status,
+		manifest:       manifestCopy,
+		extraMetrics:   extraMetrics,
+		interval:       interval,
+		mux:            http.NewServeMux(),
+		maxSubscribers: defaultMaxSubscribers,
+		sendBuffer:     defaultSendBuffer,
+		writeWait:      defaultWriteWait,
+		pongWait:       defaultPongWait,
+		pingPeriod:     defaultPingPeriod,
+		deltaBatch:     defaultDeltaBatch,
+		workSlots:      make(chan struct{}, maxSnapshotWork),
+	}
+	s.registerRoutes()
+	return s
+}
+
+// ServeHTTP dispatches HTTP requests to the registered routes.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if requiresSnapshotWork(r.URL.Path) {
+		if !s.acquireWork() {
+			s.workRejects.Add(1)
+			writeError(w, http.StatusServiceUnavailable, "snapshot capacity exceeded")
+			return
+		}
+		defer s.releaseWork()
+	}
+	s.mux.ServeHTTP(w, r)
+}
+
+func requiresSnapshotWork(path string) bool {
+	return path == "/metrics" || (strings.HasPrefix(path, "/api/v1/") && path != "/api/v1/stream" && path != "/api/v1/assets/manifest")
+}
+
+func (s *Server) acquireWork() bool {
+	select {
+	case s.workSlots <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Server) releaseWork() { <-s.workSlots }
+
+func (s *Server) ready(resources map[string]bool) bool {
+	if !isPodsSynced(resources) {
+		return false
+	}
+	for _, ok := range resources {
+		if !ok {
+			return false
+		}
+	}
+	if h, ok := s.store.(interface{ Healthy() bool }); ok && !h.Healthy() {
+		return false
+	}
+	return true
+}
+
+func (s *Server) registerRoutes() {
+	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
+	s.mux.HandleFunc("GET /readyz", s.handleReadyz)
+	s.mux.HandleFunc("GET /metrics", s.handleMetrics)
+	s.mux.HandleFunc("GET /api/v1/cluster", s.handleCluster)
+	s.mux.HandleFunc("GET /api/v1/nodes", s.handleNodes)
+	s.mux.HandleFunc("GET /api/v1/namespaces", s.handleNamespaces)
+	s.mux.HandleFunc("GET /api/v1/workloads", s.handleWorkloads)
+	s.mux.HandleFunc("GET /api/v1/pods", s.handlePods)
+	s.mux.HandleFunc("GET /api/v1/services", s.handleServices)
+	s.mux.HandleFunc("GET /api/v1/topology", s.handleTopology)
+	s.mux.HandleFunc("GET /api/v1/flows", s.handleFlows)
+	s.mux.HandleFunc("GET /api/v1/agents", s.handleAgents)
+	s.mux.HandleFunc("GET /api/v1/capabilities", s.handleCapabilities)
+	s.mux.HandleFunc("GET /api/v1/assets/manifest", s.handleManifest)
+	s.mux.HandleFunc("GET /api/v1/stream", s.handleStream)
+}
+
+// StatusResponse represents health or readiness status.
+type StatusResponse struct {
+	Status    string          `json:"status"`
+	Ready     bool            `json:"ready"`
+	Resources map[string]bool `json:"resources,omitempty"`
+}
+
+// ClusterCounts holds entity and graph counts for the cluster summary.
+type ClusterCounts struct {
+	Entities   int `json:"entities"`
+	Nodes      int `json:"nodes"`
+	Namespaces int `json:"namespaces"`
+	Workloads  int `json:"workloads"`
+	Pods       int `json:"pods"`
+	Services   int `json:"services"`
+	Edges      int `json:"edges"`
+	Flows      int `json:"flows"`
+	Agents     int `json:"agents"`
+}
+
+// ClusterSummary represents the /api/v1/cluster response DTO.
+type ClusterSummary struct {
+	Epoch    string        `json:"epoch"`
+	Sequence uint64        `json:"sequence"`
+	Ready    bool          `json:"ready"`
+	Counts   ClusterCounts `json:"counts"`
+}
+
+// CapabilitiesResponse represents /api/v1/capabilities discovery state.
+type CapabilitiesResponse struct {
+	Ready     bool            `json:"ready"`
+	Resources map[string]bool `json:"resources"`
+	Agents    []model.Agent   `json:"agents"`
+}
+
+// ListResponse is the paginated envelope returned by list endpoints.
+type ListResponse[T any] struct {
+	Items  []T `json:"items"`
+	Total  int `json:"total"`
+	Offset int `json:"offset"`
+	Limit  int `json:"limit"`
+}
+
+// ErrorResponse represents a JSON error payload.
+type ErrorResponse struct {
+	Error string `json:"error"`
+}
+
+func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, StatusResponse{
+		Status: "ok",
+		Ready:  true,
+	})
+}
+
+func (s *Server) handleReadyz(w http.ResponseWriter, _ *http.Request) {
+	res := s.getStatus()
+	ready := s.ready(res)
+	code := http.StatusOK
+	statusText := "ready"
+	if !ready {
+		code = http.StatusServiceUnavailable
+		statusText = "not_ready"
+	}
+	writeJSON(w, code, StatusResponse{
+		Status:    statusText,
+		Ready:     ready,
+		Resources: res,
+	})
+}
+
+func (s *Server) handleMetrics(w http.ResponseWriter, _ *http.Request) {
+	start := time.Now()
+	snap := s.snapshot()
+	snapDur := time.Since(start).Seconds()
+
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+
+	var b strings.Builder
+	writeGauge(&b, "clusterium_entities_total", "Current number of entities in snapshot.", float64(len(snap.Entities)))
+	writeGauge(&b, "clusterium_edges_total", "Current number of edges in snapshot.", float64(len(snap.Edges)))
+	writeGauge(&b, "clusterium_flows_total", "Current number of aggregated flows in snapshot.", float64(len(snap.Flows)))
+	writeGauge(&b, "clusterium_agents_total", "Current number of reporting agents in snapshot.", float64(len(snap.Agents)))
+	writeGauge(&b, "clusterium_snapshot_duration_seconds", "Time spent generating the snapshot in seconds.", snapDur)
+	writeGauge(&b, "clusterium_ws_subscribers", "Current number of active WebSocket stream subscribers.", float64(s.wsSubscribers.Load()))
+	writeCounter(&b, "clusterium_ws_drops_total", "Total number of dropped WebSocket messages due to slow consumers.", float64(s.wsDrops.Load()))
+	writeCounter(&b, "clusterium_snapshot_work_rejected_total", "Total snapshot API requests rejected at capacity.", float64(s.workRejects.Load()))
+	writeGauge(&b, "go_goroutines", "Number of goroutines that currently exist.", float64(runtime.NumGoroutine()))
+	writeGauge(&b, "go_memstats_alloc_bytes", "Number of bytes allocated and still in use.", float64(ms.Alloc))
+	writeGauge(&b, "go_memstats_heap_inuse_bytes", "Number of heap bytes that are in use.", float64(ms.HeapInuse))
+	writeGauge(&b, "go_memstats_sys_bytes", "Number of bytes obtained from system.", float64(ms.Sys))
+
+	if s.extraMetrics != nil {
+		if extra := s.extraMetrics(); extra != "" {
+			b.WriteString(extra)
+			if !strings.HasSuffix(extra, "\n") {
+				b.WriteByte('\n')
+			}
+		}
+	}
+
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(b.String()))
+}
+
+func (s *Server) handleCluster(w http.ResponseWriter, _ *http.Request) {
+	snap := s.snapshot()
+	counts := ClusterCounts{
+		Entities: len(snap.Entities),
+		Edges:    len(snap.Edges),
+		Flows:    len(snap.Flows),
+		Agents:   len(snap.Agents),
+	}
+	for _, e := range snap.Entities {
+		switch {
+		case strings.EqualFold(e.Kind, "Node"):
+			counts.Nodes++
+		case strings.EqualFold(e.Kind, "Namespace"):
+			counts.Namespaces++
+		case strings.EqualFold(e.Kind, "Pod"):
+			counts.Pods++
+		case strings.EqualFold(e.Kind, "Service"):
+			counts.Services++
+		case isWorkloadKind(e.Kind):
+			counts.Workloads++
+		}
+	}
+	writeJSON(w, http.StatusOK, ClusterSummary{
+		Epoch:    snap.Epoch,
+		Sequence: snap.Sequence,
+		Ready:    s.ready(s.getStatus()),
+		Counts:   counts,
+	})
+}
+
+func (s *Server) handleNodes(w http.ResponseWriter, r *http.Request) {
+	s.handleEntityList(w, r, func(e model.Entity) bool {
+		return strings.EqualFold(e.Kind, "Node")
+	})
+}
+
+func (s *Server) handleNamespaces(w http.ResponseWriter, r *http.Request) {
+	s.handleEntityList(w, r, func(e model.Entity) bool {
+		return strings.EqualFold(e.Kind, "Namespace")
+	})
+}
+
+func (s *Server) handleWorkloads(w http.ResponseWriter, r *http.Request) {
+	s.handleEntityList(w, r, func(e model.Entity) bool {
+		return isWorkloadKind(e.Kind)
+	})
+}
+
+func (s *Server) handlePods(w http.ResponseWriter, r *http.Request) {
+	s.handleEntityList(w, r, func(e model.Entity) bool {
+		return strings.EqualFold(e.Kind, "Pod")
+	})
+}
+
+func (s *Server) handleServices(w http.ResponseWriter, r *http.Request) {
+	s.handleEntityList(w, r, func(e model.Entity) bool {
+		return strings.EqualFold(e.Kind, "Service")
+	})
+}
+
+func (s *Server) handleEntityList(w http.ResponseWriter, r *http.Request, kindMatch func(model.Entity) bool) {
+	params, err := parseFilterParams(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	snap := s.snapshot()
+	filtered := filterEntities(snap.Entities, params, kindMatch)
+	writeJSON(w, http.StatusOK, paginate(filtered, params.offset, params.limit))
+}
+
+func (s *Server) handleTopology(w http.ResponseWriter, r *http.Request) {
+	params, err := parseFilterParams(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	snap := s.snapshot()
+	filtered := filterTopology(snap, params)
+	writeJSON(w, http.StatusOK, filtered)
+}
+
+func (s *Server) handleFlows(w http.ResponseWriter, r *http.Request) {
+	params, err := parseFilterParams(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	snap := s.snapshot()
+	filtered := filterFlows(snap, params)
+	writeJSON(w, http.StatusOK, paginate(filtered, params.offset, params.limit))
+}
+
+func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request) {
+	params, err := parseFilterParams(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	snap := s.snapshot()
+	filtered := filterAgents(snap.Agents, params)
+	writeJSON(w, http.StatusOK, paginate(filtered, params.offset, params.limit))
+}
+
+func (s *Server) handleCapabilities(w http.ResponseWriter, _ *http.Request) {
+	res := s.getStatus()
+	snap := s.snapshot()
+	agents := snap.Agents
+	if agents == nil {
+		agents = []model.Agent{}
+	} else {
+		sort.Slice(agents, func(i, j int) bool {
+			return agents[i].ID < agents[j].ID
+		})
+	}
+	writeJSON(w, http.StatusOK, CapabilitiesResponse{
+		Ready:     s.ready(res),
+		Resources: res,
+		Agents:    agents,
+	})
+}
+
+func (s *Server) handleManifest(w http.ResponseWriter, _ *http.Request) {
+	payload := s.manifest
+	if len(payload) == 0 {
+		payload = []byte("{}")
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(payload)
+}
+
+func (s *Server) snapshot() model.Snapshot {
+	if s.store == nil {
+		return model.Snapshot{}
+	}
+	return s.store.Snapshot()
+}
+
+func (s *Server) getStatus() map[string]bool {
+	if s.status == nil {
+		return map[string]bool{}
+	}
+	raw := s.status()
+	out := make(map[string]bool, len(raw))
+	for k, v := range raw {
+		out[k] = v
+	}
+	return out
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"error":"internal encoding error"}`))
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = w.Write(data)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, ErrorResponse{Error: msg})
+}
+
+func writeGauge(b *strings.Builder, name, help string, val float64) {
+	fmt.Fprintf(b, "# HELP %s %s\n# TYPE %s gauge\n%s %g\n", name, help, name, name, val)
+}
+
+func writeCounter(b *strings.Builder, name, help string, val float64) {
+	fmt.Fprintf(b, "# HELP %s %s\n# TYPE %s counter\n%s %g\n", name, help, name, name, val)
+}
