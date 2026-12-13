@@ -9,8 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	randv2 "math/rand/v2"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,14 +24,20 @@ import (
 )
 
 const (
-	defaultMaxKeys  = 4096
-	defaultInterval = 5 * time.Second
-	dialTimeout     = 5 * time.Second
-	ackTimeout      = 5 * time.Second
-	baseBackoff     = 50 * time.Millisecond
-	maxBackoff      = 5 * time.Second
-	maxBatchRetries = 5
-	batchVersion    = 1
+	defaultMaxKeys    = 4096
+	defaultInterval   = 5 * time.Second
+	dialTimeout       = 5 * time.Second
+	ackTimeout        = 5 * time.Second
+	baseBackoff       = 50 * time.Millisecond
+	maxBackoff        = 5 * time.Second
+	maxBatchRetries   = 5
+	batchVersion      = 1
+	maxCABytes        = 1 << 20
+	maxTokenBytes     = 16384
+	maxIdentityBytes  = 256
+	maxIPBytes        = 64
+	maxProtocolBytes  = 32
+	maxDirectionBytes = 16
 )
 
 // Config configures the node telemetry sender.
@@ -87,6 +93,7 @@ type Sender struct {
 	capability string
 	sequence   uint64
 
+	running         atomic.Bool
 	lost            atomic.Uint64
 	flowsAggregated atomic.Uint64
 	batchesSent     atomic.Uint64
@@ -107,7 +114,7 @@ func New(cfg Config, log *slog.Logger) (*Sender, error) {
 		return nil, errors.New("sender: token file is required")
 	}
 
-	caPEM, err := os.ReadFile(cfg.CAFile)
+	caPEM, err := readBoundedFile(cfg.CAFile, maxCABytes)
 	if err != nil {
 		return nil, fmt.Errorf("sender: read ca file: %w", err)
 	}
@@ -150,6 +157,11 @@ func randomSessionID() (string, error) {
 
 // Add aggregates a flow observation by tuple including cgroup ID, accounting overflow as lost.
 func (s *Sender) Add(f model.Flow) {
+	if len(f.SrcIP) > maxIPBytes || len(f.DstIP) > maxIPBytes || len(f.BackendIP) > maxIPBytes ||
+		len(f.Protocol) > maxProtocolBytes || len(f.Direction) > maxDirectionBytes {
+		s.Lost(1)
+		return
+	}
 	key := flowKey{
 		srcIP:       f.SrcIP,
 		dstIP:       f.DstIP,
@@ -162,15 +174,20 @@ func (s *Sender) Add(f model.Flow) {
 		cgroupID:    f.CgroupID,
 	}
 
-	var obsNano int64
-	if !f.Observed.IsZero() {
-		obsNano = f.Observed.UnixNano()
+	observed := f.Observed
+	if observed.IsZero() {
+		observed = time.Now()
 	}
+	obsNano := observed.UnixNano()
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	if agg, ok := s.flows[key]; ok {
+		if f.Bytes > math.MaxUint64-agg.bytes || f.Packets > math.MaxUint64-agg.packets {
+			s.Lost(1)
+			return
+		}
 		agg.bytes += f.Bytes
 		agg.packets += f.Packets
 		if obsNano > agg.observedUnixNano {
@@ -203,7 +220,11 @@ func (s *Sender) Lost(n uint64) {
 // Capability updates the agent observation capability string reported in batches.
 func (s *Sender) Capability(cap string) {
 	s.mu.Lock()
-	s.capability = cap
+	if len(cap) > maxIdentityBytes {
+		s.capability = "unknown"
+	} else {
+		s.capability = cap
+	}
 	s.mu.Unlock()
 }
 
@@ -247,6 +268,13 @@ func (s *Sender) Metrics() string {
 
 // Run streams aggregated flow batches and heartbeats until ctx is cancelled.
 func (s *Sender) Run(ctx context.Context) error {
+	if ctx == nil {
+		return errors.New("sender: nil context")
+	}
+	if !s.running.CompareAndSwap(false, true) {
+		return errors.New("sender: already running")
+	}
+	defer s.running.Store(false)
 	var (
 		pending pendingBatch
 		attempt int
@@ -294,13 +322,13 @@ func (s *Sender) Run(ctx context.Context) error {
 }
 
 func (s *Sender) dial(ctx context.Context) (*grpc.ClientConn, error) {
-	rawToken, err := os.ReadFile(s.cfg.TokenFile)
+	rawToken, err := readBoundedFile(s.cfg.TokenFile, maxTokenBytes+1)
 	if err != nil {
 		return nil, fmt.Errorf("read token file: %w", err)
 	}
 	token := strings.TrimSpace(string(rawToken))
-	if token == "" {
-		return nil, errors.New("token file is empty")
+	if token == "" || len(token) > maxTokenBytes {
+		return nil, errors.New("token file is empty or exceeds limit")
 	}
 
 	tlsCfg := &tls.Config{
@@ -387,7 +415,7 @@ func (s *Sender) runStream(ctx context.Context, conn *grpc.ClientConn, pending *
 	stopTimer(ackTimer)
 	defer ackTimer.Stop()
 
-	if err := s.sendPendingBatch(stream, ackTimer, pending); err != nil {
+	if err := s.sendPendingBatch(stream, streamCancel, ackTimer, pending); err != nil {
 		return false, err
 	}
 
@@ -416,19 +444,19 @@ func (s *Sender) runStream(ctx context.Context, conn *grpc.ClientConn, pending *
 			}
 
 		case <-ticker.C:
-			if err := s.sendNextBatch(stream, ackTimer, pending); err != nil {
+			if err := s.sendNextBatch(stream, streamCancel, ackTimer, pending); err != nil {
 				return ackedAny, err
 			}
 		}
 	}
 }
 
-func (s *Sender) sendPendingBatch(stream v1.Telemetry_StreamFlowsClient, ackTimer *time.Timer, pending *pendingBatch) error {
+func (s *Sender) sendPendingBatch(stream v1.Telemetry_StreamFlowsClient, streamCancel context.CancelFunc, ackTimer *time.Timer, pending *pendingBatch) error {
 	if pending.batch == nil {
 		return nil
 	}
 	s.batchesSent.Add(1)
-	if err := stream.Send(pending.batch); err != nil {
+	if err := sendWithDeadline(stream, pending.batch, streamCancel, ackTimeout); err != nil {
 		s.recordBatchFailure(pending)
 		return err
 	}
@@ -437,13 +465,13 @@ func (s *Sender) sendPendingBatch(stream v1.Telemetry_StreamFlowsClient, ackTime
 	return nil
 }
 
-func (s *Sender) sendNextBatch(stream v1.Telemetry_StreamFlowsClient, ackTimer *time.Timer, pending *pendingBatch) error {
+func (s *Sender) sendNextBatch(stream v1.Telemetry_StreamFlowsClient, streamCancel context.CancelFunc, ackTimer *time.Timer, pending *pendingBatch) error {
 	if pending.batch != nil {
 		return nil
 	}
 	pending.batch = s.buildBatch()
 	pending.retries = 0
-	return s.sendPendingBatch(stream, ackTimer, pending)
+	return s.sendPendingBatch(stream, streamCancel, ackTimer, pending)
 }
 
 func (s *Sender) handleRecvResult(res recvResult, ackTimer *time.Timer, pending *pendingBatch) (bool, error) {
