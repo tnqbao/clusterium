@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -290,5 +291,64 @@ func TestStaticHandlerPathIsolation(t *testing.T) {
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("handleStatic(%q) status = %d, want 404", rawPath, rec.Code)
 		}
+	}
+}
+
+func TestStaticDoesNotChangeOperationalMethodHandling(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		files fs.FS
+	}{
+		{name: "backend-only"},
+		{name: "with-static", files: newTestStaticFS()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := NewWithStaticFS(nil, nil, nil, nil, 0, tc.files)
+			for _, route := range []string{"/healthz", "/readyz", "/metrics", "/api/v1/cluster", "/api/v1/stream", "/api/v1/assets/manifest"} {
+				rec := httptest.NewRecorder()
+				srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, route, nil))
+				if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "GET, HEAD" {
+					t.Errorf("POST %s: status = %d, Allow = %q; want 405 and GET, HEAD", route, rec.Code, rec.Header().Get("Allow"))
+				}
+			}
+			rec := httptest.NewRecorder()
+			srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/unknown", nil))
+			if rec.Code != http.StatusNotFound {
+				t.Errorf("POST to unknown API route: status = %d, want 404", rec.Code)
+			}
+		})
+	}
+}
+
+type nonSeekableStaticFS struct {
+	fs.FS
+	onRead func()
+}
+
+func (f nonSeekableStaticFS) Open(name string) (fs.File, error) {
+	file, err := f.FS.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	return nonSeekableStaticFile{File: file, onRead: f.onRead}, nil
+}
+
+type nonSeekableStaticFile struct {
+	fs.File
+	onRead func()
+}
+
+func (f nonSeekableStaticFile) Read(p []byte) (int, error) {
+	f.onRead()
+	return f.File.Read(p)
+}
+
+func TestStaticRejectsNonSeekableFileWithoutReading(t *testing.T) {
+	files := nonSeekableStaticFS{FS: newTestStaticFS(), onRead: func() { t.Error("non-seekable asset should not be read") }}
+	srv := NewWithStaticFS(nil, nil, nil, nil, 0, files)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", rec.Code)
 	}
 }

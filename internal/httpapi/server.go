@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -44,6 +43,7 @@ type Server struct {
 	extraMetrics func() string
 	interval     time.Duration
 	staticFS     fs.FS
+	staticMux    *http.ServeMux
 	mux          *http.ServeMux
 
 	wsSubscribers atomic.Int64
@@ -89,6 +89,10 @@ func NewWithStaticFS(store Store, status func() map[string]bool, manifest []byte
 		workSlots:      make(chan struct{}, maxSnapshotWork),
 	}
 	s.registerRoutes()
+	if staticFS != nil {
+		s.staticMux = http.NewServeMux()
+		s.staticMux.HandleFunc("GET /", s.handleStatic)
+	}
 	return s
 }
 
@@ -101,6 +105,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer s.releaseWork()
+	}
+	// Keep API and operational routing independent of the optional frontend.
+	if s.staticMux != nil && !isReservedPath(path.Clean("/"+r.URL.Path)) {
+		s.staticMux.ServeHTTP(w, r)
+		return
 	}
 	s.mux.ServeHTTP(w, r)
 }
@@ -151,11 +160,6 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/capabilities", s.handleCapabilities)
 	s.mux.HandleFunc("GET /api/v1/assets/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /api/v1/stream", s.handleStream)
-	s.mux.HandleFunc("/api", http.NotFound)
-	s.mux.HandleFunc("/api/", http.NotFound)
-	if s.staticFS != nil {
-		s.mux.HandleFunc("/", s.handleStatic)
-	}
 }
 
 // StatusResponse represents health or readiness status.
@@ -470,12 +474,9 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 
 	rs, ok := file.(io.ReadSeeker)
 	if !ok {
-		data, err := io.ReadAll(file)
-		if err != nil {
-			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
-			return
-		}
-		rs = bytes.NewReader(data)
+		// Embedded assets are seekable; reject unsupported files without buffering them.
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		return
 	}
 
 	w.Header().Set("Content-Type", staticContentType(targetPath))
@@ -528,7 +529,7 @@ func openRegularFile(staticFS fs.FS, target string) (string, fs.File, fs.FileInf
 		return "", nil, nil, false
 	}
 	info, err := f.Stat()
-	if err != nil || info.IsDir() {
+	if err != nil || !info.Mode().IsRegular() {
 		_ = f.Close()
 		return "", nil, nil, false
 	}
