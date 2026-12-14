@@ -8,7 +8,7 @@ import { useCluster } from "../src/useCluster";
 
 import type { CityProps } from "../src/City";
 import { collectRelated, MAX_ROWS, namespaceScope, paginate, type PageSlice } from "../src/dashboard-state";
-import { normalizeKind, scopeCityEntities } from "../src/city-layout";
+import { nodeComponentHints, normalizeKind, scopeCityEntities } from "../src/city-layout";
 
 const City = dynamic<CityProps>(() => import("../src/City"), { ssr: false });
 
@@ -379,6 +379,7 @@ export default function HomePage() {
       && (!filteredUids || (filteredUids.has(aggregate.from) && filteredUids.has(aggregate.to))));
 
   const selectedEntity = selectedUid ? (entityByUid.get(selectedUid) ?? null) : null;
+  const selectedNodeComponents = useMemo(() => selectedEntity ? nodeComponentHints(selectedEntity, systemPods) : [], [selectedEntity, systemPods]);
   const related = useMemo(() => ({
     edges: selectedUid ? collectRelated(edges, (e) => e.from === selectedUid || e.to === selectedUid) : { items: [], total: 0 },
     flows: selectedUid ? collectRelated(podFlows, (f) => f.from === selectedUid || f.to === selectedUid) : { items: [], total: 0 },
@@ -518,8 +519,8 @@ export default function HomePage() {
           {selectedEntity ? (
             <div>
             <div className="panel-meta">
-              {filteredUids && !filteredUids.has(selectedEntity.uid) && <p>Selection is outside the current filters.</p>}
-              <button type="button" className="reset-btn" onClick={revealInMap}>Show in namespace view</button>
+              {filteredUids && !filteredUids.has(selectedEntity.uid) && !cityEntities.some((entity) => entity.uid === selectedEntity.uid) && <p>Selection is outside the current filters.</p>}
+              {normalizeKind(selectedEntity) !== "node" && <button type="button" className="reset-btn" onClick={revealInMap}>Show in namespace view</button>}
             </div>
             <EntityInspector
               entity={selectedEntity}
@@ -531,10 +532,23 @@ export default function HomePage() {
               onSelect={setSelectedUid}
               onReset={() => setSelectedUid(null)}
             />
+            {selectedNodeComponents.length > 0 && (
+              <section className="capture-note" aria-label="Node components">
+                <h2>Node components</h2>
+                <dl className="detail-grid">
+                  {selectedNodeComponents.map(({ name, evidence }) => (
+                    <div key={name} style={{ display: "contents" }}>
+                      <dt>{name}</dt><dd>{evidence === "observed-pod" ? "Pod discovered" : evidence === "role" ? "Expected by role" : "Unverified"}</dd>
+                    </div>
+                  ))}
+                </dl>
+                <p>Component evidence is not a health check.</p>
+              </section>
+            )}
             </div>
           ) : tab === "topology" ? (
             <>
-              <NodeDirectory records={filteredEntities} onSelect={setSelectedUid} />
+              <NodeDirectory records={cityEntities} onSelect={setSelectedUid} />
               <div className="capture-note">
                 <h2>Traffic</h2>
                 {snapshot ? ebpfReports

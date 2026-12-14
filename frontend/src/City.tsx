@@ -1500,6 +1500,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
         {layout.islands.map((isl) => (
           <div
             key={isl.key}
+            data-island-badge={isl.key}
             ref={(el) => {
               if (el) islandLabelElsRef.current.set(isl.key, el);
               else islandLabelElsRef.current.delete(isl.key);
@@ -1510,10 +1511,12 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
               top: 0,
               visibility: 'hidden',
               willChange: 'transform',
-              maxWidth: isMobile ? 132 : 196,
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              padding: isMobile ? '2px 7px' : '3px 9px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: isMobile ? 4 : 6,
+              maxWidth: isMobile ? 166 : 230,
+              lineHeight: 1.3,
+              padding: isMobile ? '3px 7px' : '4px 9px',
               borderRadius: 999,
               background: '#102630',
               border: '1px solid #75bbae',
@@ -1526,19 +1529,15 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
               zIndex: 3,
             }}
           >
-            {isl.buildings.some((b) => isControlPlaneNode(b.entity)) && <span style={{ color: '#ffcf75' }}>{isMobile ? 'CP · ' : 'Control plane · '}</span>}
-            {isl.title}{' '}
-            <span style={{ fontWeight: 500, fontSize: isMobile ? 9 : 10, color: '#88e5cd' }}>
+            {isl.buildings.some((b) => isControlPlaneNode(b.entity)) && (
+              <span aria-label="Control plane" style={{ color: '#ffcf75', flexShrink: 0 }}>CP</span>
+            )}
+            <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{isl.title}</span>
+            <span style={{ flexShrink: 0, fontWeight: 500, fontSize: isMobile ? 9 : 10, color: '#88e5cd' }}>
               {isl.key.startsWith('node:')
-                ? `${isl.buildings.filter((building) => building.kindNorm === 'pod').length} pods shown`
-                 : `${isl.buildings.length} shown`}
+                ? `${isl.buildings.filter((building) => building.kindNorm === 'pod').length} pods`
+                : `${isl.buildings.length} shown`}
             </span>
-            {nodeHints.get(isl.key)?.map(({ name, evidence }) => (
-              <span key={name} aria-label={`${name}: ${componentEvidence[evidence]}`}
-                style={{ display: 'block', fontWeight: 500, color: evidence === 'unverified' ? '#ffd58d' : '#d4e5eb' }}>
-                {name}{evidence === 'unverified' ? ' · unverified' : evidence === 'observed-pod' ? ' · Pod' : ' · role'}
-              </span>
-            ))}
           </div>
         ))}
 
