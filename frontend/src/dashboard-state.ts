@@ -32,7 +32,7 @@ export function collectRelated<T>(items: readonly T[], isRelated: (item: T) => b
 
 export function namespaceScope(namespaces: readonly string[], selected: string, query: string) {
   const active = selected && namespaces.includes(selected) ? selected : '';
-  const search = query.trim().toLowerCase();
+  const search = namespaces.length > MAX_ROWS ? query.trim().toLowerCase() : "";
   const choices: string[] = [];
   if (active) choices.push(active);
   for (const candidate of namespaces) {

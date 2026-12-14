@@ -23,3 +23,7 @@ test("related rows retain exact totals without retaining a large matched array",
 test("pagination clamps a page when a replacement snapshot has fewer rows", () => {
   assert.deepEqual(paginate(["only"], 99), { items: ["only"], page: 0, totalPages: 1, total: 1, start: 1, end: 1 });
 });
+
+test("a search entered for a large namespace list cannot hide options after it shrinks", () => {
+  assert.deepEqual(namespaceScope(["a","b"], "", "gone").choices, ["a","b"]);
+});
