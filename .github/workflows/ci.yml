@@ -13,6 +13,9 @@ on:
 permissions:
   contents: read
 
+env:
+  NEXT_TELEMETRY_DISABLED: "1"
+
 jobs:
   verify:
     name: Format, Vet, Build, Race, Images, and Helm
@@ -30,6 +33,13 @@ jobs:
       - name: Set up Helm
         uses: azure/setup-helm@v4
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
       - name: Check Go formatting
         run: make fmt
 
@@ -44,6 +54,11 @@ jobs:
 
       - name: Build OCI runtime image layouts
         run: make images
+
+      - name: Verify embedded webui Go packages
+        run: |
+          go vet -tags webui ./frontend ./internal/httpapi ./cmd/clusterium-core
+          go test -race -tags webui ./frontend ./internal/httpapi ./cmd/clusterium-core
 
       - name: Lint and template Helm chart
         run: make helm
