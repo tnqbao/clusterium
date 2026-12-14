@@ -2,6 +2,7 @@ import type { Edge, Entity } from './live';
 
 export const MAX_VISIBLE_MODELS = 120;
 export const MAX_VISIBLE_LINES = 180;
+const MAX_VIRTUAL_SERVICES = 12;
 
 // Exact 59 allowlisted GLB asset IDs from assets/manifest.json.
 export const ALLOWLISTED_ASSET_IDS: ReadonlySet<string> = new Set([
@@ -331,6 +332,7 @@ export function computeCityLayout(
   selected: string | null,
   mode: GroupMode,
   memory: LayoutMemory,
+  includeObservedServices = false,
 ): CityLayoutResult {
   memory.resetIfModeChanged(mode);
 
@@ -349,14 +351,50 @@ export function computeCityLayout(
       a.uid.localeCompare(b.uid),
   );
 
-  const totalEligibleModels = eligible.length;
-  const modelsCapped = totalEligibleModels > MAX_VISIBLE_MODELS;
-  const chosenEntities = modelsCapped ? eligible.slice(0, MAX_VISIBLE_MODELS) : eligible;
+  const chosenEntities = eligible.slice(0, MAX_VISIBLE_MODELS);
+  let virtualEligible = 0;
+  const virtualServices = new Set<string>();
+  if (includeObservedServices && mode === 'node') {
+    const visiblePods = new Set(chosenEntities.filter((e) => normalizeKind(e) === 'pod').map((e) => e.uid));
+    const serviceByUid = new Map(entities.filter((e) => e.uid && normalizeKind(e) === 'service').map((e) => [e.uid, e]));
+    const observedTargets = new Map<string, string>();
+    for (const edge of edges) {
+      if (edge.type === 'OBSERVED_NETWORK_FLOW' && edge.origin === 'observed'
+        && visiblePods.has(edge.from) && serviceByUid.has(edge.to) && !observedTargets.has(edge.to)) {
+        observedTargets.set(edge.to, edge.from);
+      }
+    }
+    virtualEligible = observedTargets.size;
+    const protectedSources = new Set<string>();
+    const orderedTargets = [...observedTargets];
+    if (selected && observedTargets.has(selected)) {
+      const selectedIndex = orderedTargets.findIndex(([uid]) => uid === selected);
+      orderedTargets.unshift(orderedTargets.splice(selectedIndex, 1)[0]);
+    }
+    for (const [uid, source] of orderedTargets) {
+      if (virtualServices.size >= MAX_VIRTUAL_SERVICES) break;
+      if (!visiblePods.has(source)) continue;
+      if (chosenEntities.length >= MAX_VISIBLE_MODELS) {
+        const removable = chosenEntities.findLastIndex((e) => e.uid !== selected && e.uid !== source
+          && visiblePods.has(e.uid) && !protectedSources.has(e.uid));
+        if (removable < 0) continue;
+        visiblePods.delete(chosenEntities[removable].uid);
+        chosenEntities.splice(removable, 1);
+      }
+      protectedSources.add(source);
+      virtualServices.add(uid);
+      chosenEntities.push(serviceByUid.get(uid)!);
+    }
+  }
+  const totalEligibleModels = eligible.length + virtualEligible;
+  const modelsCapped = chosenEntities.length < totalEligibleModels;
 
   const grouped = new Map<string, { title: string; subtitle: string; items: Entity[] }>();
 
   for (const entity of chosenEntities) {
-    const info = resolveIslandIdentity(entity, mode === 'node' ? physicalNodeName(entity) : undefined);
+    const info = virtualServices.has(entity.uid)
+      ? { key: 'virtual:services', title: 'Observed Services', subtitle: 'Virtual · not a node' }
+      : resolveIslandIdentity(entity, mode === 'node' ? physicalNodeName(entity) : undefined);
     let bucket = grouped.get(info.key);
     if (!bucket) {
       bucket = { title: info.title, subtitle: info.subtitle, items: [] };

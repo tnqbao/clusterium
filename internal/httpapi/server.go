@@ -32,6 +32,7 @@ const (
 // Store provides point-in-time snapshots and incremental deltas.
 type Store interface {
 	Snapshot() model.Snapshot
+	Cursor() (string, uint64)
 	Since(epoch string, after uint64, limit int) ([]model.Delta, bool)
 }
 

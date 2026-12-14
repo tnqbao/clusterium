@@ -5,7 +5,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { Edge, Entity } from './live';
+import type { Edge, Entity, FlowActivity } from './live';
+import { ObservedTrips } from './ObservedTrips';
 import { animateModel, movingPart, type Motion } from './city-motion';
 import {
   ALLOWLISTED_ASSET_IDS,
@@ -28,6 +29,9 @@ export interface CityProps {
   onSelect: (uid: string) => void;
   filterKey?: string;
   initialGroupMode?: GroupMode;
+  observations?: readonly FlowActivity[];
+  telemetryLive?: boolean;
+  baseline?: number;
 }
 
 const GROUND_Y = 1.615;
@@ -230,6 +234,7 @@ interface SceneEngine {
   linksGroup: THREE.Group;
   buildings: Map<string, MountedBuilding>;
   getTemplate: (assetId: string) => Template;
+  trips: ObservedTrips;
   sharedGeos: Set<THREE.BufferGeometry>;
   sharedMats: Set<THREE.Material>;
   unitBox: THREE.BoxGeometry;
@@ -266,7 +271,7 @@ interface SceneEngine {
   requestFrame: () => void;
 }
 
-export default function City({ entities, edges, selected, onSelect, filterKey, initialGroupMode }: CityProps): React.ReactElement {
+export default function City({ entities, edges, selected, onSelect, filterKey, initialGroupMode, observations, telemetryLive = false, baseline = 0 }: CityProps): React.ReactElement {
   const autoMode = useMemo(() => defaultGroupMode(entities), [entities]);
   const [manualMode, setManualMode] = useState<GroupMode | null>(initialGroupMode ?? null);
   const groupMode: GroupMode = manualMode ?? autoMode;
@@ -282,7 +287,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
   if (!memoryRef.current) memoryRef.current = new LayoutMemory();
 
   const layout: CityLayoutResult = useMemo(
-    () => computeCityLayout(entities, edges, selected, groupMode, memoryRef.current!),
+    () => computeCityLayout(entities, edges, selected, groupMode, memoryRef.current!, true),
     [entities, edges, selected, groupMode],
   );
 
@@ -296,6 +301,10 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
   const selectedRef = useRef(selected);
+  const telemetryLiveRef = useRef(telemetryLive);
+  telemetryLiveRef.current = telemetryLive;
+  const consumedObservations = useRef(observations);
+  const trafficScope = useRef('');
   selectedRef.current = selected;
   const reducedMotionRef = useRef(reducedMotion);
   reducedMotionRef.current = reducedMotion || paused;
@@ -485,7 +494,8 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
     const propsGroup = new THREE.Group();
     const buildingsGroup = new THREE.Group();
     const linksGroup = new THREE.Group();
-    scene.add(islandsGroup, propsGroup, buildingsGroup, linksGroup);
+    const trafficGroup = new THREE.Group();
+    scene.add(islandsGroup, propsGroup, buildingsGroup, linksGroup, trafficGroup);
 
     const sharedGeos = new Set<THREE.BufferGeometry>([waterGeo]);
     const sharedMats = new Set<THREE.Material>([waterMat]);
@@ -579,6 +589,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
       linksGroup,
       buildings: new Map(),
       getTemplate,
+      trips: new ObservedTrips(trafficGroup, getTemplate),
       sharedGeos,
       sharedMats,
       unitBox,
@@ -759,6 +770,8 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
         if (hasMotion) motionTime = elapsed;
       }
       previousMotionFrame = hasMotion ? now : null;
+      const canShowTraffic = telemetryLiveRef.current && !document.hidden && !reducedMotionRef.current;
+      const trafficMoving = canShowTraffic ? engine.trips.tick(now) : (engine.trips.clear(), false);
       controls.enableDamping = !reducedMotionRef.current;
       const dampingMoved = runControlsUpdate();
 
@@ -780,7 +793,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
       projectOverlayLabels();
       engine.needsRender = false;
 
-      if ((dampingMoved || pulsing || hasMotion) && !rafId && !engine.disposed) {
+      if ((dampingMoved || pulsing || hasMotion || trafficMoving) && !rafId && !engine.disposed) {
         rafId = window.requestAnimationFrame(tick);
       }
     };
@@ -835,6 +848,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       controls.dispose();
+      engine.trips.dispose();
 
       disposeObjectTree(islandsGroup, sharedGeos, sharedMats);
       disposeObjectTree(propsGroup, sharedGeos, sharedMats);
@@ -1270,6 +1284,24 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
 
     engine.requestFrame();
   }, [layout, selected, groupMode, filterKey, assetRevision]);
+
+  useEffect(() => {
+    const engine = engineRef.current;
+    const changed = consumedObservations.current !== observations;
+    consumedObservations.current = observations;
+    if (!engine) return;
+    const scope = JSON.stringify([baseline, groupMode, filterKey, layout.buildings.map((b) => [b.uid, b.islandKey, b.x, b.z])]);
+    if (scope !== trafficScope.current || !telemetryLive || reducedMotion || paused || document.hidden) {
+      trafficScope.current = scope;
+      engine.trips.clear();
+      engine.requestFrame();
+      return;
+    }
+    if (changed && observations?.length) {
+      engine.trips.enqueue(layout, observations, performance.now());
+      engine.requestFrame();
+    }
+  }, [layout, observations, telemetryLive, baseline, groupMode, filterKey, reducedMotion, paused]);
 
   const handleToggleGroupMode = () => {
     const next: GroupMode = groupMode === 'node' ? 'namespace' : 'node';

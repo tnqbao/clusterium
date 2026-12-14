@@ -32,6 +32,12 @@ func (f *fakeStore) Snapshot() model.Snapshot {
 	return f.snap
 }
 
+func (f *fakeStore) Cursor() (string, uint64) {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return f.snap.Epoch, f.snap.Sequence
+}
+
 func (f *fakeStore) Since(epoch string, after uint64, limit int) ([]model.Delta, bool) {
 	f.mu.RLock()
 	defer f.mu.RUnlock()

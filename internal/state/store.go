@@ -309,6 +309,13 @@ func (s *Store) copySnapshot() (string, uint64, []model.Entity, []model.Edge, []
 	return s.epoch, s.seq, entities, edges, flows, agents
 }
 
+// Cursor returns the current epoch and sequence without copying the topology.
+func (s *Store) Cursor() (string, uint64) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.epoch, s.seq
+}
+
 // Since returns deltas strictly after the given sequence for the matching epoch.
 // It returns false on epoch mismatch, replay gap, or invalid future sequence.
 func (s *Store) Since(epoch string, after uint64, limit int) ([]model.Delta, bool) {

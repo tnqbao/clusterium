@@ -519,3 +519,22 @@ test("only positive Node label evidence picks the control-plane landmark", () =>
   assert.equal(resolveAssetId(makeEntity("unverified", {kind:"Node", name:"master-like", control_plane:false})), "application");
   assert.equal(resolveAssetId(makeEntity("non-node", {kind:"Pod", control_plane:true})), "application");
 });
+
+test("an observed Service uses a virtual island and does not displace its visible caller", () => {
+  const nodes = Array.from({length: 100}, (_, i) => makeEntity(`node-${i}`, {kind:"Node", node_name:undefined}));
+  const pods = Array.from({length: 25}, (_, i) => makeEntity(`pod-${String(i).padStart(2, "0")}`, {node_name:"node-1"}));
+  const service = makeEntity("target", {kind:"Service", node_name:undefined});
+  const unobserved = makeEntity("declared", {kind:"Service", node_name:undefined});
+  const edges = [
+    makeEdge("a", "pod-19", service.uid, {type:"OBSERVED_NETWORK_FLOW"}),
+    makeEdge("b", "pod-19", unobserved.uid, {type:"OBSERVED_NETWORK_FLOW", origin:"inferred"}),
+  ];
+  const records = [...nodes, ...pods, service, unobserved];
+  const layout = computeCityLayout(records, edges, null, "node", new LayoutMemory(), true);
+  assert.equal(layout.buildings.length, MAX_VISIBLE_MODELS);
+  assert.equal(layout.buildingByUid.get(service.uid)?.islandKey, "virtual:services");
+  assert.equal(layout.buildingByUid.get("pod-19")?.islandKey, "node:node-1");
+  assert.equal(layout.buildingByUid.has(unobserved.uid), false);
+  const namespaced = computeCityLayout([pods[19], service, unobserved], edges, null, "namespace", new LayoutMemory(), true);
+  assert.equal(namespaced.buildingByUid.get(service.uid)?.islandKey, "ns:default");
+});
