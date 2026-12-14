@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { Fragment, useMemo, useState } from "react";
 import type { Aggregate, Edge, Entity } from "../src/live";
+import { NodeDirectory } from "../src/NodeDirectory";
 import { useCluster } from "../src/useCluster";
 
 import type { CityProps } from "../src/City";
@@ -363,7 +364,11 @@ export default function HomePage() {
   const pagedAgents = useMemo(() => paginate(filteredAgents, agentPage), [filteredAgents, agentPage]);
 
   const entityEmptyMessage = !snapshot ? "Waiting for cluster inventory." : entities.length === 0 ? "No entities reported yet." : "No entities match the current filters.";
-  const flowEmptyMessage = !snapshot ? "Waiting for flow data." : podFlows.length === 0 ? "No pod flows observed yet." : "No pod flows match the current filters.";
+  const ebpfReports = agents.filter((agent) => agent.capability.startsWith("ebpf:")).length;
+  const flowEmptyMessage = !snapshot ? "Waiting for flow data."
+    : podFlows.length === 0 ? (ebpfReports ? "No pod flows observed yet."
+      : "No retained eBPF reports or pod flows. Discovery still shows pod placement.")
+    : "No pod flows match the current filters.";
   const agentEmptyMessage = !snapshot ? "Waiting for agent reports." : agents.length === 0 ? "No agent reports yet." : "No agents match the current filters.";
 
   return (
@@ -371,7 +376,7 @@ export default function HomePage() {
       <header className="topbar">
         <div className="brand">
           <img className="logo" src="/clusterium-icon.png" alt="Clusterium" width={28} height={28} />
-          <span className="wordmark">Clusterium</span>
+          <span className="wordmark">Cluster<span>ium</span></span>
         </div>
         <nav className="tabs" aria-label="Primary views">
           {TABS.map((t) => (
@@ -496,6 +501,17 @@ export default function HomePage() {
               onReset={() => setSelectedUid(null)}
             />
             </div>
+          ) : tab === "topology" ? (
+            <>
+              <NodeDirectory records={filteredEntities} onSelect={setSelectedUid} />
+              <div className="capture-note">
+                <h2>Traffic</h2>
+                {snapshot ? ebpfReports
+                  ? `${ebpfReports} agents last reported eBPF capability. See Agents for last seen.`
+                  : "No retained reports of eBPF capture. Placement comes from Kubernetes discovery."
+                  : "Waiting for the first snapshot."}
+              </div>
+            </>
           ) : tab === "inventory" ? (
             <KindBreakdown breakdown={kindBreakdown} total={filteredEntities.length} />
           ) : (

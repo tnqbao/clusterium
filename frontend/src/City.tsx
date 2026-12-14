@@ -436,7 +436,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
 
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMapping = THREE.NoToneMapping;
     renderer.toneMappingExposure = 1.02;
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
@@ -446,7 +446,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
 
     // Light sea / warm island town palette.
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#d8edf0');
+    scene.background = new THREE.Color('#336f79');
 
     const camera = new THREE.OrthographicCamera(-65, 65, 45, -45, -300, 1600);
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -464,7 +464,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
     scene.add(hemi, sun, fill);
 
     const waterGeo = new THREE.PlaneGeometry(1800, 1800);
-    const waterMat = new THREE.MeshStandardMaterial({ color: 0x6bb5c3, roughness: 0.86, metalness: 0.03 });
+    const waterMat = new THREE.MeshBasicMaterial({ color: 0x336f79 });
     const water = new THREE.Mesh(waterGeo, waterMat);
     water.rotation.x = -Math.PI / 2;
     water.position.y = 0.12;
@@ -576,8 +576,8 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
       treeFallbackTrunkMat: makeStdMat(0x7d654e),
       treeFallbackLeafMat: makeStdMat(0x5f884b),
       treeFallbackGeo,
-      islandMats: [makeStdMat(0x9bb57b), makeStdMat(0xe2d2b0), makeStdMat(0x8a9488)],
-      roadMat: makeStdMat(0x454f52),
+      islandMats: [makeStdMat(0xa5b67b), makeStdMat(0xe2d2b0), makeStdMat(0x8a9488)],
+      roadMat: makeStdMat(0x303638),
       curbMat: makeStdMat(0xcfc4ae),
       stripeMat: makeStdMat(0xf3e4b7),
       plazaMat: makeStdMat(0xe0d6c2),
@@ -1372,9 +1372,9 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
               textOverflow: 'ellipsis',
               padding: isMobile ? '2px 7px' : '3px 9px',
               borderRadius: 999,
-              background: 'rgba(250, 244, 230, 0.92)',
-              border: '1px solid rgba(154, 137, 108, 0.65)',
-              color: '#2c3e42',
+              background: '#102630',
+              border: '1px solid #75bbae',
+              color: '#ffffff',
               fontSize: isMobile ? 10 : 11,
               fontWeight: 700,
               letterSpacing: '0.03em',
@@ -1384,8 +1384,10 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
             }}
           >
             {isl.title}{' '}
-            <span style={{ fontWeight: 500, fontSize: isMobile ? 9 : 10, color: '#647678' }}>
-              ({isl.buildings.length})
+            <span style={{ fontWeight: 500, fontSize: isMobile ? 9 : 10, color: '#88e5cd' }}>
+              {isl.key.startsWith('node:')
+                ? `${isl.buildings.filter((building) => building.kindNorm === 'pod').length} pods shown`
+                : `${isl.buildings.length} shown`}
             </span>
           </div>
         ))}
