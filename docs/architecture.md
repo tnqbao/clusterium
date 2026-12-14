@@ -28,14 +28,14 @@ Clusterium (`github.com/tnqbao/clusterium`) is a Kubernetes topology discovery a
 ## 2. Kubernetes Discovery & Normalization (`clusterium-core`)
 - **Bounded controllers**: Uses `client-go` dynamic clients with one synchronous list/watch controller per allowlisted resource (14 standard plus at most seven optional resources). No application event FIFO or shared-informer notification ring is retained.
 - **Inventory bounds**: LIST requests use pages of 32 objects and at most two pages are processed concurrently. Each controller retains at most 10,000 projected objects and 32 MiB of estimated DTO/collection bytes; individual projected objects are limited to 256 KiB. All controllers share a 128 MiB estimated-byte budget for live and staging inventories together. These are application inventory limits, not a measurement or exact upper bound on process RSS, transient API decoding, or downstream graph memory.
-- **Reconciliation and overflow**: A complete paginated LIST with a consistent collection resource version is staged before opening WATCH at that version. Reconcile by namespace/name and UID; remove missing and replaced objects before upserting changed objects. WATCH events are consumed synchronously. On interruption, readiness becomes false and the controller relists; discovery errors count interruptions (not a guessed number of missed events). Intermediate transitions during an outage may be missed. Capacity exhaustion returns a fatal error rather than silently dropping objects or claiming complete inventory. The Core runtime must propagate this error to shutdown. Live scale, reconnect and memory measurements remain verification gates.
+- **Reconciliation and overflow**: A complete paginated LIST with a consistent collection resource version is staged before opening WATCH at that version. Reconcile by namespace/name and UID; remove missing and replaced objects before upserting changed objects. WATCH events are consumed synchronously. On interruption, readiness becomes false and the controller relists; discovery errors count interruptions (not a guessed number of missed events). Intermediate transitions during an outage may be missed. Capacity exhaustion returns a fatal error rather than silently dropping objects or claiming complete inventory. The Core runtime propagates this error through its fatal component error channel and starts shutdown. Live scale, reconnect and memory measurements remain verification gates.
 - **Read-Only Scope**: Strictly `get`, `list`, and `watch`. Never reads `Secret` resources or inspects container/network payloads.
 - **DTO Normalization**: Incoming unstructured objects are immediately projected into strict allowlisted DTOs.
 - **Ownership & Placement**: Resolves workload hierarchy via UID ownership (`ownerReferences`) and binds Pods to Nodes exclusively via `spec.nodeName`.
 
 ## 3. Bounded Incremental Graph & Deterministic Classification
 - **In-Memory Graph**: Maintains a bounded, indexed in-memory graph supporting incremental updates, IP-to-workload history, and TTL-based eviction.
-- **Provenance & Confidence**: Every node and edge records explicit evidence, confidence score, and origin (`declared`, `observed`, or `inferred`).
+- **Provenance & Confidence**: Declared and observed edges and aggregate flows carry explicit evidence, confidence, and provenance where applicable. Entities do not have a general confidence field; classification has its own confidence.
 - **Lifecycle Replay**: Supports deterministic state reconstruction and lifecycle replay within bounded history limits.
 - **Asset Classification**: Embeds the unmodified 59-entry `assets/manifest.json` and runs deterministic classification to map workloads to visual asset entries.
 
@@ -48,15 +48,15 @@ Clusterium (`github.com/tnqbao/clusterium`) is a Kubernetes topology discovery a
 ## 5. Agent-to-Core Transport & Authentication
 - **Protocol**: gRPC v1 protobuf batch streaming over TLS.
 - **Authentication**: Agents authenticate using projected, audience-bound Kubernetes ServiceAccount tokens.
-- **Authorization & Binding**: `clusterium-core` validates tokens against Kubernetes public JWKS and verifies live Pod UID and node binding against the active discovery graph before accepting flow batches.
+- **Authorization & Binding**: `clusterium-core` validates tokens against the Kubernetes OIDC issuer and public JWKS and checks Pod UID, node, ServiceAccount, phase and termination before accepting batches. By default it uses the state store; when the agent namespace differs from a scoped watch namespace it uses a dedicated Pod binder. The latter still uses an informer with a capped binding map, but the informer queue and stale-watch authorization need hardening.
 
 ## 6. External APIs & Streaming (`clusterium-core`)
 - **REST & OpenAPI**: Versioned HTTP/REST API (`/api/v1/...`) backed by an OpenAPI specification.
 - **WebSocket Streaming**: Provides consistent initial snapshots followed by sequenced, bounded deltas and explicit resync handling when clients fall behind.
-- **Metrics**: Exposes bounded operational metrics for discovery, graph state, eBPF ingest, drops, and stream health.
+- **Metrics**: Exposes bounded operational metrics for discovery, graph state, eBPF ingest, drops, stream health, and the optional metrics.k8s.io/v1beta1 API availability gauge (not resource utilization).
 
 ## 7. Packaging & Deployment
 - **Helm Chart**: Single Helm chart deploying `clusterium-core` (Deployment) and `clusterium-agent` (DaemonSet) with least-privilege RBAC, minimal Linux capabilities for eBPF, and no external infrastructure dependencies.
 
 ### Declared topology capacity
-The declared graph limits retained nodes to 50,000, edges to 250,000, and estimated node/index storage to 128 MiB, with a 256 KiB per-node projection limit. Projection field and collection lengths are validated before allocation. An overflow invalidates the graph, emits deterministic removal deltas for all published edges, and rejects further upserts until rebuilt from an authoritative inventory. The graph exposes sticky health and a rejected-upsert counter; Core must propagate the degraded condition to operational readiness and metrics during runtime integration. These bounds are not an exact process RSS limit. Live scale and recovery remain unverified.
+The declared graph limits retained nodes to 50,000, edges to 250,000, and estimated node/index storage to 128 MiB, with a 256 KiB per-node projection limit. Projection field and collection lengths are validated before allocation. An overflow invalidates the graph, emits deterministic removal deltas for all published edges, and rejects further upserts until rebuilt from an authoritative inventory. The graph exposes sticky health and a rejected-upsert counter; The store exposes dependent graph/index health and the HTTP readiness endpoint checks that health. Detailed capacity/loss counters and authentication invalidation on interrupted discovery still require verification and follow-up. These bounds are not an exact process RSS limit. Live scale and recovery remain unverified.
