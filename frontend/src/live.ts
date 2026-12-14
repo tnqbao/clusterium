@@ -31,6 +31,7 @@ export interface Asset {
 }
 
 export interface Entity {
+  control_plane?: boolean;
   uid: string;
   kind: string;
   resource_kind?: string;
@@ -281,6 +282,7 @@ function isEntity(value: unknown): value is Entity {
     && optional(value.ips, (item) => rows(item, isString)) && optional(value.backends, (item) => rows(item, isString))
     && optional(value.containers, (item) => rows(item, isContainer)) && optional(value.endpoints, (item) => rows(item, isEndpoint))
     && optional(value.ports, (item) => rows(item, isPort)) && optional(value.ready, isBoolean)
+    && optional(value.control_plane, isBoolean)
     && [value.replicas, value.desired, value.updated].every((item) => optional(item, isInteger))
     && optional(value.asset, isAsset);
 }
