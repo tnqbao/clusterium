@@ -14,7 +14,7 @@ func TestProjectionRejectsUnexpectedKinds(t *testing.T) {
 	for _, kind := range []string{"Secret", "ConfigMap", "", "Unknown"} {
 		u := &unstructured.Unstructured{Object: map[string]any{
 			"kind": kind, "metadata": map[string]any{"uid": "uid", "name": "name"},
-			"data": map[string]any{"password": "not-for-cache"},
+			"data": map[string]any{"unexpectedField": "projection-fixture"},
 		}}
 		if _, err := projectEntity(u); err == nil {
 			t.Errorf("projectEntity accepted kind %q", kind)
