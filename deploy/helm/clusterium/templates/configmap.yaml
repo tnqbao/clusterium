@@ -14,6 +14,8 @@ data:
   AGENT_NAMESPACE: {{ .Release.Namespace | quote }}
   AGENT_SERVICE_ACCOUNT: {{ include "clusterium.agent.serviceAccountName" . | quote }}
   {{- end }}
+  DISCOVER_GATEWAY_API: {{ .Values.rbac.gatewayAPI.enabled | quote }}
+  DISCOVER_ROLLOUTS: {{ .Values.rbac.rollouts.enabled | quote }}
   WATCH_NAMESPACE: {{ .Values.core.watchNamespace | quote }}
   FLOW_TTL: {{ .Values.core.flowTTL | quote }}
   BATCH_INTERVAL: {{ .Values.core.batchInterval | quote }}

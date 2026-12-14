@@ -27,6 +27,8 @@ type Config struct {
 	AgentNamespace      string
 	AgentServiceAccount string
 	WatchNamespace      string
+	DiscoverGatewayAPI  bool
+	DiscoverRollouts    bool
 	FlowTTL             time.Duration
 	BatchInterval       time.Duration
 	Kubeconfig          string
@@ -70,6 +72,11 @@ func loadConfig(getenv func(string) string) (Config, error) {
 	pprofAddr, err := parseOptionalLoopbackAddr(getenv("PPROF_ADDR"), "PPROF_ADDR")
 	appendErr(err)
 
+	discoverGatewayAPI, err := parseOptionalBool(getenv("DISCOVER_GATEWAY_API"), "DISCOVER_GATEWAY_API")
+	appendErr(err)
+	discoverRollouts, err := parseOptionalBool(getenv("DISCOVER_ROLLOUTS"), "DISCOVER_ROLLOUTS")
+	appendErr(err)
+
 	if len(errs) > 0 {
 		return Config{}, errors.Join(errs...)
 	}
@@ -82,6 +89,8 @@ func loadConfig(getenv func(string) string) (Config, error) {
 		AgentNamespace:      grpcCfg.agentNamespace,
 		AgentServiceAccount: grpcCfg.agentServiceAccount,
 		WatchNamespace:      strings.TrimSpace(getenv("WATCH_NAMESPACE")),
+		DiscoverGatewayAPI:  discoverGatewayAPI,
+		DiscoverRollouts:    discoverRollouts,
 		FlowTTL:             flowTTL,
 		BatchInterval:       batchInterval,
 		Kubeconfig:          strings.TrimSpace(getenv("KUBECONFIG")),
@@ -212,4 +221,16 @@ func validatePort(port string) error {
 		return fmt.Errorf("invalid port %q", port)
 	}
 	return nil
+}
+
+// parseOptionalBool treats an unset option as disabled.
+func parseOptionalBool(raw, name string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "false":
+		return false, nil
+	case "true":
+		return true, nil
+	default:
+		return false, fmt.Errorf("%s must be true or false", name)
+	}
 }

@@ -421,3 +421,20 @@ func TestNamedKubeContextDoesNotMigrateLegacyConfig(t *testing.T) {
 		t.Fatalf("read-only context selection changed default file: %v", err)
 	}
 }
+
+func TestOptionalDiscoveryConfigIsOptIn(t *testing.T) {
+	env := map[string]string{}
+	cfg, err := loadConfig(func(key string) string { return env[key] })
+	if err != nil || cfg.DiscoverGatewayAPI || cfg.DiscoverRollouts {
+		t.Fatalf("default discovery options must be disabled: %v", err)
+	}
+	env["DISCOVER_GATEWAY_API"] = "true"
+	cfg, err = loadConfig(func(key string) string { return env[key] })
+	if err != nil || !cfg.DiscoverGatewayAPI || cfg.DiscoverRollouts {
+		t.Fatalf("only Gateway API must be enabled: %v", err)
+	}
+	env["DISCOVER_ROLLOUTS"] = "tru"
+	if _, err = loadConfig(func(key string) string { return env[key] }); err == nil {
+		t.Fatal("malformed opt-in must be rejected")
+	}
+}

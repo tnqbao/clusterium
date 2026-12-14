@@ -15,11 +15,18 @@ import (
 	"k8s.io/client-go/tools/cache"
 )
 
+// OptionalAPIs describes the extra API groups explicitly enabled by the operator.
+type OptionalAPIs struct {
+	Gateway  bool
+	Rollouts bool
+}
+
 // Engine watches allowlisted Kubernetes resources via bounded dynamic list/watch controllers.
 type Engine struct {
 	client    dynamic.Interface
 	api       discovery.DiscoveryInterface
 	namespace string
+	optional  OptionalAPIs
 	upsert    func(model.Entity)
 	remove    func(string)
 	log       *slog.Logger
@@ -34,7 +41,7 @@ type Engine struct {
 	metricsAvailable atomic.Bool
 }
 
-// New constructs a discovery Engine with injected dynamic and discovery clients.
+// New constructs a discovery Engine with only standard resources enabled.
 func New(
 	client dynamic.Interface,
 	api discovery.DiscoveryInterface,
@@ -42,6 +49,19 @@ func New(
 	upsert func(model.Entity),
 	remove func(string),
 	log *slog.Logger,
+) *Engine {
+	return NewWithOptionalAPIs(client, api, namespace, upsert, remove, log, OptionalAPIs{})
+}
+
+// NewWithOptionalAPIs constructs a discovery Engine with explicit optional API permissions.
+func NewWithOptionalAPIs(
+	client dynamic.Interface,
+	api discovery.DiscoveryInterface,
+	namespace string,
+	upsert func(model.Entity),
+	remove func(string),
+	log *slog.Logger,
+	optional OptionalAPIs,
 ) *Engine {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
@@ -54,6 +74,7 @@ func New(
 		client:      client,
 		api:         api,
 		namespace:   namespace,
+		optional:    optional,
 		upsert:      upsert,
 		remove:      remove,
 		log:         log,
