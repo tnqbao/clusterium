@@ -47,3 +47,26 @@ jobs:
 
       - name: Lint and template Helm chart
         run: make helm
+
+  frontend:
+    name: Frontend typecheck and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts --no-audit
+      - name: Check TypeScript
+        run: npm run typecheck
+      - name: Run frontend tests
+        run: npm test
