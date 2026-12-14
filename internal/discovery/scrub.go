@@ -65,6 +65,7 @@ func copyEntity(e model.Entity) model.Entity {
 	}
 	e.Ports = slices.Clone(e.Ports)
 	e.Ready = copyPointer(e.Ready)
+	e.ControlPlane = copyPointer(e.ControlPlane)
 	e.Replicas = copyPointer(e.Replicas)
 	e.Desired = copyPointer(e.Desired)
 	e.Updated = copyPointer(e.Updated)

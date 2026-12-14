@@ -392,6 +392,7 @@ func cloneEntity(e model.Entity) model.Entity {
 	c.Endpoints = cloneEndpoints(e.Endpoints)
 	c.Ports = slices.Clone(e.Ports)
 	c.Ready = clonePtr(e.Ready)
+	c.ControlPlane = clonePtr(e.ControlPlane)
 	c.Replicas = clonePtr(e.Replicas)
 	c.Desired = clonePtr(e.Desired)
 	c.Updated = clonePtr(e.Updated)

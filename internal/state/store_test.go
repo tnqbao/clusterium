@@ -784,3 +784,26 @@ func TestDeleteEntityRemovesObservedEdgesPreservesFlows(t *testing.T) {
 		t.Fatalf("expected 0 flows and 0 edges after prune, got flows=%d edges=%d", len(snap.Flows), len(snap.Edges))
 	}
 }
+
+func TestControlPlaneRoleIsCopiedOnIngressSnapshotAndReplay(t *testing.T) {
+	st := New(nil, nil, nil, nil, 10, 10, 16, time.Minute)
+	role := true
+	initial := st.Snapshot()
+	st.Upsert(model.Entity{UID: "node-1", Kind: "Node", Name: "role-tested", ControlPlane: &role})
+	role = false
+	snapshot := st.Snapshot()
+	if len(snapshot.Entities) != 1 || snapshot.Entities[0].ControlPlane == nil || !*snapshot.Entities[0].ControlPlane {
+		t.Fatal("ingress mutated role")
+	}
+	*snapshot.Entities[0].ControlPlane = false
+	for i := range 2 {
+		deltas, ok := st.Since(initial.Epoch, initial.Sequence, 16)
+		if !ok || len(deltas) != 1 || deltas[0].Entity == nil || deltas[0].Entity.ControlPlane == nil || !*deltas[0].Entity.ControlPlane {
+			t.Fatalf("role in replay changed during read %d", i)
+		}
+		*deltas[0].Entity.ControlPlane = false
+	}
+	if !*st.Snapshot().Entities[0].ControlPlane {
+		t.Fatal("snapshot or replay mutated stored role")
+	}
+}

@@ -661,6 +661,9 @@ components:
           type: string
         kind:
           type: string
+        control_plane:
+          type: boolean
+          description: Node role from Kubernetes control-plane or legacy master label presence.
         resource_kind:
           type: string
         name:
