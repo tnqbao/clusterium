@@ -3,7 +3,11 @@ package httpapi
 import (
 	"encoding/json"
 	"fmt"
+	"io"
+	"io/fs"
+	"mime"
 	"net/http"
+	"path"
 	"runtime"
 	"sort"
 	"strings"
@@ -38,6 +42,8 @@ type Server struct {
 	manifest     []byte
 	extraMetrics func() string
 	interval     time.Duration
+	staticFS     fs.FS
+	staticMux    *http.ServeMux
 	mux          *http.ServeMux
 
 	wsSubscribers atomic.Int64
@@ -55,6 +61,11 @@ type Server struct {
 
 // New constructs a Server implementing http.Handler.
 func New(store Store, status func() map[string]bool, manifest []byte, extraMetrics func() string, interval time.Duration) *Server {
+	return NewWithStaticFS(store, status, manifest, extraMetrics, interval, nil)
+}
+
+// NewWithStaticFS constructs a Server implementing http.Handler with optional static frontend serving.
+func NewWithStaticFS(store Store, status func() map[string]bool, manifest []byte, extraMetrics func() string, interval time.Duration, staticFS fs.FS) *Server {
 	if interval <= 0 {
 		interval = defaultInterval
 	}
@@ -67,6 +78,7 @@ func New(store Store, status func() map[string]bool, manifest []byte, extraMetri
 		manifest:       manifestCopy,
 		extraMetrics:   extraMetrics,
 		interval:       interval,
+		staticFS:       staticFS,
 		mux:            http.NewServeMux(),
 		maxSubscribers: defaultMaxSubscribers,
 		sendBuffer:     defaultSendBuffer,
@@ -77,6 +89,10 @@ func New(store Store, status func() map[string]bool, manifest []byte, extraMetri
 		workSlots:      make(chan struct{}, maxSnapshotWork),
 	}
 	s.registerRoutes()
+	if staticFS != nil {
+		s.staticMux = http.NewServeMux()
+		s.staticMux.HandleFunc("GET /", s.handleStatic)
+	}
 	return s
 }
 
@@ -89,6 +105,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer s.releaseWork()
+	}
+	// Keep API and operational routing independent of the optional frontend.
+	if s.staticMux != nil && !isReservedPath(path.Clean("/"+r.URL.Path)) {
+		s.staticMux.ServeHTTP(w, r)
+		return
 	}
 	s.mux.ServeHTTP(w, r)
 }
@@ -422,4 +443,173 @@ func writeGauge(b *strings.Builder, name, help string, val float64) {
 
 func writeCounter(b *strings.Builder, name, help string, val float64) {
 	fmt.Fprintf(b, "# HELP %s %s\n# TYPE %s counter\n%s %g\n", name, help, name, name, val)
+}
+
+func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+		return
+	}
+	if strings.ContainsRune(r.URL.Path, '\\') {
+		http.NotFound(w, r)
+		return
+	}
+	clean := path.Clean("/" + r.URL.Path)
+	if isReservedPath(clean) {
+		http.NotFound(w, r)
+		return
+	}
+	rel := strings.TrimPrefix(clean, "/")
+	if hasDotSegment(rel) {
+		http.NotFound(w, r)
+		return
+	}
+
+	targetPath, file, info, ok := resolveStaticFile(s.staticFS, rel)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	defer func() { _ = file.Close() }()
+
+	rs, ok := file.(io.ReadSeeker)
+	if !ok {
+		// Embedded assets are seekable; reject unsupported files without buffering them.
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", staticContentType(targetPath))
+	w.Header().Set("Cache-Control", staticCacheControl(targetPath))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	http.ServeContent(w, r, targetPath, info.ModTime(), rs)
+}
+
+func isReservedPath(cleanPath string) bool {
+	for _, prefix := range []string{"/api", "/metrics", "/healthz", "/readyz"} {
+		if cleanPath == prefix || strings.HasPrefix(cleanPath, prefix+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func hasDotSegment(rel string) bool {
+	if rel == "" {
+		return false
+	}
+	for _, seg := range strings.Split(rel, "/") {
+		if strings.HasPrefix(seg, ".") {
+			return true
+		}
+	}
+	return false
+}
+
+func resolveStaticFile(staticFS fs.FS, rel string) (string, fs.File, fs.FileInfo, bool) {
+	if rel == "" {
+		return openRegularFile(staticFS, "index.html")
+	}
+	info, err := fs.Stat(staticFS, rel)
+	if err == nil {
+		if !info.IsDir() {
+			return openRegularFile(staticFS, rel)
+		}
+		return openRegularFile(staticFS, path.Join(rel, "index.html"))
+	}
+	if path.Ext(rel) == "" {
+		return openRegularFile(staticFS, rel+".html")
+	}
+	return "", nil, nil, false
+}
+
+func openRegularFile(staticFS fs.FS, target string) (string, fs.File, fs.FileInfo, bool) {
+	f, err := staticFS.Open(target)
+	if err != nil {
+		return "", nil, nil, false
+	}
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		_ = f.Close()
+		return "", nil, nil, false
+	}
+	return target, f, info, true
+}
+
+func staticCacheControl(targetPath string) string {
+	if !strings.HasPrefix(targetPath, "_next/static/") {
+		return "no-cache"
+	}
+	if isVersionedNextStatic(targetPath) {
+		return "public, max-age=31536000, immutable"
+	}
+	return "no-cache"
+}
+
+func isVersionedNextStatic(targetPath string) bool {
+	rel := strings.TrimPrefix(targetPath, "_next/static/")
+	base := path.Base(rel)
+	if (base == "_buildManifest.js" || base == "_ssgManifest.js") && strings.Count(rel, "/") == 1 {
+		return true
+	}
+
+	stem := strings.TrimSuffix(base, path.Ext(base))
+	if isHexHash(stem) {
+		return true
+	}
+	if idx := strings.LastIndexAny(stem, "-."); idx >= 0 {
+		return isHexHash(stem[idx+1:])
+	}
+	return false
+}
+
+func isHexHash(s string) bool {
+	if len(s) < 6 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
+func staticContentType(targetPath string) string {
+	ext := strings.ToLower(path.Ext(targetPath))
+	switch ext {
+	case ".html", ".htm":
+		return "text/html; charset=utf-8"
+	case ".js", ".mjs":
+		return "application/javascript; charset=utf-8"
+	case ".css":
+		return "text/css; charset=utf-8"
+	case ".json", ".map":
+		return "application/json; charset=utf-8"
+	case ".svg":
+		return "image/svg+xml"
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".webp":
+		return "image/webp"
+	case ".ico":
+		return "image/x-icon"
+	case ".woff2":
+		return "font/woff2"
+	case ".woff":
+		return "font/woff"
+	case ".glb":
+		return "model/gltf-binary"
+	case ".gltf":
+		return "model/gltf+json"
+	case ".txt":
+		return "text/plain; charset=utf-8"
+	}
+	if ct := mime.TypeByExtension(ext); ct != "" {
+		return ct
+	}
+	return "application/octet-stream"
 }
