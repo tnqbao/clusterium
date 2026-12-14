@@ -813,6 +813,10 @@ test("invalid snapshots and unsafe cursors do not replace the last good state", 
     { ...snapshot, sequence: 11, entities: [makeEntity("other"), null] },
     { ...snapshot, sequence: 11, entities: [makeEntity("duplicate"), makeEntity("duplicate")] },
     { ...snapshot, sequence: 11, edges: undefined },
+    { ...snapshot, sequence: 11, entities: [{ ...makeEntity("other"), host_network: undefined }] },
+    { ...snapshot, sequence: 11, entities: [{ ...makeEntity("other"), ports: "wrong" }] },
+    { ...snapshot, sequence: 11, edges: [{ ...makeEdge("edge", "a", "b"), origin: 1 }] },
+    { ...snapshot, sequence: 11, agents: [{ ...makeAgent("agent"), lost: "0" }] },
   ]) {
     assert.equal(store.replaceSnapshot(invalid), false);
     assert.equal(store.getSnapshot(), previous);
@@ -889,6 +893,47 @@ test("malformed live frames force bounded fresh reconnect without losing valid s
     recovered.emitMessage({ type: "snapshot", snapshot: { ...snapshot, sequence: 11 } });
     assert.equal(client.getState().status, "live");
     assert.equal(client.getState().snapshot?.sequence, 11);
+  } finally {
+    client.close();
+  }
+});
+
+test("slow fallback survives poll intervals and expired completions cannot replace later data", async () => {
+  const sockets: MockWebSocket[] = [];
+  const reads: Array<{ signal?: AbortSignal; finish: (snapshot: Snapshot) => void }> = [];
+  const client = new ClusterClient({
+    baseUrl: "http://localhost:8080",
+    webSocketFactory: (url) => { const s = new MockWebSocket(url); sockets.push(s); return s; },
+    fetchFn: (_url, init) => new Promise((resolve) => {
+      reads.push({ signal: init?.signal, finish: (snapshot) => resolve({
+        ok: true, status: 200, json: async () => snapshot,
+      }) });
+    }),
+    restFallbackIntervalMs: 5, restTimeoutMs: 200, reconnectBaseMs: 2000, randomFn: () => 0,
+  });
+  const waitUntil = async (ready: () => boolean) => {
+    const deadline = Date.now() + 1000;
+    while (!ready() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.ok(ready(), "expected state to settle");
+  };
+  const snap = { epoch: "e", sequence: 1, entities: [], edges: [], flows: [], agents: [] };
+  try {
+    client.start();
+    sockets[0].emitClose();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(reads.length, 1);
+    assert.equal(reads[0].signal?.aborted, false);
+    reads[0].finish(snap);
+    await waitUntil(() => client.getState().snapshot?.sequence === 1);
+    await waitUntil(() => reads.length >= 2);
+    const expired = reads[1];
+    await waitUntil(() => expired.signal?.aborted === true && reads.length >= 3);
+    reads[2].finish({ ...snap, sequence: 2 });
+    await waitUntil(() => client.getState().snapshot?.sequence === 2);
+    expired.finish({ ...snap, epoch: "late", sequence: 99 });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(client.getState().snapshot?.epoch, "e");
+    assert.equal(client.getState().snapshot?.sequence, 2);
   } finally {
     client.close();
   }

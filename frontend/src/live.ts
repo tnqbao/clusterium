@@ -191,6 +191,7 @@ export interface ClusterClientOptions {
   reconnectBaseMs?: number;
   reconnectMaxMs?: number;
   restFallbackIntervalMs?: number;
+  restTimeoutMs?: number;
   connectTimeoutMs?: number;
   offlineThreshold?: number;
   randomFn?: () => number;
@@ -199,6 +200,7 @@ export interface ClusterClientOptions {
 const DEFAULT_RECONNECT_BASE_MS = 1000;
 const DEFAULT_RECONNECT_MAX_MS = 30_000;
 const DEFAULT_REST_FALLBACK_INTERVAL_MS = 5000;
+const DEFAULT_REST_TIMEOUT_MS = 15_000;
 const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
 const DEFAULT_OFFLINE_THRESHOLD = 3;
 
@@ -223,28 +225,90 @@ function isEpoch(value: unknown): value is string {
     && value.trim() === value && (value.length <= 42 || encoder.encode(value).length <= 128);
 }
 
+function isString(value: unknown): value is string {
+  return typeof value === "string";
+}
+
+function isBoolean(value: unknown): value is boolean {
+  return typeof value === "boolean";
+}
+
+function isInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value);
+}
+
+function isCount(value: unknown): value is number {
+  return isInteger(value) && value >= 0;
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function optional(value: unknown, valid: (value: unknown) => boolean): boolean {
+  return value === undefined || valid(value);
+}
+
+function rows(value: unknown, valid: (value: unknown) => boolean): boolean {
+  return Array.isArray(value) && value.every(valid);
+}
+
+function isContainer(value: unknown): boolean {
+  return isRecord(value) && isString(value.name) && isString(value.image) && isString(value.id)
+    && isString(value.state) && isCount(value.restarts) && isBoolean(value.ready) && isCount(value.cgroup_id);
+}
+
+function isEndpoint(value: unknown): boolean {
+  return isRecord(value) && isString(value.ip) && optional(value.target_uid, isString)
+    && optional(value.node_name, isString) && optional(value.ready, isBoolean);
+}
+
+function isPort(value: unknown): boolean {
+  return isRecord(value) && isString(value.protocol) && isCount(value.port) && optional(value.node_port, isCount);
+}
+
+function isAsset(value: unknown): boolean {
+  return isRecord(value) && isString(value.asset_id) && isString(value.category) && isString(value.matched_rule)
+    && isString(value.evidence) && isString(value.classification_source) && isFiniteNumber(value.confidence);
+}
+
 function isEntity(value: unknown): value is Entity {
-  return isRecord(value) && typeof value.uid === "string" && value.uid !== ""
-    && typeof value.kind === "string" && value.kind !== "" && typeof value.name === "string";
+  if (!isRecord(value) || !isString(value.uid) || value.uid === ""
+    || !isString(value.kind) || value.kind === "" || !isString(value.name)
+    || !isBoolean(value.host_network) || !isBoolean(value.terminating) || !isString(value.created)) return false;
+  return [value.resource_kind, value.namespace, value.node_name, value.owner_uid, value.phase,
+    value.service_name, value.service_type, value.external_name].every((item) => optional(item, isString))
+    && optional(value.ips, (item) => rows(item, isString)) && optional(value.backends, (item) => rows(item, isString))
+    && optional(value.containers, (item) => rows(item, isContainer)) && optional(value.endpoints, (item) => rows(item, isEndpoint))
+    && optional(value.ports, (item) => rows(item, isPort)) && optional(value.ready, isBoolean)
+    && [value.replicas, value.desired, value.updated].every((item) => optional(item, isInteger))
+    && optional(value.asset, isAsset);
 }
 
 function isEdge(value: unknown): value is Edge {
-  return isRecord(value) && typeof value.id === "string" && value.id !== ""
-    && typeof value.from === "string" && value.from !== "" && typeof value.to === "string" && value.to !== ""
-    && typeof value.type === "string" && value.type !== "";
+  return isRecord(value) && isString(value.id) && value.id !== "" && isString(value.from) && value.from !== ""
+    && isString(value.to) && value.to !== "" && isString(value.type) && value.type !== ""
+    && isString(value.origin) && isString(value.evidence) && isFiniteNumber(value.confidence);
+}
+
+function isFlow(value: unknown): boolean {
+  return isRecord(value) && isString(value.src_ip) && isString(value.dst_ip)
+    && isString(value.protocol) && isString(value.direction) && isString(value.node)
+    && isCount(value.src_port) && isCount(value.dst_port) && isCount(value.bytes) && isCount(value.packets)
+    && isString(value.observed) && optional(value.backend_ip, isString) && optional(value.backend_port, isCount)
+    && optional(value.cgroup_id, isCount);
 }
 
 function isAggregate(value: unknown): value is Aggregate {
-  return isRecord(value) && typeof value.key === "string" && value.key !== ""
-    && typeof value.level === "string" && typeof value.from === "string" && typeof value.to === "string"
-    && isRecord(value.flow) && typeof value.flow.src_ip === "string" && typeof value.flow.dst_ip === "string"
-    && typeof value.flow.bytes === "number" && Number.isFinite(value.flow.bytes) && value.flow.bytes >= 0
-    && typeof value.flow.packets === "number" && Number.isFinite(value.flow.packets) && value.flow.packets >= 0;
+  return isRecord(value) && isString(value.key) && value.key !== "" && isString(value.level)
+    && isString(value.from) && isString(value.to) && isString(value.evidence)
+    && isFiniteNumber(value.confidence) && isFlow(value.flow);
 }
 
 function isAgent(value: unknown): value is Agent {
-  return isRecord(value) && typeof value.id === "string" && value.id !== ""
-    && typeof value.node === "string" && typeof value.capability === "string";
+  return isRecord(value) && isString(value.id) && value.id !== "" && isString(value.node)
+    && isString(value.session) && isString(value.capability) && isString(value.last_seen)
+    && isCount(value.sequence) && isCount(value.lost);
 }
 
 function normalizeRows<T>(
@@ -361,6 +425,8 @@ function stageDeltaMutation(delta: Delta): StagedMutation | null {
       return { target: "agents", op: "delete", key: delta.id };
     case "lifecycle":
       return isRecord(delta.event) && delta.event.id === delta.id && delta.event.sequence === delta.sequence
+        && isString(delta.event.uid) && isString(delta.event.type) && isString(delta.event.source) && isString(delta.event.observed)
+        && optional(delta.event.previous, isString) && optional(delta.event.current, isString)
         ? { target: "none" } : null;
     default:
       return null;
@@ -682,6 +748,7 @@ export class ClusterClient {
   private readonly reconnectBaseMs: number;
   private readonly reconnectMaxMs: number;
   private readonly restFallbackIntervalMs: number;
+  private readonly restTimeoutMs: number;
   private readonly connectTimeoutMs: number;
   private readonly offlineThreshold: number;
   private readonly randomFn: () => number;
@@ -691,6 +758,7 @@ export class ClusterClient {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private restTimer: ReturnType<typeof setInterval> | null = null;
   private restAbortController: AbortController | null = null;
+  private restRequestTimer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
   private started = false;
   private forceFreshSnapshot = false;
@@ -718,6 +786,7 @@ export class ClusterClient {
     this.reconnectMaxMs = options.reconnectMaxMs ?? DEFAULT_RECONNECT_MAX_MS;
     this.restFallbackIntervalMs =
       options.restFallbackIntervalMs ?? DEFAULT_REST_FALLBACK_INTERVAL_MS;
+    this.restTimeoutMs = options.restTimeoutMs ?? DEFAULT_REST_TIMEOUT_MS;
     this.connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
     this.offlineThreshold = options.offlineThreshold ?? DEFAULT_OFFLINE_THRESHOLD;
     this.randomFn = options.randomFn ?? Math.random;
@@ -934,25 +1003,30 @@ export class ClusterClient {
       clearInterval(this.restTimer);
       this.restTimer = null;
     }
-    if (this.restAbortController) {
-      this.restAbortController.abort();
-      this.restAbortController = null;
-    }
+    this.clearRestRequest(true);
   }
 
   private isLive(): boolean {
     return this.status === "live";
   }
 
+  private clearRestRequest(abort: boolean): void {
+    const controller = this.restAbortController;
+    this.restAbortController = null;
+    if (this.restRequestTimer !== null) {
+      clearTimeout(this.restRequestTimer);
+      this.restRequestTimer = null;
+    }
+    if (abort) controller?.abort();
+  }
+
   private async pollRestTopology(): Promise<void> {
-    if (this.disposed || !this.fetchFn || this.isLive()) {
-      return;
-    }
-    if (this.restAbortController) {
-      this.restAbortController.abort();
-    }
+    if (this.disposed || !this.fetchFn || this.isLive() || this.restAbortController) return;
     const controller = new AbortController();
     this.restAbortController = controller;
+    this.restRequestTimer = setTimeout(() => {
+      if (this.restAbortController === controller) this.clearRestRequest(true);
+    }, this.restTimeoutMs);
 
     try {
       const res = await this.fetchFn(buildTopologyUrl(this.baseUrl), {
@@ -976,7 +1050,7 @@ export class ClusterClient {
       // Ignore abort or transient network errors during REST fallback.
     } finally {
       if (this.restAbortController === controller) {
-        this.restAbortController = null;
+        this.clearRestRequest(false);
       }
     }
   }
