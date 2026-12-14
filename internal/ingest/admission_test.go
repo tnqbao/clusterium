@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -52,4 +53,33 @@ func TestCommitWaitCancellationDoesNotRecordBatch(t *testing.T) {
 		t.Fatal("canceled batch was committed")
 	}
 	<-s.commitSlot
+}
+
+func TestQueuedCommitRechecksVerifiedPodBinding(t *testing.T) {
+	var live atomic.Bool
+	live.Store(true)
+	verified := make(chan struct{})
+	committed := 0
+	s := NewWithCommitGuard(func(context.Context, string, string, string) (func() bool, error) {
+		close(verified)
+		return live.Load, nil
+	}, func(model.Agent, []model.Flow) { committed++ })
+	s.commitSlot <- struct{}{}
+	ctx, cancel := context.WithTimeout(metadata.NewIncomingContext(t.Context(), metadata.Pairs("authorization", "Bearer fixture")), time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- s.processBatch(ctx, validBatch(1, time.Now().UTC()), &streamIdentity{}) }()
+	select {
+	case <-verified:
+	case <-ctx.Done():
+		t.Fatal("batch never reached first authorization")
+	}
+	live.Store(false)
+	<-s.commitSlot
+	if err := <-done; status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("stale identity was not rejected: %v", err)
+	}
+	if committed != 0 || len(s.sessions.entries) != 0 {
+		t.Fatal("queued stale batch reached session commit or ingest")
+	}
 }

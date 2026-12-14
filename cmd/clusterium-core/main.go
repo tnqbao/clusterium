@@ -129,8 +129,8 @@ func run(
 		aggDurationNanos.Store(uint64(time.Since(start).Nanoseconds()))
 	}
 
-	servers, agentBinder, err := listenCoreServers(
-		ctx, cfg, restCfg, dynClient, store, engine, wrappedIngest, &aggDurationNanos, log,
+	servers, err := listenCoreServers(
+		ctx, cfg, restCfg, store, engine, wrappedIngest, &aggDurationNanos, log,
 	)
 	if err != nil {
 		return err
@@ -140,7 +140,7 @@ func run(
 	startServers(servers, errCh, log)
 
 	var wg sync.WaitGroup
-	startWorkers(ctx, &wg, errCh, engine, agentBinder, store, cfg.FlowTTL)
+	startWorkers(ctx, &wg, errCh, engine, store, cfg.FlowTTL)
 
 	return waitAndShutdown(ctx, cancel, errCh, servers, &wg, log)
 }
@@ -162,14 +162,21 @@ func buildCoreState(
 		cfg.ReplaySize,
 		cfg.FlowTTL,
 	)
-	engine := discengine.NewWithOptionalAPIs(
+	options := discengine.Options{
+		Optional: discengine.OptionalAPIs{Gateway: cfg.DiscoverGatewayAPI, Rollouts: cfg.DiscoverRollouts},
+	}
+	if cfg.GRPCAddr != "" {
+		options.AgentNamespace = cfg.AgentNamespace
+		options.MaxAgentPods = cfg.MaxEntities
+	}
+	engine := discengine.NewConfigured(
 		dynClient,
 		discClient,
 		cfg.WatchNamespace,
 		store.Upsert,
 		store.Delete,
 		log,
-		discengine.OptionalAPIs{Gateway: cfg.DiscoverGatewayAPI, Rollouts: cfg.DiscoverRollouts},
+		options,
 	)
 	return store, engine
 }
@@ -178,26 +185,22 @@ func listenCoreServers(
 	ctx context.Context,
 	cfg Config,
 	restCfg *rest.Config,
-	dynClient dynamic.Interface,
 	store *state.Store,
 	engine *discengine.Engine,
 	ingestFn func(model.Agent, []model.Flow),
 	aggDurationNanos *atomic.Uint64,
 	log *slog.Logger,
-) (*coreServers, *agentPodBinder, error) {
+) (*coreServers, error) {
 	servers := &coreServers{}
 
-	var (
-		ingestSrv   *ingest.Server
-		agentBinder *agentPodBinder
-	)
+	var ingestSrv *ingest.Server
 	if cfg.GRPCAddr != "" {
 		var err error
-		servers.grpcSrv, servers.grpcLis, ingestSrv, agentBinder, err = setupGRPC(
-			cfg, restCfg, dynClient, store, ingestFn, log,
+		servers.grpcSrv, servers.grpcLis, ingestSrv, err = setupGRPC(
+			cfg, restCfg, store, engine, ingestFn,
 		)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 	}
 
@@ -207,14 +210,14 @@ func listenCoreServers(
 	staticFS, err := frontend.DistFS()
 	if err != nil {
 		closeListeners(servers.grpcLis)
-		return nil, nil, fmt.Errorf("load embedded frontend: %w", err)
+		return nil, fmt.Errorf("load embedded frontend: %w", err)
 	}
 	apiSrv := httpapi.NewWithStaticFS(store, engine.Status, assets.Manifest(), extraMetrics, cfg.BatchInterval, staticFS)
 
 	servers.httpLis, err = net.Listen("tcp", cfg.HTTPAddr)
 	if err != nil {
 		closeListeners(servers.grpcLis)
-		return nil, nil, fmt.Errorf("listen HTTP %s: %w", cfg.HTTPAddr, err)
+		return nil, fmt.Errorf("listen HTTP %s: %w", cfg.HTTPAddr, err)
 	}
 	servers.httpSrv = newHTTPServer(ctx, cfg.HTTPAddr, apiSrv)
 
@@ -222,36 +225,28 @@ func listenCoreServers(
 		servers.pprofLis, err = net.Listen("tcp", cfg.PprofAddr)
 		if err != nil {
 			closeListeners(servers.httpLis, servers.grpcLis)
-			return nil, nil, fmt.Errorf("listen pprof %s: %w", cfg.PprofAddr, err)
+			return nil, fmt.Errorf("listen pprof %s: %w", cfg.PprofAddr, err)
 		}
 		servers.pprofSrv = newHTTPServer(ctx, cfg.PprofAddr, newPprofMux())
 	}
 
-	return servers, agentBinder, nil
+	return servers, nil
 }
 
 func setupGRPC(
 	cfg Config,
 	restCfg *rest.Config,
-	dynClient dynamic.Interface,
 	store *state.Store,
+	engine *discengine.Engine,
 	ingestFn func(model.Agent, []model.Flow),
-	log *slog.Logger,
-) (*grpc.Server, net.Listener, *ingest.Server, *agentPodBinder, error) {
+) (*grpc.Server, net.Listener, *ingest.Server, error) {
 	k8sHTTPClient, err := rest.HTTPClientFor(restCfg)
 	if err != nil {
-		return nil, nil, nil, nil, fmt.Errorf("create kubernetes http client for auth: %w", err)
+		return nil, nil, nil, fmt.Errorf("create kubernetes http client for auth: %w", err)
 	}
 
-	bindFn := store.Bind
-	var agentBinder *agentPodBinder
-	if cfg.WatchNamespace != "" && cfg.WatchNamespace != cfg.AgentNamespace {
-		agentBinder = newAgentPodBinderWithLimit(dynClient, cfg.AgentNamespace, cfg.MaxEntities, log)
-		bindFn = agentBinder.Bind
-		log.Info("watch namespace differs from agent namespace; using dedicated agent pod binder",
-			"watch_namespace", cfg.WatchNamespace,
-			"agent_namespace", cfg.AgentNamespace,
-		)
+	bindFn := func(name, uid, node, sa string) bool {
+		return store.Healthy() && engine.BindAgentPod(name, uid, node, sa)
 	}
 
 	verifier := auth.New(
@@ -261,11 +256,11 @@ func setupGRPC(
 		cfg.AgentServiceAccount,
 		bindFn,
 	)
-	ingestSrv := ingest.New(verifier.Verify, ingestFn)
+	ingestSrv := ingest.NewWithCommitGuard(verifier.Authorize, ingestFn)
 
 	cert, err := tls.LoadX509KeyPair(cfg.TLSCertFile, cfg.TLSKeyFile)
 	if err != nil {
-		return nil, nil, nil, nil, fmt.Errorf("load gRPC TLS key pair: %w", err)
+		return nil, nil, nil, fmt.Errorf("load gRPC TLS key pair: %w", err)
 	}
 	tlsCfg := &tls.Config{
 		Certificates: []tls.Certificate{cert},
@@ -274,7 +269,7 @@ func setupGRPC(
 
 	grpcLis, err := net.Listen("tcp", cfg.GRPCAddr)
 	if err != nil {
-		return nil, nil, nil, nil, fmt.Errorf("listen gRPC %s: %w", cfg.GRPCAddr, err)
+		return nil, nil, nil, fmt.Errorf("listen gRPC %s: %w", cfg.GRPCAddr, err)
 	}
 
 	grpcSrv := grpc.NewServer(
@@ -284,7 +279,7 @@ func setupGRPC(
 		grpc.MaxSendMsgSize(maxGRPCMsgBytes),
 	)
 	v1.RegisterTelemetryServer(grpcSrv, ingestSrv)
-	return grpcSrv, grpcLis, ingestSrv, agentBinder, nil
+	return grpcSrv, grpcLis, ingestSrv, nil
 }
 
 func closeListeners(listeners ...net.Listener) {
@@ -327,7 +322,6 @@ func startWorkers(
 	wg *sync.WaitGroup,
 	errCh chan<- error,
 	engine *discengine.Engine,
-	agentBinder *agentPodBinder,
 	store *state.Store,
 	flowTTL time.Duration,
 ) {
@@ -338,14 +332,6 @@ func startWorkers(
 			errCh <- fmt.Errorf("discovery engine: %w", err)
 		}
 	}()
-
-	if agentBinder != nil {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			agentBinder.Run(ctx)
-		}()
-	}
 
 	wg.Add(1)
 	go func() {

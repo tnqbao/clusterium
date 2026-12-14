@@ -19,7 +19,7 @@ func TestVerifyBoundsBeforeNetwork(t *testing.T) {
 		w.WriteHeader(http.StatusForbidden)
 	}))
 	defer srv.Close()
-	v := New(srv.Client(), srv.URL, "ns", "sa", func(string, string, string) bool { return true })
+	v := New(srv.Client(), srv.URL, "ns", "sa", func(string, string, string, string) bool { return true })
 	if got := FailureReason(v.Verify(context.Background(), strings.Repeat("x", maxTokenBytes+1), "node", "pod")); got != "input_size" {
 		t.Fatalf("oversized token: %q", got)
 	}
@@ -35,7 +35,7 @@ func TestVerifyBoundsBeforeNetwork(t *testing.T) {
 }
 
 func TestMetadataRefreshWaitHonorsCancellation(t *testing.T) {
-	v := New(nil, "https://localhost", "ns", "sa", func(string, string, string) bool { return true })
+	v := New(nil, "https://localhost", "ns", "sa", func(string, string, string, string) bool { return true })
 	v.refresh <- struct{}{}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
@@ -54,7 +54,7 @@ func TestMetadataRejectsHTTPAndRedirects(t *testing.T) {
 	}))
 	defer origin.Close()
 	client := origin.Client()
-	v := New(client, origin.URL, "ns", "sa", func(string, string, string) bool { return true })
+	v := New(client, origin.URL, "ns", "sa", func(string, string, string, string) bool { return true })
 	if got := FailureReason(v.Verify(context.Background(), "token", "node", "pod")); got != "metadata_oidc_http_307" {
 		t.Fatalf("redirect: %q", got)
 	}
@@ -64,7 +64,7 @@ func TestMetadataRejectsHTTPAndRedirects(t *testing.T) {
 	if client.CheckRedirect != nil {
 		t.Fatal("injected client was mutated")
 	}
-	plain := New(client, "http://localhost", "ns", "sa", func(string, string, string) bool { return true })
+	plain := New(client, "http://localhost", "ns", "sa", func(string, string, string, string) bool { return true })
 	if got := FailureReason(plain.Verify(context.Background(), "token", "node", "pod")); got != "metadata_request" {
 		t.Fatalf("HTTP: %q", got)
 	}

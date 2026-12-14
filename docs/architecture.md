@@ -48,7 +48,7 @@ Clusterium (`github.com/tnqbao/clusterium`) is a Kubernetes topology discovery a
 ## 5. Agent-to-Core Transport & Authentication
 - **Protocol**: gRPC v1 protobuf batch streaming over TLS.
 - **Authentication**: Agents authenticate using projected, audience-bound Kubernetes ServiceAccount tokens.
-- **Authorization & Binding**: `clusterium-core` validates tokens against the Kubernetes OIDC issuer and public JWKS and checks Pod UID, node, ServiceAccount, phase and termination before accepting batches. By default it uses the state store; when the agent namespace differs from a scoped watch namespace it uses a dedicated Pod binder. The latter still uses an informer with a capped binding map, but the informer queue and stale-watch authorization need hardening.
+- **Authorization & Binding**: `clusterium-core` validates tokens against the Kubernetes OIDC issuer and public JWKS and checks Pod UID, node, ServiceAccount, phase and termination before accepting batches. Core reads identity from the active Pods controller. When discovery watches a different namespace, a separate identity-only Pods controller uses the same bounded list/watch implementation, shared page slots, and shared inventory budget. The private projection does not enter the topology. Binding closes when the controller is unready, cancelled or out of capacity.
 
 ## 6. External APIs & Streaming (`clusterium-core`)
 - **REST & OpenAPI**: Versioned HTTP/REST API (`/api/v1/...`) backed by an OpenAPI specification.

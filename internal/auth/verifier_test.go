@@ -61,6 +61,7 @@ func validClaims(now time.Time) k8sClaims {
 	c.IssuedAt = jwt.NewNumericDate(now.Add(-1 * time.Minute))
 	c.KubernetesIO.Namespace = "clusterium-system"
 	c.KubernetesIO.Pod.UID = "pod-uid-1"
+	c.KubernetesIO.Pod.Name = "agent-1"
 	c.KubernetesIO.ServiceAccount.Name = "clusterium-agent"
 	c.KubernetesIO.Node.Name = "node-1"
 	return c
@@ -98,7 +99,7 @@ func TestVerify_ValidAndCases(t *testing.T) {
 	defer srv.Close()
 
 	var boundCalls atomic.Int32
-	v := New(srv.Client(), srv.URL, "clusterium-system", "clusterium-agent", func(uid, node, sa string) bool {
+	v := New(srv.Client(), srv.URL, "clusterium-system", "clusterium-agent", func(podName, uid, node, sa string) bool {
 		boundCalls.Add(1)
 		return uid == "pod-uid-1" && node == "node-1" && sa == "clusterium-agent"
 	})
@@ -198,7 +199,7 @@ func TestVerify_ValidAndCases(t *testing.T) {
 	}
 
 	// Wrong binding: bind returns false.
-	vReject := New(srv.Client(), srv.URL, "clusterium-system", "clusterium-agent", func(uid, node, sa string) bool {
+	vReject := New(srv.Client(), srv.URL, "clusterium-system", "clusterium-agent", func(podName, uid, node, sa string) bool {
 		return false
 	})
 	vReject.now = func() time.Time { return now }
@@ -216,7 +217,7 @@ func TestVerify_CacheExpiryAndFailClosed(t *testing.T) {
 	srv := newTestOIDCServer(t, "https://kubernetes.default.svc", []jwkKey{jwkFromPublicKey(kid, &priv.PublicKey)}, &oidcHits, &jwksHits)
 	defer srv.Close()
 
-	v := New(srv.Client(), srv.URL, "clusterium-system", "clusterium-agent", func(uid, node, sa string) bool {
+	v := New(srv.Client(), srv.URL, "clusterium-system", "clusterium-agent", func(podName, uid, node, sa string) bool {
 		return true
 	})
 	v.now = func() time.Time { return now }
@@ -242,7 +243,7 @@ func TestVerify_CacheExpiryAndFailClosed(t *testing.T) {
 	}))
 	defer bigSrv.Close()
 
-	vBig := New(bigSrv.Client(), bigSrv.URL, "clusterium-system", "clusterium-agent", func(uid, node, sa string) bool {
+	vBig := New(bigSrv.Client(), bigSrv.URL, "clusterium-system", "clusterium-agent", func(podName, uid, node, sa string) bool {
 		return true
 	})
 	if err := vBig.Verify(ctx, tok, "node-1", "pod-uid-1"); err == nil {
@@ -266,13 +267,13 @@ func TestFailureReason_ClassificationsAndUnwrap(t *testing.T) {
 	srv := newTestOIDCServer(t, "https://kubernetes.default.svc", []jwkKey{jwkFromPublicKey(kid, &priv.PublicKey)}, nil, nil)
 	defer srv.Close()
 
-	newVerifier := func(bind func(uid, node, sa string) bool) *Verifier {
+	newVerifier := func(bind func(podName, uid, node, sa string) bool) *Verifier {
 		v := New(srv.Client(), srv.URL, "clusterium-system", "clusterium-agent", bind)
 		v.now = func() time.Time { return now }
 		return v
 	}
 
-	allowBind := func(uid, node, sa string) bool { return true }
+	allowBind := func(podName, uid, node, sa string) bool { return true }
 	ctx := context.Background()
 
 	// Unconfigured & input errors.
@@ -423,7 +424,7 @@ func TestFailureReason_ClassificationsAndUnwrap(t *testing.T) {
 		}
 	})
 	t.Run("binding_live", func(t *testing.T) {
-		vReject := newVerifier(func(uid, node, sa string) bool { return false })
+		vReject := newVerifier(func(podName, uid, node, sa string) bool { return false })
 		err := vReject.Verify(ctx, signToken(t, priv, kid, validClaims(now)), "node-1", "pod-uid-1")
 		if got := FailureReason(err); got != "binding_live" {
 			t.Fatalf("got %q, want binding_live", got)
@@ -519,7 +520,7 @@ func TestVerify_JWKSAcceptHeader(t *testing.T) {
 	srv := httptest.NewTLSServer(mux)
 	defer srv.Close()
 
-	v := New(srv.Client(), srv.URL, "clusterium-system", "clusterium-agent", func(uid, node, sa string) bool {
+	v := New(srv.Client(), srv.URL, "clusterium-system", "clusterium-agent", func(podName, uid, node, sa string) bool {
 		return uid == "pod-uid-1" && node == "node-1" && sa == "clusterium-agent"
 	})
 	v.now = func() time.Time { return now }

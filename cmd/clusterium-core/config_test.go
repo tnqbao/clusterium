@@ -18,9 +18,6 @@ import (
 	"github.com/tnqbao/clusterium/internal/model"
 	"github.com/tnqbao/clusterium/internal/state"
 	"github.com/tnqbao/clusterium/internal/topology"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/clientcmd"
 )
 
@@ -265,52 +262,6 @@ func TestFormatExtraMetrics(t *testing.T) {
 		if !strings.Contains(metrics, want) {
 			t.Fatalf("expected metrics to contain %q, got:\n%s", want, metrics)
 		}
-	}
-}
-
-func TestAgentPodBinder(t *testing.T) {
-	binder := newAgentPodBinder(nil, "clusterium-system", slog.New(slog.DiscardHandler))
-
-	pod := &unstructured.Unstructured{
-		Object: map[string]any{
-			"apiVersion": "v1",
-			"kind":       "Pod",
-			"metadata": map[string]any{
-				"uid":       "pod-uid-1",
-				"name":      "agent-1",
-				"namespace": "clusterium-system",
-			},
-			"spec": map[string]any{
-				"nodeName":           "node-1",
-				"serviceAccountName": "clusterium-agent",
-			},
-			"status": map[string]any{
-				"phase": "Running",
-			},
-		},
-	}
-
-	binder.upsert(pod)
-	if !binder.Bind("pod-uid-1", "node-1", "clusterium-agent") {
-		t.Fatal("expected running matching pod to bind")
-	}
-	if binder.Bind("pod-uid-1", "node-2", "clusterium-agent") {
-		t.Fatal("expected mismatched node to be rejected")
-	}
-	if binder.Bind("pod-uid-1", "node-1", "other-sa") {
-		t.Fatal("expected mismatched service account to be rejected")
-	}
-
-	now := metav1.Now()
-	pod.SetDeletionTimestamp(&now)
-	binder.upsert(pod)
-	if binder.Bind("pod-uid-1", "node-1", "clusterium-agent") {
-		t.Fatal("expected terminating pod to be rejected")
-	}
-
-	binder.delete(cache.DeletedFinalStateUnknown{Key: "clusterium-system/agent-1", Obj: pod})
-	if binder.Bind("pod-uid-1", "node-1", "clusterium-agent") {
-		t.Fatal("expected deleted pod to be rejected")
 	}
 }
 

@@ -184,7 +184,7 @@ func TestStreamFlows_AuthFailure(t *testing.T) {
 
 	// Verify real auth.Verifier classification is logged without leaking token, claims, or headers.
 	logBuf.Reset()
-	v := auth.New(nil, "://invalid-api-url", "clusterium-system", "clusterium-agent", func(_, _, _ string) bool { return true })
+	v := auth.New(nil, "://invalid-api-url", "clusterium-system", "clusterium-agent", func(_, _, _, _ string) bool { return true })
 	realSrv := New(v.Verify, nil)
 	realClient, realCleanup := startBufconnServer(t, realSrv)
 	defer realCleanup()
