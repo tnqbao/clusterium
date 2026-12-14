@@ -46,6 +46,7 @@ type Server struct {
 	v1.UnimplementedTelemetryServer
 
 	verify          VerifyFunc
+	authorize       func(context.Context, string, string, string) (func() bool, error)
 	ingest          IngestFunc
 	sessions        *sessionCache
 	streamSlots     chan struct{}
@@ -66,6 +67,13 @@ func New(verify func(context.Context, string, string, string) error, ingest func
 		commitSlot:  make(chan struct{}, 1),
 		now:         func() time.Time { return time.Now().UTC() },
 	}
+}
+
+// NewWithCommitGuard checks authenticated local identity again at commit time.
+func NewWithCommitGuard(authorize func(context.Context, string, string, string) (func() bool, error), ingest IngestFunc) *Server {
+	s := New(nil, ingest)
+	s.authorize = authorize
+	return s
 }
 
 // Accepted returns the total number of accepted flow records.
@@ -135,7 +143,8 @@ func (s *Server) processBatch(ctx context.Context, batch *v1.Batch, id *streamId
 	if batch == nil {
 		return status.Error(codes.InvalidArgument, "empty batch")
 	}
-	if err := s.authenticateBatch(ctx, batch); err != nil {
+	guard, err := s.authenticateBatch(ctx, batch)
+	if err != nil {
 		return err
 	}
 
@@ -159,6 +168,9 @@ func (s *Server) processBatch(ctx context.Context, batch *v1.Batch, id *streamId
 	if err := ctx.Err(); err != nil {
 		return status.FromContextError(err).Err()
 	}
+	if guard != nil && !guard() {
+		return status.Error(codes.Unauthenticated, "authorization no longer valid")
+	}
 	dup, gap, totalLost := s.sessions.record(
 		sessionKey{agentID: batch.AgentId, session: batch.Session},
 		batch.Sequence,
@@ -174,26 +186,34 @@ func (s *Server) processBatch(ctx context.Context, batch *v1.Batch, id *streamId
 	return nil
 }
 
-func (s *Server) authenticateBatch(ctx context.Context, batch *v1.Batch) error {
+func (s *Server) authenticateBatch(ctx context.Context, batch *v1.Batch) (func() bool, error) {
 	token, err := extractBearerToken(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !validateBoundString(batch.AgentId, maxIDLen, false) || !validateBoundString(batch.Node, maxIDLen, false) {
-		return status.Error(codes.InvalidArgument, "invalid agent_id or node")
+		return nil, status.Error(codes.InvalidArgument, "invalid agent_id or node")
 	}
-	if s.verify == nil {
-		return status.Error(codes.Unauthenticated, "verifier not configured")
+	var guard func() bool
+	if s.authorize != nil {
+		guard, err = s.authorize(ctx, token, batch.Node, batch.AgentId)
+		if err == nil && guard == nil {
+			err = errors.New("authorization guard not configured")
+		}
+	} else if s.verify != nil {
+		err = s.verify(ctx, token, batch.Node, batch.AgentId)
+	} else {
+		return nil, status.Error(codes.Unauthenticated, "verifier not configured")
 	}
-	if err := s.verify(ctx, token, batch.Node, batch.AgentId); err != nil {
+	if err != nil {
 		slog.Warn("telemetry batch authentication failed",
 			"node", batch.Node,
 			"agent_id", batch.AgentId,
 			"reason", auth.FailureReason(err),
 		)
-		return status.Error(codes.Unauthenticated, "unauthorized")
+		return nil, status.Error(codes.Unauthenticated, "unauthorized")
 	}
-	return nil
+	return guard, nil
 }
 
 func (s *Server) ingestBatch(batch *v1.Batch, totalLost uint64, now time.Time) {

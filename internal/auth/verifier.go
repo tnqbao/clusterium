@@ -38,7 +38,7 @@ type Verifier struct {
 	apiURL         string
 	namespace      string
 	serviceAccount string
-	bind           func(uid, node, sa string) bool
+	bind           func(podName, uid, node, sa string) bool
 	now            func() time.Time
 	verifySlots    chan struct{}
 	refresh        chan struct{}
@@ -51,7 +51,7 @@ type Verifier struct {
 
 // New creates a Verifier using a preconfigured HTTP client (such as from
 // rest.HTTPClientFor) pointing at the fixed Kubernetes apiURL.
-func New(client *http.Client, apiURL, namespace, serviceAccount string, bind func(uid, node, sa string) bool) *Verifier {
+func New(client *http.Client, apiURL, namespace, serviceAccount string, bind func(podName, uid, node, sa string) bool) *Verifier {
 	if client == nil {
 		client = &http.Client{Timeout: httpTimeout}
 	}
@@ -111,27 +111,42 @@ type k8sClaims struct {
 // Verify validates the JWT signature, standard claims, Kubernetes claims, and
 // live Pod UID, node, and ServiceAccount binding. It fails closed on any error.
 func (v *Verifier) Verify(ctx context.Context, token, node, agentID string) error {
+	_, err := v.Authorize(ctx, token, node, agentID)
+	return err
+}
+
+// Authorize returns a local guard over already verified claims. It performs no
+// network work when checked again after a queued batch acquires admission.
+func (v *Verifier) Authorize(ctx context.Context, token, node, agentID string) (func() bool, error) {
 	if err := v.validateVerifyInputs(ctx, token, node, agentID); err != nil {
-		return err
+		return nil, err
 	}
 
 	select {
 	case v.verifySlots <- struct{}{}:
 		defer func() { <-v.verifySlots }()
 	default:
-		return withReason("capacity", errors.New("auth: verification capacity exceeded"))
+		return nil, withReason("capacity", errors.New("auth: verification capacity exceeded"))
 	}
 	issuer, keys, err := v.getMetadata(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	claims, err := v.parseToken(token, issuer, keys)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	return v.validateBinding(claims, node, agentID)
+	if err := v.validateBinding(claims, node, agentID); err != nil {
+		return nil, err
+	}
+	pod := claims.KubernetesIO.Pod
+	sa := claims.KubernetesIO.ServiceAccount.Name
+	expiry := claims.ExpiresAt.Time
+	return func() bool {
+		return v.now().Before(expiry) && v.bind(pod.Name, pod.UID, node, sa)
+	}, nil
 }
 
 // FailureReason returns a safe, fixed allowlisted classification label for an
@@ -259,13 +274,13 @@ func (v *Verifier) validateBinding(claims *k8sClaims, node, agentID string) erro
 	if claims.KubernetesIO.ServiceAccount.Name != v.serviceAccount {
 		return withReason("binding_sa", errors.New("auth: serviceaccount claim mismatch"))
 	}
-	if claims.KubernetesIO.Pod.UID != agentID {
+	if claims.KubernetesIO.Pod.Name == "" || claims.KubernetesIO.Pod.UID != agentID {
 		return withReason("binding_pod_uid", errors.New("auth: pod uid claim mismatch"))
 	}
 	if claims.KubernetesIO.Node.Name != "" && claims.KubernetesIO.Node.Name != node {
 		return withReason("binding_node", errors.New("auth: node name claim mismatch"))
 	}
-	if !v.bind(claims.KubernetesIO.Pod.UID, node, claims.KubernetesIO.ServiceAccount.Name) {
+	if !v.bind(claims.KubernetesIO.Pod.Name, claims.KubernetesIO.Pod.UID, node, claims.KubernetesIO.ServiceAccount.Name) {
 		return withReason("binding_live", errors.New("auth: live pod binding rejected"))
 	}
 	return nil

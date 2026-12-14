@@ -80,3 +80,22 @@ func copyPointer[T any](p *T) *T {
 	v := *p
 	return &v
 }
+
+func projectAgentPod(obj any) (*cachedEntity, error) {
+	u, ok := obj.(*unstructured.Unstructured)
+	if !ok || u == nil || u.GetKind() != "Pod" || u.GetNamespace() == "" {
+		return nil, errors.New("discovery: expected a namespaced agent Pod")
+	}
+	node, _, _ := unstructured.NestedString(u.Object, "spec", "nodeName")
+	serviceAccount, _, _ := unstructured.NestedString(u.Object, "spec", "serviceAccountName")
+	if serviceAccount == "" {
+		serviceAccount, _, _ = unstructured.NestedString(u.Object, "spec", "serviceAccount")
+	}
+	phase, _, _ := unstructured.NestedString(u.Object, "status", "phase")
+	return &cachedEntity{
+		ObjectMeta: metav1.ObjectMeta{Name: u.GetName(), Namespace: u.GetNamespace(),
+			UID: u.GetUID(), ResourceVersion: u.GetResourceVersion()},
+		entity: model.Entity{Kind: "Pod", UID: string(u.GetUID()), Name: u.GetName(), Namespace: u.GetNamespace(),
+			NodeName: node, ServiceAccount: serviceAccount, Phase: phase, Terminating: u.GetDeletionTimestamp() != nil},
+	}, nil
+}

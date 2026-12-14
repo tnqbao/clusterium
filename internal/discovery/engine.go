@@ -21,15 +21,26 @@ type OptionalAPIs struct {
 	Rollouts bool
 }
 
+// Options defines discovery policy and the scope of verified agent identity.
+type Options struct {
+	Optional       OptionalAPIs
+	AgentNamespace string
+	MaxAgentPods   int
+}
+
+const agentPodController = "agent_pods"
+
 // Engine watches allowlisted Kubernetes resources via bounded dynamic list/watch controllers.
 type Engine struct {
-	client    dynamic.Interface
-	api       discovery.DiscoveryInterface
-	namespace string
-	optional  OptionalAPIs
-	upsert    func(model.Entity)
-	remove    func(string)
-	log       *slog.Logger
+	client         dynamic.Interface
+	api            discovery.DiscoveryInterface
+	namespace      string
+	optional       OptionalAPIs
+	agentNamespace string
+	maxAgentPods   int
+	upsert         func(model.Entity)
+	remove         func(string)
+	log            *slog.Logger
 
 	mu               sync.RWMutex
 	controllers      map[string]*resourceController
@@ -39,6 +50,7 @@ type Engine struct {
 	tracked          map[string]bool
 	errors           atomic.Uint64
 	metricsAvailable atomic.Bool
+	capacityRejected atomic.Uint64
 }
 
 // New constructs a discovery Engine with only standard resources enabled.
@@ -50,18 +62,26 @@ func New(
 	remove func(string),
 	log *slog.Logger,
 ) *Engine {
-	return NewWithOptionalAPIs(client, api, namespace, upsert, remove, log, OptionalAPIs{})
+	return NewConfigured(client, api, namespace, upsert, remove, log, Options{})
 }
 
-// NewWithOptionalAPIs constructs a discovery Engine with explicit optional API permissions.
+// NewWithOptionalAPIs constructs an Engine with explicit optional API permissions.
 func NewWithOptionalAPIs(
+	client dynamic.Interface, api discovery.DiscoveryInterface, namespace string,
+	upsert func(model.Entity), remove func(string), log *slog.Logger, optional OptionalAPIs,
+) *Engine {
+	return NewConfigured(client, api, namespace, upsert, remove, log, Options{Optional: optional})
+}
+
+// NewConfigured constructs an Engine using a fixed discovery and agent binding scope.
+func NewConfigured(
 	client dynamic.Interface,
 	api discovery.DiscoveryInterface,
 	namespace string,
 	upsert func(model.Entity),
 	remove func(string),
 	log *slog.Logger,
-	optional OptionalAPIs,
+	options Options,
 ) *Engine {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
@@ -70,18 +90,23 @@ func NewWithOptionalAPIs(
 	for _, r := range builtinResources {
 		tracked[r.gvr.Resource] = false
 	}
+	if options.AgentNamespace != "" && namespace != "" && options.AgentNamespace != namespace {
+		tracked[agentPodController] = false
+	}
 	return &Engine{
-		client:      client,
-		api:         api,
-		namespace:   namespace,
-		optional:    optional,
-		upsert:      upsert,
-		remove:      remove,
-		log:         log,
-		controllers: make(map[string]*resourceController),
-		tracked:     tracked,
-		budget:      &inventoryBudget{limit: maxDiscoveryBytes},
-		listSlots:   make(chan struct{}, 2),
+		client:         client,
+		api:            api,
+		namespace:      namespace,
+		optional:       options.Optional,
+		agentNamespace: options.AgentNamespace,
+		maxAgentPods:   options.MaxAgentPods,
+		upsert:         upsert,
+		remove:         remove,
+		log:            log,
+		controllers:    make(map[string]*resourceController),
+		tracked:        tracked,
+		budget:         &inventoryBudget{limit: maxDiscoveryBytes},
+		listSlots:      make(chan struct{}, 2),
 	}
 }
 
@@ -106,6 +131,9 @@ func (e *Engine) Run(ctx context.Context) error {
 		name := spec.gvr.Resource
 		e.tracked[name] = false
 		e.controllers[name] = newResourceController(e, spec)
+	}
+	if _, dedicated := e.tracked[agentPodController]; dedicated {
+		e.controllers[agentPodController] = newAgentPodController(e, e.agentNamespace, e.maxAgentPods)
 	}
 	e.mu.Unlock()
 
@@ -141,14 +169,35 @@ func (e *Engine) Status() map[string]bool {
 	defer e.mu.RUnlock()
 	out := maps.Clone(e.tracked)
 	for name, controller := range e.controllers {
-		out[name] = controller.ready.Load()
+		out[name] = controller.watchActive()
 	}
 	return out
+}
+
+// BindAgentPod checks the same active watch used for readiness; it never
+// authorizes from stale state while discovery is interrupted or relisting.
+func (e *Engine) BindAgentPod(name, uid, node, serviceAccount string) bool {
+	if e.agentNamespace == "" || name == "" || uid == "" || node == "" || serviceAccount == "" {
+		return false
+	}
+	controllerName := "pods"
+	if e.namespace != "" && e.namespace != e.agentNamespace {
+		controllerName = agentPodController
+	}
+	e.mu.RLock()
+	controller := e.controllers[controllerName]
+	e.mu.RUnlock()
+	return controller != nil && controller.bindAgent(e.agentNamespace, name, uid, node, serviceAccount)
 }
 
 // Errors counts discovery failures, watch interruptions and capacity rejection.
 func (e *Engine) Errors() uint64 {
 	return e.errors.Load()
+}
+
+// CapacityRejected counts fail-closed inventory limit rejections.
+func (e *Engine) CapacityRejected() uint64 {
+	return e.capacityRejected.Load()
 }
 
 // MetricsAvailable reports whether the optional metrics.k8s.io/v1beta1 API was present in discovery.

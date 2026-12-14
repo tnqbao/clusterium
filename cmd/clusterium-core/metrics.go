@@ -21,6 +21,8 @@ func formatExtraMetrics(
 
 	writePromHeader(&b, "clusterium_discovery_errors_total", "counter", "Total discovery and watch/normalize errors.")
 	fmt.Fprintf(&b, "clusterium_discovery_errors_total %d\n", engine.Errors())
+	writePromHeader(&b, "clusterium_discovery_capacity_rejections_total", "counter", "Total fail-closed discovery inventory capacity rejections.")
+	fmt.Fprintf(&b, "clusterium_discovery_capacity_rejections_total %d\n", engine.CapacityRejected())
 
 	metricsAvail := 0
 	if engine.MetricsAvailable() {
@@ -36,7 +38,7 @@ func formatExtraMetrics(
 	}
 	sort.Strings(resources)
 
-	writePromHeader(&b, "clusterium_discovery_resource_synced", "gauge", "Whether each tracked Kubernetes resource informer has synced (1 = synced, 0 = not synced).")
+	writePromHeader(&b, "clusterium_discovery_resource_synced", "gauge", "Whether each tracked Kubernetes resource has reconciled and is being watched (1 = active, 0 = unavailable).")
 	for _, res := range resources {
 		val := 0
 		if status[res] {

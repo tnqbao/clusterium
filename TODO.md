@@ -49,7 +49,7 @@ All unverified items remain open (`[ ]`) until implemented and directly verified
 
 - [x] **Local Microbenchmarks**: Inventory, flow aggregation, delta propagation and steady-state Agent Add measured on 2026-12-14 ([results](docs/performance.md)); not production performance budgets.
 - [ ] **Optional APIs / RBAC**: Gateway API and Rollouts are explicit opt-ins. Verify on a live cluster that disabled groups leave Core ready and that enabled but forbidden advertised groups are reported unready, without broadening RBAC.
-- [ ] **Agent Pod Binding**: Replace the dedicated namespace-scoped informer with bounded list/watch, fail closed when authorization inventory is stale/interrupted, and verify capacity/loss metrics and readiness wiring for both binding paths.
+- [ ] **Agent Pod Binding**: Verify the bounded, fail-closed Pods controllers during live watch interruption, token rotation, namespace-scoped Helm rollout, and capacity rejection. Local tests cover watch recovery, queue freshness, capacity, and private projection.
 - [ ] **Dashboard access control**: HTTP read-only API is not user-authenticated; keep private or behind an authenticated proxy.
 - [ ] **Frontend and monorepo layout**: Integrate existing UI/fix branches, verify frontend and embedded binary, then split backend/ and frontend/ source directories.
 

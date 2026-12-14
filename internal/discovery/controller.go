@@ -9,6 +9,7 @@ import (
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/tools/cache"
@@ -34,6 +35,8 @@ type resourceController struct {
 	current    *inventory
 	maxObjects int
 	maxBytes   int
+	done       <-chan struct{}
+	private    bool
 }
 
 func newResourceController(e *Engine, spec resourceSpec) *resourceController {
@@ -42,6 +45,58 @@ func newResourceController(e *Engine, spec resourceSpec) *resourceController {
 		current:    newInventory(maxResourceObjects, maxResourceBytes, e.budget),
 		maxObjects: maxResourceObjects, maxBytes: maxResourceBytes,
 	}
+}
+
+func newAgentPodController(e *Engine, namespace string, limit int) *resourceController {
+	if limit <= 0 || limit > maxResourceObjects {
+		limit = maxResourceObjects
+	}
+	return &resourceController{
+		engine: e, resource: agentPodController, private: true,
+		client:     e.client.Resource(schema.GroupVersionResource{Version: "v1", Resource: "pods"}).Namespace(namespace),
+		current:    newInventory(limit, maxResourceBytes, e.budget),
+		maxObjects: limit, maxBytes: maxResourceBytes,
+	}
+}
+
+func (c *resourceController) watchActive() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.watchActiveLocked()
+}
+
+func (c *resourceController) watchActiveLocked() bool {
+	if !c.ready.Load() || c.done == nil {
+		return false
+	}
+	select {
+	case <-c.done:
+		return false
+	default:
+		return true
+	}
+}
+
+func (c *resourceController) bindAgent(namespace, name, uid, node, serviceAccount string) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if !c.watchActiveLocked() {
+		return false
+	}
+	entry, ok := c.current.entries[namespace+"/"+name]
+	if !ok {
+		return false
+	}
+	pod := entry.object.entity
+	return pod.Kind == "Pod" && pod.Namespace == namespace && pod.UID == uid &&
+		pod.Phase == "Running" && !pod.Terminating && pod.NodeName == node && pod.ServiceAccount == serviceAccount
+}
+
+func (c *resourceController) project(obj any) (any, error) {
+	if c.private {
+		return projectAgentPod(obj)
+	}
+	return projectEntity(obj)
 }
 
 func (c *resourceController) run(ctx context.Context) error {
@@ -59,6 +114,7 @@ func (c *resourceController) run(ctx context.Context) error {
 		}
 		if errors.Is(err, errCapacity) {
 			c.engine.errors.Add(1)
+			c.engine.capacityRejected.Add(1)
 			return err
 		}
 		// Even a clean watch close may hide intermediate transitions during
@@ -97,12 +153,16 @@ func (c *resourceController) syncAndWatch(ctx context.Context) error {
 		return fmt.Errorf("open watch: %w", err)
 	}
 	defer stream.Stop()
+	defer c.ready.Store(false)
 	if watchCtx.Err() != nil {
 		return watchCtx.Err()
 	}
 	c.replace(next)
 	adopted = true
+	c.mu.Lock()
+	c.done = watchCtx.Done()
 	c.ready.Store(true)
+	c.mu.Unlock()
 	for {
 		select {
 		case <-watchCtx.Done():
@@ -188,7 +248,7 @@ func (c *resourceController) readPage(ctx context.Context, opts metav1.ListOptio
 		if pageCtx.Err() != nil {
 			return "", "", pageCtx.Err()
 		}
-		obj, err := projectEntity(&result.Items[idx])
+		obj, err := c.project(&result.Items[idx])
 		if err != nil {
 			return "", "", err
 		}
@@ -212,6 +272,9 @@ func (c *resourceController) replace(next *inventory) {
 	c.current = next
 	c.mu.Unlock()
 	defer old.release()
+	if c.private {
+		return
+	}
 	for _, key := range old.keys() {
 		prev := old.entries[key].object
 		cur, exists := next.entries[key]
@@ -243,7 +306,7 @@ func (c *resourceController) apply(event watch.Event) error {
 	default:
 		return errors.New("discovery: unsupported watch event")
 	}
-	projected, err := projectEntity(event.Object)
+	projected, err := c.project(event.Object)
 	if err != nil {
 		return err
 	}
@@ -262,7 +325,7 @@ func (c *resourceController) apply(event watch.Event) error {
 			c.current.remove(key)
 		}
 		c.mu.Unlock()
-		if exists && prev.object.UID == obj.UID {
+		if !c.private && exists && prev.object.UID == obj.UID {
 			c.engine.handleDelete(prev.object)
 		}
 		return nil
@@ -272,14 +335,19 @@ func (c *resourceController) apply(event watch.Event) error {
 		return nil
 	}
 	_, err = c.current.put(obj)
+	if err != nil {
+		c.ready.Store(false)
+	}
 	c.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	if exists && prev.object.UID != obj.UID {
-		c.engine.handleDelete(prev.object)
+	if !c.private {
+		if exists && prev.object.UID != obj.UID {
+			c.engine.handleDelete(prev.object)
+		}
+		c.engine.handleUpsert(obj)
 	}
-	c.engine.handleUpsert(obj)
 	return nil
 }
 
