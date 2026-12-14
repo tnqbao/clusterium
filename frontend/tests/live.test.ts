@@ -110,6 +110,29 @@ class MockWebSocket implements WebSocketLike {
   }
 }
 
+test("only newly scheduled live Pods produce construction cues", () => {
+  const store = new ClusterStore();
+  const pending = makeEntity("pending");
+  const scheduled = { ...makeEntity("already-running"), node_name: "worker-a" };
+  store.replaceSnapshot({ epoch: "construction", sequence: 0, entities: [pending, scheduled], edges: [], flows: [], agents: [] });
+  const upsert = (sequence: number, entity: Entity): Delta => ({
+    epoch: "construction", type: "entity_upsert", id: entity.uid, entity, sequence,
+  });
+  assert.deepEqual(store.applyDeltas([
+    upsert(1, { ...scheduled, phase: "Running" }),
+    upsert(2, { ...pending, node_name: "worker-a" }),
+    upsert(3, { ...makeEntity("node"), kind: "Node" }),
+    upsert(4, { ...makeEntity("new-pod"), node_name: "worker-b" }),
+  ], true).podStarts, ["pending", "new-pod"]);
+  assert.equal(store.applyDeltas([upsert(5, { ...makeEntity("replay"), node_name: "worker-b" })], false).podStarts, undefined);
+  assert.equal(store.applyDeltas([upsert(6, { ...makeEntity("replay"), node_name: "worker-b", ready: true })], true).podStarts, undefined);
+  assert.equal(store.applyDeltas([
+    upsert(7, { ...makeEntity("ephemeral"), node_name: "worker-c" }),
+    { epoch: "construction", type: "entity_remove", id: "ephemeral", sequence: 8 },
+  ], true).podStarts, undefined);
+  assert.equal(store.applyDeltas([upsert(10, { ...makeEntity("gap"), node_name: "worker-a" })], true).podStarts, undefined);
+});
+
 test("normalizeSnapshot converts null collections to empty arrays and rejects malformed inputs", () => {
   const normalized = normalizeSnapshot({
     epoch: "epoch-1",

@@ -7,7 +7,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Aggregate, Edge, Entity, FlowActivity } from './live';
 import { ObservedTrips } from './ObservedTrips';
-import { animateModel, movingPart, type Motion } from './city-motion';
+import { animateModel, CONSTRUCTION_DURATION_MS, constructionHeight, MAX_CONCURRENT_CONSTRUCTIONS, movingPart, type Motion } from './city-motion';
 import {
   ALLOWLISTED_ASSET_IDS,
   computeCityLayout,
@@ -31,6 +31,7 @@ export interface CityProps {
   initialGroupMode?: GroupMode;
   systemPods?: readonly Entity[];
   observations?: readonly FlowActivity[];
+  podStarts?: readonly string[];
   flowEvidence?: readonly Aggregate[];
   telemetryLive?: boolean;
   baseline?: number;
@@ -219,6 +220,8 @@ interface MountedBuilding {
   animate?: Motion;
   beacon?: THREE.Mesh;
   componentModels?: Map<string, THREE.Group>;
+  modelLift?: number;
+  construction?: { started: number; rig: THREE.Group; arm: THREE.Group };
 }
 
 type Template =
@@ -256,6 +259,7 @@ interface SceneEngine {
   ringSelectedMat: THREE.MeshBasicMaterial;
   padSelectedMat: THREE.MeshBasicMaterial;
   padTerminatingMat: THREE.MeshBasicMaterial;
+  constructionMat: THREE.MeshStandardMaterial;
   islandSignature: string;
   linkSignature: string;
   bounds: { west: number; east: number; north: number; south: number };
@@ -287,7 +291,7 @@ const componentAssets: Readonly<Record<string, string>> = {
   etcd: 'etcd-vault',
 };
 
-export default function City({ entities, edges, selected, onSelect, filterKey, initialGroupMode, observations, flowEvidence, telemetryLive = false, baseline = 0, systemPods = EMPTY_SYSTEM_PODS }: CityProps): React.ReactElement {
+export default function City({ entities, edges, selected, onSelect, filterKey, initialGroupMode, observations, podStarts, flowEvidence, telemetryLive = false, baseline = 0, systemPods = EMPTY_SYSTEM_PODS }: CityProps): React.ReactElement {
   const autoMode = useMemo(() => defaultGroupMode(entities), [entities]);
   const [manualMode, setManualMode] = useState<GroupMode | null>(initialGroupMode ?? null);
   const groupMode: GroupMode = manualMode ?? autoMode;
@@ -326,6 +330,8 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
   telemetryLiveRef.current = telemetryLive;
   const consumedObservations = useRef(observations);
   const trafficScope = useRef('');
+  const constructionScope = useRef('');
+  const consumedStarts = useRef(podStarts);
   const trafficPositions = useRef('');
   selectedRef.current = selected;
   const reducedMotionRef = useRef(reducedMotion);
@@ -630,6 +636,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
       ringSelectedMat,
       padSelectedMat,
       padTerminatingMat,
+      constructionMat: makeStdMat(0xf6ad28),
       islandSignature: '',
       linkSignature: '',
       bounds: { west: -40, east: 40, north: -35, south: 35 },
@@ -780,6 +787,27 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
         refreshAssets((revision) => revision + 1);
       }
 
+      let constructing = false;
+      for (const building of engine.buildings.values()) {
+        const job = building.construction;
+        if (!job) continue;
+        const elapsed = now - job.started;
+        const done = reducedMotionRef.current || document.hidden || elapsed >= CONSTRUCTION_DURATION_MS;
+        const factor = done ? 1 : constructionHeight(elapsed);
+        if (building.instance) {
+          building.instance.scale.y = building.instance.scale.x * factor;
+          building.instance.position.y = (building.modelLift ?? 0) * factor;
+        }
+        if (done) {
+          building.root.remove(job.rig);
+          building.construction = undefined;
+          buildingLabelElsRef.current.get(building.uid)?.removeAttribute('data-constructing');
+        } else {
+          job.arm.rotation.y = Math.sin(elapsed / 760) * 0.7;
+          constructing = true;
+        }
+      }
+
       let hasMotion = false;
       if (!reducedMotionRef.current && !document.hidden) {
         const elapsed = motionTime + (previousMotionFrame === null ? 0 : Math.min(0.05, (now - previousMotionFrame) / 1000));
@@ -815,7 +843,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
       projectOverlayLabels();
       engine.needsRender = false;
 
-      if ((dampingMoved || pulsing || hasMotion || trafficMoving) && !rafId && !engine.disposed) {
+      if ((dampingMoved || pulsing || hasMotion || trafficMoving || constructing) && !rafId && !engine.disposed) {
         rafId = window.requestAnimationFrame(tick);
       }
     };
@@ -903,6 +931,26 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine || engine.disposed) return;
+
+    const key = JSON.stringify([baseline, groupMode, filterKey]);
+    const sameScope = key === constructionScope.current;
+    const freshStarts = consumedStarts.current !== podStarts;
+    constructionScope.current = key;
+    consumedStarts.current = podStarts;
+    const allowConstruction = sameScope && telemetryLive && !reducedMotion && !paused && !document.hidden;
+    const starts = new Set(allowConstruction && freshStarts ? podStarts : []);
+    let constructions = 0;
+    for (const building of engine.buildings.values()) {
+      if (!building.construction) continue;
+      if (allowConstruction) { constructions++; continue; }
+      building.root.remove(building.construction.rig);
+      building.construction = undefined;
+      if (building.instance) {
+        building.instance.scale.y = building.instance.scale.x;
+        building.instance.position.y = building.modelLift ?? 0;
+      }
+      buildingLabelElsRef.current.get(building.uid)?.removeAttribute('data-constructing');
+    }
 
     engine.bounds = layout.bounds;
     engine.islands = layout.islands.map((isl) => ({
@@ -1175,8 +1223,31 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
         const sign = reversed ? -1 : 1;
         mounted.instance.scale.setScalar(scale);
         mounted.instance.rotation.y = reversed ? Math.PI : 0;
-        mounted.instance.position.set(-sign * center.x * scale, -template.bounds.min.y * scale, -sign * center.z * scale + (hints.length ? sign * 1.0 : 0));
+        mounted.modelLift = -template.bounds.min.y * scale;
+        mounted.instance.position.set(-sign * center.x * scale, mounted.modelLift, -sign * center.z * scale + (hints.length ? sign * 1.0 : 0));
         mounted.height = size.y * scale;
+      }
+      if (b.kindNorm === 'pod' && starts.has(b.uid) && !mounted.construction && constructions < MAX_CONCURRENT_CONSTRUCTIONS) {
+        const rig = new THREE.Group();
+        const arm = new THREE.Group();
+        rig.position.set(3.0, 0, -1.9);
+        arm.position.y = 4.4;
+        const bar = (parent: THREE.Group, x: number, y: number, z: number, w: number, h: number, d: number) => {
+          const mesh = new THREE.Mesh(engine.unitBox, engine.constructionMat);
+          mesh.position.set(x, y, z);
+          mesh.scale.set(w, h, d);
+          parent.add(mesh);
+        };
+        bar(rig, 0, 2.2, 0, 0.38, 4.4, 0.38);
+        bar(rig, 0, 0.13, 0, 1.0, 0.26, 1.0);
+        bar(arm, -1.2, 0, 0, 4.4, 0.27, 0.33);
+        bar(arm, -2.7, -0.62, 0, 0.08, 1.24, 0.08);
+        bar(arm, -2.7, -1.26, 0, 0.48, 0.1, 0.35);
+        rig.add(arm);
+        mounted.root.add(rig);
+        mounted.construction = { started: performance.now(), rig, arm };
+        buildingLabelElsRef.current.get(b.uid)?.setAttribute('data-constructing', 'true');
+        constructions++;
       }
       // Decorative components on the Node plot. They are not entities, do not
       // have traffic endpoints, and share the bounded GLB cache.
@@ -1343,7 +1414,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
     }
 
     engine.requestFrame();
-  }, [layout, selected, groupMode, filterKey, assetRevision, nodeHints]);
+  }, [layout, selected, groupMode, filterKey, assetRevision, nodeHints, baseline, podStarts, telemetryLive, reducedMotion, paused]);
 
   useEffect(() => {
     const engine = engineRef.current;

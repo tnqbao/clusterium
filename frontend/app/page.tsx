@@ -265,7 +265,7 @@ function EntityInspector({
 }
 
 export default function HomePage() {
-  const { snapshot, status, error, observations, baseline } = useCluster();
+  const { snapshot, status, error, observations, podStarts, baseline } = useCluster();
   const [tab, setTab] = useState<TabKey>("topology");
   const [namespace, setNamespace] = useState("");
   const [namespaceSearch, setNamespaceSearch] = useState("");
@@ -439,7 +439,7 @@ export default function HomePage() {
       <main className="workspace">
         {tab === "topology" && (
           <section className="map" aria-label="Cluster topology map">
-            <City key={namespaceView} initialGroupMode={namespaceView ? "namespace" : "node"} observations={observations} flowEvidence={podFlows} telemetryLive={status === "live"} baseline={baseline} entities={cityEntities} systemPods={systemPods} edges={filteredEdges} selected={selectedUid} onSelect={setSelectedUid} filterKey={JSON.stringify([activeNamespace, query])} />
+            <City key={namespaceView} initialGroupMode={namespaceView ? "namespace" : "node"} observations={observations} podStarts={podStarts} flowEvidence={podFlows} telemetryLive={status === "live"} baseline={baseline} entities={cityEntities} systemPods={systemPods} edges={filteredEdges} selected={selectedUid} onSelect={setSelectedUid} filterKey={JSON.stringify([activeNamespace, query])} />
           </section>
         )}
 
