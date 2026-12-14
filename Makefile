@@ -1,5 +1,6 @@
 GO ?= go
 NPM ?= npm
+GO_BACKEND = $(GO) -C backend
 BIN_DIR ?= bin
 IMAGE_TAG ?= dev
 ARCH ?= $(shell $(GO) env GOARCH)
@@ -14,11 +15,11 @@ build: build-core build-agent
 
 build-core:
 	@mkdir -p $(BIN_DIR)
-	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) $(GO) build -trimpath -ldflags="$(LDFLAGS)" -o $(BIN_DIR)/clusterium-core ./cmd/clusterium-core
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) $(GO_BACKEND) build -trimpath -ldflags="$(LDFLAGS)" -o $(abspath $(BIN_DIR))/clusterium-core ./cmd/clusterium-core
 
 build-agent:
 	@mkdir -p $(BIN_DIR)
-	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) $(GO) build -trimpath -ldflags="$(LDFLAGS)" -o $(BIN_DIR)/clusterium-agent ./cmd/clusterium-agent
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) $(GO_BACKEND) build -trimpath -ldflags="$(LDFLAGS)" -o $(abspath $(BIN_DIR))/clusterium-agent ./cmd/clusterium-agent
 
 frontend:
 	$(NPM) --prefix frontend ci --ignore-scripts --no-audit --no-fund
@@ -27,20 +28,21 @@ frontend:
 	NEXT_TELEMETRY_DISABLED=1 $(NPM) --prefix frontend run build
 
 build-webui: frontend
+	$(NPM) --prefix frontend run stage:embed
 	@mkdir -p $(BIN_DIR)
-	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) $(GO) build -tags webui -trimpath -ldflags="$(LDFLAGS)" -o $(BIN_DIR)/clusterium-core-webui ./cmd/clusterium-core
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) $(GO_BACKEND) build -tags webui -trimpath -ldflags="$(LDFLAGS)" -o $(abspath $(BIN_DIR))/clusterium-core-webui ./cmd/clusterium-core
 
 test:
-	$(GO) test ./...
+	$(GO_BACKEND) test ./...
 
 race:
-	$(GO) test -race ./...
+	$(GO_BACKEND) test -race ./...
 
 vet:
-	$(GO) vet ./...
+	$(GO_BACKEND) vet ./...
 
 fmt:
-	@unformatted=$$(find . -path ./frontend/node_modules -prune -o -path ./frontend/out -prune -o -path ./frontend/.next -prune -o -path ./.git -prune -o -name '*.go' -print0 | xargs -0 -r gofmt -l) || exit 1; \
+	@unformatted=$$(find backend -path backend/internal/webui/dist -prune -o -name '*.go' -print0 | xargs -0 -r gofmt -l) || exit 1; \
 	if [ -n "$$unformatted" ]; then \
 		echo "Unformatted Go files:"; \
 		echo "$$unformatted"; \
@@ -54,14 +56,14 @@ helm:
 	helm template clusterium $(HELM_CHART) > /dev/null
 
 proto:
-	protoc --go_out=. --go_opt=paths=source_relative --go-grpc_out=. --go-grpc_opt=paths=source_relative api/proto/v1/telemetry.proto
+	cd backend && protoc --go_out=. --go_opt=paths=source_relative --go-grpc_out=. --go-grpc_opt=paths=source_relative api/proto/v1/telemetry.proto
 
 bpf:
-	$(GO) generate ./internal/capture
+	$(GO_BACKEND) generate ./internal/capture
 
 images: build-webui build-agent
-	$(GO) run ./build -binary $(BIN_DIR)/clusterium-core-webui -output $(BIN_DIR)/oci-core -entrypoint /clusterium-core -arch $(ARCH) -tag $(IMAGE_TAG)
-	$(GO) run ./build -binary $(BIN_DIR)/clusterium-agent -output $(BIN_DIR)/oci-agent -entrypoint /clusterium-agent -arch $(ARCH) -tag $(IMAGE_TAG)
+	$(GO_BACKEND) run ./build -binary $(abspath $(BIN_DIR))/clusterium-core-webui -output $(abspath $(BIN_DIR))/oci-core -entrypoint /clusterium-core -arch $(ARCH) -tag $(IMAGE_TAG)
+	$(GO_BACKEND) run ./build -binary $(abspath $(BIN_DIR))/clusterium-agent -output $(abspath $(BIN_DIR))/oci-agent -entrypoint /clusterium-agent -arch $(ARCH) -tag $(IMAGE_TAG)
 
 clean:
 	@test -n "$(BIN_DIR)" && test "$(BIN_DIR)" != /

@@ -28,7 +28,7 @@ All contributors and implementation workers for `github.com/tnqbao/clusterium` M
 
 ## 5. Testing & Verification
 - **Formatting & Static Checks**: Run `gofmt` and `go vet` on all Go code.
-- **Unit & Race Tests**: Hand-written logic MUST have unit test coverage and pass `go test -race ./...`; generated files are tested via their consumers (no blanket coverage rules for test helpers).
+- **Unit & Race Tests**: Hand-written logic MUST have unit test coverage and pass `go -C backend test -race ./...`; generated files are tested via their consumers (no blanket coverage rules for test helpers).
 - **Live & Performance Verification**: Maintain explicit verification gates for live cluster discovery, real traffic eBPF observation, rollout/resync behavior, Helm installation, and benchmarks targeting 100 nodes / 1,000 services / 5,000 pods / 100,000 flows.
 - **Honest Reporting**: Only mark tasks complete in `TODO.md` after direct verification; keep unverified items open.
 

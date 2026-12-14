@@ -1,6 +1,6 @@
 //go:build !webui
 
-package frontend
+package webui
 
 import "testing"
 

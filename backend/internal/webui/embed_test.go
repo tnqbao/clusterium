@@ -1,6 +1,6 @@
 //go:build webui
 
-package frontend
+package webui
 
 import (
 	"bytes"
@@ -22,7 +22,7 @@ func TestDistFSWebUI(t *testing.T) {
 		t.Fatalf("expected the real dashboard and bundled resources: %v", err)
 	}
 	assertExportedFile(t, dist, "clusterium-icon.png", 0)
-	raw, err := os.ReadFile("../assets/manifest.json")
+	raw, err := os.ReadFile("../../assets/manifest.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func assertExportedFile(t *testing.T, dist fs.FS, name string, size int) {
 	if err != nil {
 		t.Fatalf("read embedded %s: %v", name, err)
 	}
-	source, err := os.ReadFile(path.Join("public", name))
+	source, err := os.ReadFile(path.Join("../../../frontend/public", name))
 	if err != nil {
 		t.Fatalf("read source %s: %v", name, err)
 	}

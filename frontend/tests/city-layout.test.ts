@@ -52,7 +52,7 @@ function makeEdge(
 
 test("ALLOWLISTED_ASSET_IDS matches assets/manifest.json exactly", () => {
   const manifestPath = fileURLToPath(
-    new URL("../../assets/manifest.json", import.meta.url),
+    new URL("../../backend/assets/manifest.json", import.meta.url),
   );
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as Array<{
     id: string;

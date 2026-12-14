@@ -26,3 +26,7 @@ mem.out
 *.swo
 *~
 .DS_Store
+
+# Generated embedded dashboard staging output
+/backend/internal/webui/dist/
+/backend/internal/webui/.dist-stage-*/

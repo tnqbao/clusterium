@@ -6,7 +6,7 @@ All unverified items remain open (`[ ]`) until implemented and directly verified
 - [x] Initialize `go.mod` (`github.com/tnqbao/clusterium`) and package layout (`cmd/clusterium-core`, `cmd/clusterium-agent`, `internal/...`)
 - [x] Implement explicit constructor-based DI wiring in `cmd/` entrypoints
 - [x] Implement structured `log/slog` configuration, context propagation, and bounded graceful shutdown (`SIGINT`/`SIGTERM`)
-- [x] Set up CI workflow (`gofmt`, `go vet`, `go build`, `go test -race ./...`)
+- [x] Set up CI workflow (`gofmt`, `go vet`, `go build`, `go -C backend test -race ./...`)
 
 ## 2. Kubernetes Discovery & Normalization (`clusterium-core`)
 - [x] Implement bounded main `client-go` paginated list/watch controllers for the 14 standard Kubernetes resource types plus optional discovered APIs; local overflow/relist tests pass (live verification below)
@@ -51,7 +51,7 @@ All unverified items remain open (`[ ]`) until implemented and directly verified
 - [ ] **Optional APIs / RBAC**: Gateway API and Rollouts are explicit opt-ins. Verify on a live cluster that disabled groups leave Core ready and that enabled but forbidden advertised groups are reported unready, without broadening RBAC.
 - [ ] **Agent Pod Binding**: Verify the bounded, fail-closed Pods controllers during live watch interruption, token rotation, namespace-scoped Helm rollout, and capacity rejection. Local tests cover watch recovery, queue freshness, capacity, and private projection.
 - [ ] **Dashboard access control**: HTTP read-only API is not user-authenticated; keep private or behind an authenticated proxy.
-- [ ] **Frontend and monorepo layout**: Integrate existing UI/fix branches, verify frontend and embedded binary, then split backend/ and frontend/ source directories.
+- [x] **Frontend and monorepo layout**: Existing frontend branches are integrated; Go sources and the module are in backend/, the UI remains in frontend/, and local static export with tagged Core plus headless Go tests passed.
 
 Historical single-node Kind/eBPF/Helm evidence is retained in [telemetry limitations](docs/telemetry-limitations.md); it does not close live gates for the current integrated revision.
 

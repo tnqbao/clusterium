@@ -1,6 +1,6 @@
 # Clusterium WebSocket Stream Protocol (`/api/v1/stream`)
 
-`GET /api/v1/stream` is served by `internal/httpapi/stream.go` and streams cluster state snapshots and incremental deltas over WebSocket (`101 Switching Protocols`).
+`GET /api/v1/stream` is served by `backend/internal/httpapi/stream.go` and streams cluster state snapshots and incremental deltas over WebSocket (`101 Switching Protocols`).
 
 ## 1. Handshake, Origin Check, and Capacity
 
