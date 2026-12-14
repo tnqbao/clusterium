@@ -195,13 +195,26 @@ function entityPriority(entity: Entity, selected: string | null): number {
   return 6;
 }
 
+const visualVariants = new Map([
+  ['application', 'application-urban-small'],
+  ['ingress-controller', 'ingress-dispatch-center'],
+  ['object-storage', 'object-storage-animated'],
+  ['control-plane', 'control-plane-civic'],
+]);
+
+export function isControlPlaneNode(entity: Entity): boolean {
+  return normalizeKind(entity) === 'node' && entity.control_plane === true;
+}
+
 export function resolveAssetId(entity: Entity): string {
   const candidate = entity.asset?.asset_id?.trim();
   if (candidate && ALLOWLISTED_ASSET_IDS.has(candidate)) {
-    return candidate;
+    const source = entity.asset?.classification_source;
+    if (source === 'override' || source === 'asset_hint') return candidate;
+    return visualVariants.get(candidate) ?? candidate;
   }
   const k = normalizeKind(entity);
-  if (k === 'node') return 'application';
+  if (k === 'node') return isControlPlaneNode(entity) ? 'control-plane-dome' : 'application';
   if (k === 'ingress') return 'ingress-dispatch-center';
   if (k === 'service') {
     const st = (entity.service_type || '').toLowerCase();
