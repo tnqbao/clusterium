@@ -8,6 +8,7 @@ import { useCluster } from "../src/useCluster";
 
 import type { CityProps } from "../src/City";
 import { collectRelated, MAX_ROWS, namespaceScope, paginate, type PageSlice } from "../src/dashboard-state";
+import { normalizeKind, scopeCityEntities } from "../src/city-layout";
 
 const City = dynamic<CityProps>(() => import("../src/City"), { ssr: false });
 
@@ -317,6 +318,8 @@ export default function HomePage() {
         .sort(compareEntities),
     [entities, activeNamespace, query],
   );
+  const cityEntities = useMemo(() => scopeCityEntities(filteredEntities, entities, activeNamespace, Boolean(query)), [filteredEntities, entities, activeNamespace, query]);
+  const systemPods = useMemo(() => entities.filter((e) => e.namespace === "kube-system" && normalizeKind(e) === "pod"), [entities]);
   const filteredUids = useMemo(() => activeNamespace || query ? new Set(filteredEntities.map((e) => e.uid)) : null, [filteredEntities, activeNamespace, query]);
   const filteredEdges = useMemo(() => filteredUids ? edges.filter((e) => filteredUids.has(e.from) && filteredUids.has(e.to)) : edges, [edges, filteredUids]);
   const filteredFlows = useMemo(
@@ -435,7 +438,7 @@ export default function HomePage() {
       <main className="workspace">
         {tab === "topology" && (
           <section className="map" aria-label="Cluster topology map">
-            <City key={namespaceView} initialGroupMode={namespaceView ? "namespace" : undefined} observations={observations} flowEvidence={podFlows} telemetryLive={status === "live"} baseline={baseline} entities={filteredEntities} edges={filteredEdges} selected={selectedUid} onSelect={setSelectedUid} filterKey={JSON.stringify([activeNamespace, query])} />
+            <City key={namespaceView} initialGroupMode={namespaceView ? "namespace" : "node"} observations={observations} flowEvidence={podFlows} telemetryLive={status === "live"} baseline={baseline} entities={cityEntities} systemPods={systemPods} edges={filteredEdges} selected={selectedUid} onSelect={setSelectedUid} filterKey={JSON.stringify([activeNamespace, query])} />
           </section>
         )}
 

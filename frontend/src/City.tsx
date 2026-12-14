@@ -12,6 +12,7 @@ import {
   ALLOWLISTED_ASSET_IDS,
   computeCityLayout,
   isControlPlaneNode,
+  nodeComponentHints,
   defaultGroupMode,
   LayoutMemory,
   MAX_VISIBLE_LINES,
@@ -28,6 +29,7 @@ export interface CityProps {
   onSelect: (uid: string) => void;
   filterKey?: string;
   initialGroupMode?: GroupMode;
+  systemPods?: readonly Entity[];
   observations?: readonly FlowActivity[];
   flowEvidence?: readonly Aggregate[];
   telemetryLive?: boolean;
@@ -216,6 +218,7 @@ interface MountedBuilding {
   instance?: THREE.Group;
   animate?: Motion;
   beacon?: THREE.Mesh;
+  componentModels?: Map<string, THREE.Group>;
 }
 
 type Template =
@@ -271,7 +274,20 @@ interface SceneEngine {
   requestFrame: () => void;
 }
 
-export default function City({ entities, edges, selected, onSelect, filterKey, initialGroupMode, observations, flowEvidence, telemetryLive = false, baseline = 0 }: CityProps): React.ReactElement {
+const EMPTY_SYSTEM_PODS: readonly Entity[] = [];
+const componentEvidence = {
+  role: 'Expected from node role; runtime health is not measured',
+  'observed-pod': 'Pod discovered on this node; not a health check',
+  unverified: 'Not verified; may be disabled or use an alternative',
+} as const;
+const componentAssets: Readonly<Record<string, string>> = {
+  kubelet: 'kubelet-depot',
+  'kube-proxy': 'kube-proxy-utility',
+  'kube-apiserver': 'kube-apiserver',
+  etcd: 'etcd-vault',
+};
+
+export default function City({ entities, edges, selected, onSelect, filterKey, initialGroupMode, observations, flowEvidence, telemetryLive = false, baseline = 0, systemPods = EMPTY_SYSTEM_PODS }: CityProps): React.ReactElement {
   const autoMode = useMemo(() => defaultGroupMode(entities), [entities]);
   const [manualMode, setManualMode] = useState<GroupMode | null>(initialGroupMode ?? null);
   const groupMode: GroupMode = manualMode ?? autoMode;
@@ -290,6 +306,11 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
     () => computeCityLayout(entities, edges, selected, groupMode, memoryRef.current!, true, flowEvidence),
     [entities, edges, selected, groupMode, flowEvidence],
   );
+
+  const nodeHints = useMemo(() => new Map(layout.islands.map((island) => {
+    const node = island.key.startsWith('node:') ? island.buildings.find((building) => building.kindNorm === 'node') : undefined;
+    return [island.key, node ? nodeComponentHints(node.entity, systemPods) : []] as const;
+  })), [layout, systemPods]);
 
   const hostRef = useRef<HTMLDivElement | null>(null);
   const labelsContainerRef = useRef<HTMLDivElement | null>(null);
@@ -1138,6 +1159,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
       }
 
       const mounted = engine.buildings.get(b.uid)!;
+      const hints = b.kindNorm === 'node' ? nodeHints.get(b.islandKey) ?? [] : [];
       const template = engine.getTemplate(b.assetId);
       if (template.state === 'failed') failedAsset ??= b.assetId;
       if (template.state === 'ready') {
@@ -1148,13 +1170,46 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
         }
         const size = template.bounds.getSize(new THREE.Vector3());
         const center = template.bounds.getCenter(new THREE.Vector3());
-        const scale = Math.min(b.scale, 9.5 / (size.x || 1), 8.3 / (size.z || 1));
+        const scale = Math.min(b.scale, (hints.length ? 7 : 9.5) / (size.x || 1), (hints.length ? 5.5 : 8.3) / (size.z || 1));
         const reversed = b.z >= b.streetZ;
         const sign = reversed ? -1 : 1;
         mounted.instance.scale.setScalar(scale);
         mounted.instance.rotation.y = reversed ? Math.PI : 0;
-        mounted.instance.position.set(-sign * center.x * scale, -template.bounds.min.y * scale, -sign * center.z * scale);
+        mounted.instance.position.set(-sign * center.x * scale, -template.bounds.min.y * scale, -sign * center.z * scale + (hints.length ? sign * 1.0 : 0));
         mounted.height = size.y * scale;
+      }
+      // Decorative components on the Node plot. They are not entities, do not
+      // have traffic endpoints, and share the bounded GLB cache.
+      if (hints.length) {
+        const models = mounted.componentModels ??= new Map();
+        const streetSign = b.z >= b.streetZ ? -1 : 1;
+        for (const [index, hint] of hints.entries()) {
+          const asset = componentAssets[hint.name];
+          if (!asset) continue;
+          const part = engine.getTemplate(asset);
+          if (part.state !== 'ready') continue;
+          let model = models.get(hint.name);
+          if (!model) {
+            model = part.root.clone(true);
+            models.set(hint.name, model);
+            mounted.root.add(model);
+          }
+          const bounds = part.bounds.getSize(new THREE.Vector3());
+          const center = part.bounds.getCenter(new THREE.Vector3());
+          const scale = Math.min(1.65 / (bounds.x || 1), 1.65 / (bounds.z || 1), 2.2 / (bounds.y || 1));
+          model.scale.setScalar(scale);
+          model.position.set((index - (hints.length - 1) / 2) * 2.1 - center.x * scale,
+            -part.bounds.min.y * scale, -streetSign * 3.3 - center.z * scale);
+        }
+        for (const [name, model] of models) {
+          if (!hints.some((hint) => hint.name === name)) {
+            mounted.root.remove(model);
+            models.delete(name);
+          }
+        }
+      } else if (mounted.componentModels) {
+        for (const model of mounted.componentModels.values()) mounted.root.remove(model);
+        mounted.componentModels = undefined;
       }
       if (isControlPlaneNode(b.entity)) {
         if (!mounted.beacon) {
@@ -1288,7 +1343,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
     }
 
     engine.requestFrame();
-  }, [layout, selected, groupMode, filterKey, assetRevision]);
+  }, [layout, selected, groupMode, filterKey, assetRevision, nodeHints]);
 
   useEffect(() => {
     const engine = engineRef.current;
@@ -1382,6 +1437,11 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
             >
               <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 8 }}>
                 {isl.title} <span style={{ fontWeight: 500, color: '#5b6f75', fontSize: 11 }}>· {isl.subtitle}</span>
+                {nodeHints.get(isl.key)?.map(({ name, evidence }) => (
+                  <small key={name} title={componentEvidence[evidence]} style={{ display: 'block', fontWeight: 500 }}>
+                    {name} · {evidence === 'observed-pod' ? 'Pod discovered' : evidence === 'role' ? 'Expected' : 'Unverified'}
+                  </small>
+                ))}
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                 {isl.buildings.map((b) => {
@@ -1471,8 +1531,14 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
             <span style={{ fontWeight: 500, fontSize: isMobile ? 9 : 10, color: '#88e5cd' }}>
               {isl.key.startsWith('node:')
                 ? `${isl.buildings.filter((building) => building.kindNorm === 'pod').length} pods shown`
-                : `${isl.buildings.length} shown`}
+                 : `${isl.buildings.length} shown`}
             </span>
+            {nodeHints.get(isl.key)?.map(({ name, evidence }) => (
+              <span key={name} aria-label={`${name}: ${componentEvidence[evidence]}`}
+                style={{ display: 'block', fontWeight: 500, color: evidence === 'unverified' ? '#ffd58d' : '#d4e5eb' }}>
+                {name}{evidence === 'unverified' ? ' · unverified' : evidence === 'observed-pod' ? ' · Pod' : ' · role'}
+              </span>
+            ))}
           </div>
         ))}
 

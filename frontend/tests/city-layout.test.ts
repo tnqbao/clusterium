@@ -11,7 +11,9 @@ import {
   computeCityLayout,
   defaultGroupMode,
   isRenderableEntity,
+  nodeComponentHints,
   resolveAssetId,
+  scopeCityEntities,
 } from "../src/city-layout";
 import type { Aggregate, Edge, Entity } from "../src/live";
 
@@ -49,6 +51,47 @@ function makeEdge(
     ...overrides,
   };
 }
+
+test("namespace filter keeps only its Pods and their real nodes, independently of grouping", () => {
+  const node = makeEntity("node-uid", { kind: "Node", name: "master", namespace: undefined, control_plane: true });
+  const otherNode = makeEntity("other-node", { kind: "Node", name: "worker-2", namespace: undefined });
+  const pod = makeEntity("db-0", { namespace: "production", node_name: "master" });
+  const pending = makeEntity("pending", { namespace: "production", node_name: undefined });
+  const stateful = makeEntity("db", { kind: "StatefulSet", namespace: "production" });
+  const service = makeEntity("svc", { kind: "Service", namespace: "production" });
+  const other = makeEntity("other", { namespace: "dev", node_name: "worker-2" });
+  const inventory = [node, otherNode, pod, pending, stateful, service, other];
+  const scoped = scopeCityEntities(inventory, inventory, "production");
+  assert.deepEqual(scoped.map((entity) => entity.uid), ["db-0", "pending", "node-uid"]);
+
+  const memory = new LayoutMemory();
+  const byNode = computeCityLayout(scoped, [], null, "node", memory, true);
+  assert.deepEqual(byNode.islands.map((island) => island.title), ["master"]);
+  assert.deepEqual(byNode.buildings.map((building) => building.uid), ["node-uid", "db-0"]);
+  const byNamespace = computeCityLayout(scoped, [], null, "namespace", memory, true);
+  assert.deepEqual(byNamespace.islands.map((island) => island.title), ["production"]);
+  assert.deepEqual(byNamespace.buildings.map((building) => building.uid).sort(), ["db-0", "pending"]);
+  assert.deepEqual(scopeCityEntities(inventory, inventory, "missing"), []);
+  assert.deepEqual(scopeCityEntities([pod], inventory, "", true).map((entity) => entity.uid), ["db-0", "node-uid"]);
+});
+
+test("node infrastructure is role information, not guessed Pods or health", () => {
+  const master = makeEntity("master-uid", { kind: "Node", name: "master", control_plane: true });
+  const worker = makeEntity("worker-uid", { kind: "Node", name: "worker-1" });
+  const etcd = makeEntity("etcd-uid", { name: "etcd-master", namespace: "kube-system", node_name: "master" });
+  const proxy = makeEntity("proxy-uid", { name: "kube-proxy-abcd", namespace: "kube-system", node_name: "worker-1" });
+  assert.deepEqual(nodeComponentHints(master, [etcd, proxy]), [
+    { name: "kubelet", evidence: "role" },
+    { name: "kube-proxy", evidence: "unverified" },
+    { name: "kube-apiserver", evidence: "role" },
+    { name: "etcd", evidence: "observed-pod" },
+  ]);
+  assert.deepEqual(nodeComponentHints(worker, [etcd, proxy]), [
+    { name: "kubelet", evidence: "role" }, { name: "kube-proxy", evidence: "observed-pod" },
+  ]);
+  assert.equal(nodeComponentHints(master, [proxy]).at(-1)?.evidence, "unverified");
+  assert.deepEqual(nodeComponentHints(etcd, [etcd]), []);
+});
 
 test("ALLOWLISTED_ASSET_IDS matches assets/manifest.json exactly", () => {
   const manifestPath = fileURLToPath(
