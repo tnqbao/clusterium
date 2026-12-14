@@ -15,12 +15,12 @@ build: build-core build-agent
 
 build-core:
 	@mkdir -p "$(BIN_DIR)"
-	@bin_dir=$(cd -- "$(BIN_DIR)" && pwd) || exit 1; \
+	@bin_dir=$$(CDPATH= cd -- "$(BIN_DIR)" && pwd) || exit 1; \
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) $(GO_BACKEND) build -trimpath -ldflags="$(LDFLAGS)" -o "$$bin_dir/clusterium-core" ./cmd/clusterium-core
 
 build-agent:
 	@mkdir -p "$(BIN_DIR)"
-	@bin_dir=$(cd -- "$(BIN_DIR)" && pwd) || exit 1; \
+	@bin_dir=$$(CDPATH= cd -- "$(BIN_DIR)" && pwd) || exit 1; \
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) $(GO_BACKEND) build -trimpath -ldflags="$(LDFLAGS)" -o "$$bin_dir/clusterium-agent" ./cmd/clusterium-agent
 
 frontend:
@@ -32,7 +32,7 @@ frontend:
 build-webui: frontend
 	$(NPM) --prefix frontend run stage:embed
 	@mkdir -p "$(BIN_DIR)"
-	@bin_dir=$(cd -- "$(BIN_DIR)" && pwd) || exit 1; \
+	@bin_dir=$$(CDPATH= cd -- "$(BIN_DIR)" && pwd) || exit 1; \
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) $(GO_BACKEND) build -tags webui -trimpath -ldflags="$(LDFLAGS)" -o "$$bin_dir/clusterium-core-webui" ./cmd/clusterium-core
 
 test:
@@ -65,9 +65,9 @@ bpf:
 	$(GO_BACKEND) generate ./internal/capture
 
 images: build-webui build-agent
-	@bin_dir=$(cd -- "$(BIN_DIR)" && pwd) || exit 1; \
+	@bin_dir=$$(CDPATH= cd -- "$(BIN_DIR)" && pwd) || exit 1; \
 	$(GO_BACKEND) run ./build -binary "$$bin_dir/clusterium-core-webui" -output "$$bin_dir/oci-core" -entrypoint /clusterium-core -arch $(ARCH) -tag $(IMAGE_TAG)
-	@bin_dir=$(cd -- "$(BIN_DIR)" && pwd) || exit 1; \
+	@bin_dir=$$(CDPATH= cd -- "$(BIN_DIR)" && pwd) || exit 1; \
 	$(GO_BACKEND) run ./build -binary "$$bin_dir/clusterium-agent" -output "$$bin_dir/oci-agent" -entrypoint /clusterium-agent -arch $(ARCH) -tag $(IMAGE_TAG)
 
 clean:
