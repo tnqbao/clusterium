@@ -20,7 +20,7 @@
 
 - `backend/`: Go module, components, API contracts, and tests.
 - `frontend/`: Next.js app, models, and frontend tests.
-- `deploy/`: Helm chart. Run Makefile targets from the repository root.
+- `deploy/`: Helm chart. Run Makefile targets from the repository root. Go package paths such as cmd/, internal/, assets/, tests/, and bpf/ in the project docs are relative to backend/.
 
 ## Contracts & Documentation
 
@@ -192,4 +192,4 @@ Gated live tests (skipped by default):
 
 ### Performance & Memory Bounds
 
-Clusterium bounds its store, replay, agent aggregation, WebSocket, and gRPC ingest structures (`MAX_ENTITIES=50000`, `MAX_FLOWS=150000`, `REPLAY_SIZE=8192`, `MAX_KEYS=4096`, 64 WebSocket subscribers, four shared snapshot/replay work slots, and 4096 gRPC ingest sessions). The main discovery engine uses paginated bounded list/watch controllers, with a shared 128 MiB estimated inventory budget; see [architecture](docs/architecture.md). These are not process RSS limits. A dedicated agent identity controller, when needed, shares the same inventory budget and keeps its projection out of public topology. Its count limit is the smaller of MAX_ENTITIES and 10,000 Pods, applied across the configured agent namespace; a capacity failure is logged and stops Core instead of accepting from a partial inventory. `tests/integration/benchmark_test.go` measures in-process inventory ingestion, flow aggregation, and delta propagation (see [docs/performance.md](docs/performance.md) for measured numbers and exclusions); live traffic and idle targets on the integrated revision, and concurrent end-to-end benchmarks, remain unverified.
+Clusterium bounds its store, replay, agent aggregation, WebSocket, and gRPC ingest structures (`MAX_ENTITIES=50000`, `MAX_FLOWS=150000`, `REPLAY_SIZE=8192`, `MAX_KEYS=4096`, 64 WebSocket subscribers, four shared snapshot/replay work slots, and 4096 gRPC ingest sessions). The main discovery engine uses paginated bounded list/watch controllers, with a shared 128 MiB estimated inventory budget; see [architecture](docs/architecture.md). These are not process RSS limits. A dedicated agent identity controller, when needed, shares the same inventory budget and keeps its projection out of public topology. Its count limit is the smaller of MAX_ENTITIES and 10,000 Pods, applied across the configured agent namespace; a capacity failure is logged and stops Core instead of accepting from a partial inventory. `backend/tests/integration/benchmark_test.go` measures in-process inventory ingestion, flow aggregation, and delta propagation (see [docs/performance.md](docs/performance.md) for measured numbers and exclusions); live traffic and idle targets on the integrated revision, and concurrent end-to-end benchmarks, remain unverified.

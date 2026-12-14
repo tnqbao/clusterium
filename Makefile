@@ -14,12 +14,14 @@ all: build
 build: build-core build-agent
 
 build-core:
-	@mkdir -p $(BIN_DIR)
-	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) $(GO_BACKEND) build -trimpath -ldflags="$(LDFLAGS)" -o $(abspath $(BIN_DIR))/clusterium-core ./cmd/clusterium-core
+	@mkdir -p "$(BIN_DIR)"
+	@bin_dir=$(cd -- "$(BIN_DIR)" && pwd) || exit 1; \
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) $(GO_BACKEND) build -trimpath -ldflags="$(LDFLAGS)" -o "$$bin_dir/clusterium-core" ./cmd/clusterium-core
 
 build-agent:
-	@mkdir -p $(BIN_DIR)
-	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) $(GO_BACKEND) build -trimpath -ldflags="$(LDFLAGS)" -o $(abspath $(BIN_DIR))/clusterium-agent ./cmd/clusterium-agent
+	@mkdir -p "$(BIN_DIR)"
+	@bin_dir=$(cd -- "$(BIN_DIR)" && pwd) || exit 1; \
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) $(GO_BACKEND) build -trimpath -ldflags="$(LDFLAGS)" -o "$$bin_dir/clusterium-agent" ./cmd/clusterium-agent
 
 frontend:
 	$(NPM) --prefix frontend ci --ignore-scripts --no-audit --no-fund
@@ -29,8 +31,9 @@ frontend:
 
 build-webui: frontend
 	$(NPM) --prefix frontend run stage:embed
-	@mkdir -p $(BIN_DIR)
-	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) $(GO_BACKEND) build -tags webui -trimpath -ldflags="$(LDFLAGS)" -o $(abspath $(BIN_DIR))/clusterium-core-webui ./cmd/clusterium-core
+	@mkdir -p "$(BIN_DIR)"
+	@bin_dir=$(cd -- "$(BIN_DIR)" && pwd) || exit 1; \
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) $(GO_BACKEND) build -tags webui -trimpath -ldflags="$(LDFLAGS)" -o "$$bin_dir/clusterium-core-webui" ./cmd/clusterium-core
 
 test:
 	$(GO_BACKEND) test ./...
@@ -62,8 +65,10 @@ bpf:
 	$(GO_BACKEND) generate ./internal/capture
 
 images: build-webui build-agent
-	$(GO_BACKEND) run ./build -binary $(abspath $(BIN_DIR))/clusterium-core-webui -output $(abspath $(BIN_DIR))/oci-core -entrypoint /clusterium-core -arch $(ARCH) -tag $(IMAGE_TAG)
-	$(GO_BACKEND) run ./build -binary $(abspath $(BIN_DIR))/clusterium-agent -output $(abspath $(BIN_DIR))/oci-agent -entrypoint /clusterium-agent -arch $(ARCH) -tag $(IMAGE_TAG)
+	@bin_dir=$(cd -- "$(BIN_DIR)" && pwd) || exit 1; \
+	$(GO_BACKEND) run ./build -binary "$$bin_dir/clusterium-core-webui" -output "$$bin_dir/oci-core" -entrypoint /clusterium-core -arch $(ARCH) -tag $(IMAGE_TAG)
+	@bin_dir=$(cd -- "$(BIN_DIR)" && pwd) || exit 1; \
+	$(GO_BACKEND) run ./build -binary "$$bin_dir/clusterium-agent" -output "$$bin_dir/oci-agent" -entrypoint /clusterium-agent -arch $(ARCH) -tag $(IMAGE_TAG)
 
 clean:
 	@test -n "$(BIN_DIR)" && test "$(BIN_DIR)" != /
