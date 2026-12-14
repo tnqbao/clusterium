@@ -382,7 +382,7 @@ test("ClusterClient handles reconnect resume, gap resync, REST fallback freshnes
   assert.equal(sockets[0].url, "ws://localhost:8080/api/v1/stream");
 
   sockets[0].open();
-  assert.equal(client.getState().status, "live");
+  assert.equal(client.getState().status, "connecting");
 
   sockets[0].emitMessage({
     type: "snapshot",
@@ -447,7 +447,7 @@ test("ClusterClient handles reconnect resume, gap resync, REST fallback freshnes
   latestWs.open();
   assert.equal(client.getState().status, "live");
 
-  // Gap in delta triggers immediate fresh-snapshot reconnect (no epoch/after)
+  // Gap drops live status and schedules a fresh-snapshot reconnect (no epoch/after)
   latestWs.emitMessage({
     type: "deltas",
     deltas: [
@@ -461,6 +461,8 @@ test("ClusterClient handles reconnect resume, gap resync, REST fallback freshnes
     ],
   });
 
+  assert.equal(client.getState().status, "reconnecting");
+  await new Promise((r) => setTimeout(r, 40));
   const resyncWs = sockets[sockets.length - 1];
   assert.notEqual(resyncWs, latestWs);
   assert.equal(resyncWs.url, "ws://localhost:8080/api/v1/stream");
@@ -798,4 +800,96 @@ test("ClusterClient cancels connect watchdog on valid initial snapshot, silent r
   assert.equal(stalledSockets[0].closed, true);
   assert.equal(stalledFetches, 0);
   assert.equal(stalledSockets.length, 1);
+});
+
+test("invalid snapshots and unsafe cursors do not replace the last good state", () => {
+  const store = new ClusterStore();
+  const snapshot = { epoch: "epoch-1", sequence: 10, entities: [makeEntity("good")], edges: [], flows: [], agents: [] };
+  assert.ok(store.replaceSnapshot(snapshot));
+  const previous = store.getSnapshot();
+  for (const invalid of [
+    { ...snapshot, sequence: 9 },
+    { ...snapshot, sequence: Number.MAX_SAFE_INTEGER + 1 },
+    { ...snapshot, sequence: 11, entities: [makeEntity("other"), null] },
+    { ...snapshot, sequence: 11, entities: [makeEntity("duplicate"), makeEntity("duplicate")] },
+    { ...snapshot, sequence: 11, edges: undefined },
+  ]) {
+    assert.equal(store.replaceSnapshot(invalid), false);
+    assert.equal(store.getSnapshot(), previous);
+    assert.equal(store.getCursor()?.sequence, 10);
+  }
+  assert.throws(() => buildStreamUrl("https://clusterium.local", {
+    epoch: "epoch-1", sequence: Number.MAX_SAFE_INTEGER + 1,
+  }), /Invalid stream cursor/);
+});
+
+test("over-capacity and mismatched deltas roll back the entire staged batch", () => {
+  const store = new ClusterStore();
+  const agents = Array.from({length: 4096}, (_, i) => makeAgent("agent-" + i));
+  assert.ok(store.replaceSnapshot({ epoch: "e", sequence: 1, entities: [], edges: [], flows: [], agents }));
+  const previous = store.getSnapshot();
+  const remove = { epoch: "e", type: "agent_remove", id: "agent-0", sequence: 2 };
+  const add = { epoch: "e", type: "agent_upsert", id: "new-agent", sequence: 3, agent: makeAgent("new-agent") };
+  const extra = { epoch: "e", type: "agent_upsert", id: "extra", sequence: 4, agent: makeAgent("extra") };
+  assert.equal(store.applyDeltas([remove, add, extra]).reason, "capacity");
+  assert.equal(store.getSnapshot(), previous);
+  assert.equal(store.applyDeltas([remove, { ...add, agent: makeAgent("wrong") }]).reason, "malformed_delta");
+  assert.equal(store.getSnapshot(), previous);
+  const oversized = Array.from({length: 501}, () => remove);
+  assert.equal(parseStreamMessage({ type: "deltas", deltas: oversized }), null);
+  assert.equal(store.applyDeltas(oversized).reason, "capacity");
+  assert.equal(store.applyDeltas([remove, add]).applied, 2);
+  assert.equal(store.getCursor()?.sequence, 3);
+  assert.equal(store.getSnapshot()?.agents.length, 4096);
+});
+
+test("malformed live frames force bounded fresh reconnect without losing valid state", async () => {
+  const sockets: MockWebSocket[] = [];
+  const client = new ClusterClient({
+    baseUrl: "http://localhost:8080",
+    webSocketFactory: (url) => {
+      const socket = new MockWebSocket(url);
+      sockets.push(socket);
+      return socket;
+    },
+    fetchFn: async () => ({ ok: false, status: 503, json: async () => null }),
+    reconnectBaseMs: 15, reconnectMaxMs: 30, connectTimeoutMs: 120,
+    restFallbackIntervalMs: 100, randomFn: () => 0,
+  });
+  const snapshot = { epoch: "e", sequence: 10, entities: [makeEntity("good")], edges: [], flows: [], agents: [] };
+  const next = async (index: number) => {
+    const deadline = Date.now() + 1000;
+    while (sockets.length <= index && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.ok(sockets[index], "expected retry socket");
+    return sockets[index];
+  };
+  try {
+    client.start();
+    sockets[0].open();
+    assert.equal(client.getState().status, "connecting");
+    sockets[0].emitMessage({ type: "snapshot", snapshot });
+    assert.equal(client.getState().status, "live");
+    const previous = client.getState().snapshot;
+    sockets[0].emitMessage("invalid frame");
+    assert.equal(sockets[0].closed, true);
+    assert.notEqual(client.getState().status, "live");
+    assert.equal(client.getState().snapshot, previous);
+    assert.equal(sockets.length, 1, "retry must not spin synchronously");
+    const retry = await next(1);
+    assert.equal(retry.url, "ws://localhost:8080/api/v1/stream");
+    retry.open();
+    assert.notEqual(client.getState().status, "live");
+    retry.emitMessage({ type: "snapshot", snapshot: { ...snapshot, sequence: 9 } });
+    assert.equal(retry.closed, true);
+    assert.equal(client.getState().snapshot, previous);
+    const recovered = await next(2);
+    recovered.open();
+    recovered.emitMessage({ type: "snapshot", snapshot: { ...snapshot, sequence: 11 } });
+    assert.equal(client.getState().status, "live");
+    assert.equal(client.getState().snapshot?.sequence, 11);
+  } finally {
+    client.close();
+  }
 });

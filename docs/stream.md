@@ -107,3 +107,7 @@ Each subscriber has a bounded outbound buffer (`defaultSendBuffer = 16` messages
 
 ### Shared snapshot work budget
 REST inventory and metrics requests and queued/in-flight WebSocket snapshots or delta batches share four work reservations. A saturated REST request returns 503; a WebSocket producer defers until capacity is available. Reservations are acquired before copying state and released after writing or discarding the message. Health/readiness probes and the static manifest do not consume these slots. Readiness requires every tracked discovery controller and a healthy store. These are concurrency bounds, not a measured heap or network throughput budget.
+
+### Browser live-stream admission
+
+The browser does not report a fresh connection as live until it accepts a complete snapshot. A valid resume may be idle. Invalid frames, cursor gaps and rejected snapshots preserve the last valid state and retry without a cursor using capped backoff. The client admits at most 500 deltas per frame and bounds the entity, edge, flow and agent mirrors to the current Core defaults, including derived and observed edges. These are record-count limits, not heap or network-byte guarantees. The current numeric JSON protocol is unchanged; the browser refuses cursors outside JavaScript's safe integer range rather than rounding them.

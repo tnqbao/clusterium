@@ -163,7 +163,7 @@ export interface ApplyDeltasResult {
   applied: number;
   skipped: number;
   resyncNeeded: boolean;
-  reason?: "no_snapshot" | "epoch_mismatch" | "sequence_gap" | "malformed_delta";
+  reason?: "no_snapshot" | "epoch_mismatch" | "sequence_gap" | "malformed_delta" | "capacity";
 }
 
 export interface WebSocketLike {
@@ -202,37 +202,79 @@ const DEFAULT_REST_FALLBACK_INTERVAL_MS = 5000;
 const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
 const DEFAULT_OFFLINE_THRESHOLD = 3;
 
+// Client admission budgets, not wire-byte limits. Edges include graph edges,
+// derived container links, and observed flow edges at default Core settings.
+const COLLECTION_LIMITS = { entities: 50_000, edges: 450_000, flows: 150_000, agents: 4_096 } as const;
+const MAX_DELTA_BATCH = 500;
+const MAX_WS_FRAME_CHARS = 256 * 1024 * 1024;
+const encoder = new TextEncoder();
+type Collection = keyof typeof COLLECTION_LIMITS;
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isNonNegativeInt(value: unknown): value is number {
-  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+function isSafeCursor(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-function normalizeArray<T>(value: unknown): T[] {
-  return Array.isArray(value) ? (value as T[]) : [];
+function isEpoch(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= 128
+    && value.trim() === value && (value.length <= 42 || encoder.encode(value).length <= 128);
 }
 
-/**
- * Normalizes a raw snapshot payload, converting null/missing collection fields
- * to empty arrays and validating required metadata.
- */
+function isEntity(value: unknown): value is Entity {
+  return isRecord(value) && typeof value.uid === "string" && value.uid !== ""
+    && typeof value.kind === "string" && value.kind !== "" && typeof value.name === "string";
+}
+
+function isEdge(value: unknown): value is Edge {
+  return isRecord(value) && typeof value.id === "string" && value.id !== ""
+    && typeof value.from === "string" && value.from !== "" && typeof value.to === "string" && value.to !== ""
+    && typeof value.type === "string" && value.type !== "";
+}
+
+function isAggregate(value: unknown): value is Aggregate {
+  return isRecord(value) && typeof value.key === "string" && value.key !== ""
+    && typeof value.level === "string" && typeof value.from === "string" && typeof value.to === "string"
+    && isRecord(value.flow) && typeof value.flow.src_ip === "string" && typeof value.flow.dst_ip === "string"
+    && typeof value.flow.bytes === "number" && Number.isFinite(value.flow.bytes) && value.flow.bytes >= 0
+    && typeof value.flow.packets === "number" && Number.isFinite(value.flow.packets) && value.flow.packets >= 0;
+}
+
+function isAgent(value: unknown): value is Agent {
+  return isRecord(value) && typeof value.id === "string" && value.id !== ""
+    && typeof value.node === "string" && typeof value.capability === "string";
+}
+
+function normalizeRows<T>(
+  value: unknown, limit: number, isRow: (value: unknown) => value is T, keyOf: (row: T) => string,
+): T[] | null {
+  if (value === null) return [];
+  if (!Array.isArray(value) || value.length > limit) return null;
+  const seen = new Set<string>();
+  const rows: T[] = [];
+  for (const row of value) {
+    if (!isRow(row)) return null;
+    const key = keyOf(row);
+    if (seen.has(key)) return null;
+    seen.add(key);
+    rows.push(row);
+  }
+  return rows;
+}
+
+/** Rejects malformed or oversized snapshots without advancing the cursor. */
 export function normalizeSnapshot(raw: unknown): Snapshot | null {
-  if (!isRecord(raw)) {
-    return null;
-  }
-  if (typeof raw.epoch !== "string" || !isNonNegativeInt(raw.sequence)) {
-    return null;
-  }
-  return {
-    epoch: raw.epoch,
-    sequence: raw.sequence,
-    entities: normalizeArray<Entity>(raw.entities),
-    edges: normalizeArray<Edge>(raw.edges),
-    flows: normalizeArray<Aggregate>(raw.flows),
-    agents: normalizeArray<Agent>(raw.agents),
-  };
+  if (!isRecord(raw) || !isEpoch(raw.epoch) || !isSafeCursor(raw.sequence)) return null;
+
+  const entities = normalizeRows(raw.entities, COLLECTION_LIMITS.entities, isEntity, (row) => row.uid);
+  const edges = normalizeRows(raw.edges, COLLECTION_LIMITS.edges, isEdge, (row) => row.id);
+  const flows = normalizeRows(raw.flows, COLLECTION_LIMITS.flows, isAggregate, (row) => row.key);
+  const agents = normalizeRows(raw.agents, COLLECTION_LIMITS.agents, isAgent, (row) => row.id);
+  if (!entities || !edges || !flows || !agents) return null;
+
+  return { epoch: raw.epoch, sequence: raw.sequence, entities, edges, flows, agents };
 }
 
 function isValidDelta(raw: unknown): raw is Delta {
@@ -240,10 +282,10 @@ function isValidDelta(raw: unknown): raw is Delta {
     return false;
   }
   return (
-    typeof raw.epoch === "string" &&
+    isEpoch(raw.epoch) &&
     typeof raw.type === "string" &&
-    typeof raw.id === "string" &&
-    isNonNegativeInt(raw.sequence)
+    typeof raw.id === "string" && raw.id !== "" &&
+    isSafeCursor(raw.sequence)
   );
 }
 
@@ -254,6 +296,7 @@ function isValidDelta(raw: unknown): raw is Delta {
 export function parseStreamMessage(raw: unknown): StreamMessage | null {
   let parsed: unknown = raw;
   if (typeof raw === "string") {
+    if (raw.length > MAX_WS_FRAME_CHARS) return null;
     try {
       parsed = JSON.parse(raw);
     } catch {
@@ -268,7 +311,7 @@ export function parseStreamMessage(raw: unknown): StreamMessage | null {
     return snapshot ? { type: "snapshot", snapshot } : null;
   }
   if (parsed.type === "deltas") {
-    if (!Array.isArray(parsed.deltas)) {
+    if (!Array.isArray(parsed.deltas) || parsed.deltas.length > MAX_DELTA_BATCH) {
       return null;
     }
     const deltas: Delta[] = [];
@@ -296,64 +339,29 @@ type StagedMutation =
 
 function stageDeltaMutation(delta: Delta): StagedMutation | null {
   switch (delta.type) {
-    case "entity_upsert": {
-      if (!isRecord(delta.entity)) return null;
-      const key =
-        typeof delta.entity.uid === "string" && delta.entity.uid !== ""
-          ? delta.entity.uid
-          : delta.id;
-      if (!key) return null;
-      return { target: "entities", op: "set", key, value: delta.entity as unknown as Entity };
-    }
-    case "entity_remove": {
-      const key = delta.id || delta.entity?.uid || "";
-      if (!key) return null;
-      return { target: "entities", op: "delete", key };
-    }
-    case "edge_upsert": {
-      if (!isRecord(delta.edge)) return null;
-      const key =
-        typeof delta.edge.id === "string" && delta.edge.id !== ""
-          ? delta.edge.id
-          : delta.id;
-      if (!key) return null;
-      return { target: "edges", op: "set", key, value: delta.edge as unknown as Edge };
-    }
-    case "edge_remove": {
-      const key = delta.id || delta.edge?.id || "";
-      if (!key) return null;
-      return { target: "edges", op: "delete", key };
-    }
-    case "flow_upsert": {
-      if (!isRecord(delta.flow)) return null;
-      const key =
-        typeof delta.flow.key === "string" && delta.flow.key !== ""
-          ? delta.flow.key
-          : delta.id;
-      if (!key) return null;
-      return { target: "flows", op: "set", key, value: delta.flow as unknown as Aggregate };
-    }
-    case "flow_remove": {
-      const key = delta.id || delta.flow?.key || "";
-      if (!key) return null;
-      return { target: "flows", op: "delete", key };
-    }
-    case "agent_upsert": {
-      if (!isRecord(delta.agent)) return null;
-      const key =
-        typeof delta.agent.id === "string" && delta.agent.id !== ""
-          ? delta.agent.id
-          : delta.id;
-      if (!key) return null;
-      return { target: "agents", op: "set", key, value: delta.agent as unknown as Agent };
-    }
-    case "agent_remove": {
-      const key = delta.id || delta.agent?.id || "";
-      if (!key) return null;
-      return { target: "agents", op: "delete", key };
-    }
+    case "entity_upsert":
+      return isEntity(delta.entity) && delta.entity.uid === delta.id
+        ? { target: "entities", op: "set", key: delta.id, value: delta.entity } : null;
+    case "entity_remove":
+      return { target: "entities", op: "delete", key: delta.id };
+    case "edge_upsert":
+      return isEdge(delta.edge) && delta.edge.id === delta.id
+        ? { target: "edges", op: "set", key: delta.id, value: delta.edge } : null;
+    case "edge_remove":
+      return { target: "edges", op: "delete", key: delta.id };
+    case "flow_upsert":
+      return isAggregate(delta.flow) && delta.flow.key === delta.id
+        ? { target: "flows", op: "set", key: delta.id, value: delta.flow } : null;
+    case "flow_remove":
+      return { target: "flows", op: "delete", key: delta.id };
+    case "agent_upsert":
+      return isAgent(delta.agent) && delta.agent.id === delta.id
+        ? { target: "agents", op: "set", key: delta.id, value: delta.agent } : null;
+    case "agent_remove":
+      return { target: "agents", op: "delete", key: delta.id };
     case "lifecycle":
-      return { target: "none" };
+      return isRecord(delta.event) && delta.event.id === delta.id && delta.event.sequence === delta.sequence
+        ? { target: "none" } : null;
     default:
       return null;
   }
@@ -415,10 +423,14 @@ export class ClusterStore {
 
   replaceSnapshot(raw: unknown): boolean {
     const snap = normalizeSnapshot(raw);
-    if (!snap) {
+    if (!snap || (this.hasSnapshot && snap.epoch === this.epoch && snap.sequence < this.sequence)) {
       return false;
     }
 
+    return this.replaceValidatedSnapshot(snap);
+  }
+
+  private replaceValidatedSnapshot(snap: Snapshot): boolean {
     this.entities.clear();
     for (const entity of snap.entities) {
       if (entity && typeof entity.uid === "string" && entity.uid !== "") {
@@ -470,7 +482,7 @@ export class ClusterStore {
     if (this.hasSnapshot && snap.epoch === this.epoch && snap.sequence <= this.sequence) {
       return false;
     }
-    return this.replaceSnapshot(snap);
+    return this.replaceValidatedSnapshot(snap);
   }
 
   applyDeltas(rawDeltas: unknown[]): ApplyDeltasResult {
@@ -483,6 +495,9 @@ export class ClusterStore {
       };
     }
 
+    if (rawDeltas.length > MAX_DELTA_BATCH) {
+      return { applied: 0, skipped: 0, resyncNeeded: true, reason: "capacity" };
+    }
     if (rawDeltas.length === 0) {
       return { applied: 0, skipped: 0, resyncNeeded: false };
     }
@@ -505,6 +520,8 @@ export class ClusterStore {
     let expectedSeq = this.sequence;
     let skipped = 0;
     const staged: StagedMutation[] = [];
+    const projected = { entities: this.entities.size, edges: this.edges.size, flows: this.flows.size, agents: this.agents.size };
+    const presence = new Map<string, boolean>();
 
     for (const delta of deltas) {
       if (delta.epoch !== this.epoch) {
@@ -540,6 +557,17 @@ export class ClusterStore {
         };
       }
 
+      if (mutation.target !== "none") {
+        const { target, key } = mutation;
+        const slot = target + ":" + key;
+        const wasPresent = presence.get(slot) ?? this[target].has(key);
+        const willBePresent = mutation.op === "set";
+        projected[target] += Number(willBePresent) - Number(wasPresent);
+        if (projected[target] > COLLECTION_LIMITS[target]) {
+          return { applied: 0, skipped: 0, resyncNeeded: true, reason: "capacity" };
+        }
+        presence.set(slot, willBePresent);
+      }
       staged.push(mutation);
       expectedSeq = delta.sequence;
     }
@@ -618,7 +646,8 @@ export function buildStreamUrl(
   const wsProtocol = parsed.protocol === "https:" ? "wss:" : "ws:";
   const url = new URL(`${wsProtocol}//${parsed.host}/api/v1/stream`);
 
-  if (cursor && cursor.epoch !== "") {
+  if (cursor) {
+    if (!isEpoch(cursor.epoch) || !isSafeCursor(cursor.sequence)) throw new Error("Invalid stream cursor");
     url.searchParams.set("epoch", cursor.epoch);
     url.searchParams.set("after", String(cursor.sequence));
   }
@@ -773,15 +802,9 @@ export class ClusterClient {
       if (this.disposed || this.ws !== socket) {
         return;
       }
-      if (hasResumeCursor) {
-        this.clearConnectTimer();
-        this.forceFreshSnapshot = false;
-      }
-      this.reconnectAttempts = 0;
-      this.stopRestFallback();
-      this.status = "live";
-      this.error = null;
-      this.emit();
+      // An idle successful resume need not send another frame. A fresh socket
+      // is not live until it has supplied a valid snapshot.
+      if (hasResumeCursor) this.markLive();
     };
 
     socket.onmessage = (event) => {
@@ -812,29 +835,26 @@ export class ClusterClient {
   private handleMessage(raw: unknown): void {
     const msg = parseStreamMessage(raw);
     if (!msg) {
-      this.error = "Received malformed stream message";
-      this.emit();
+      this.requestFreshSnapshot("Received malformed stream message");
       return;
     }
 
     if (msg.type === "snapshot") {
-      if (this.store.replaceSnapshot(msg.snapshot)) {
-        this.clearConnectTimer();
-        this.forceFreshSnapshot = false;
-        this.error = null;
-        this.emit();
+      if (!this.store.replaceSnapshot(msg.snapshot)) {
+        this.requestFreshSnapshot("Received a stale snapshot");
+        return;
       }
+      this.markLive();
       return;
     }
 
+    if (this.status !== "live" || this.forceFreshSnapshot) {
+      this.requestFreshSnapshot("Expected a fresh snapshot before deltas");
+      return;
+    }
     const result = this.store.applyDeltas(msg.deltas);
     if (result.resyncNeeded) {
-      this.forceFreshSnapshot = true;
-      this.error = `Stream resync required (${result.reason ?? "unknown"})`;
-      this.status = "reconnecting";
-      this.emit();
-      this.teardownSocket();
-      this.connect();
+      this.requestFreshSnapshot("Stream resync required (" + (result.reason ?? "unknown") + ")");
       return;
     }
 
@@ -842,6 +862,22 @@ export class ClusterClient {
       this.error = null;
       this.emit();
     }
+  }
+
+  private markLive(): void {
+    this.clearConnectTimer();
+    this.forceFreshSnapshot = false;
+    this.reconnectAttempts = 0;
+    this.stopRestFallback();
+    this.status = "live";
+    this.error = null;
+    this.emit();
+  }
+
+  private requestFreshSnapshot(reason: string): void {
+    this.forceFreshSnapshot = true;
+    this.teardownSocket();
+    this.handleDisconnect(reason);
   }
 
   private handleDisconnect(reason: string): void {
@@ -873,7 +909,7 @@ export class ClusterClient {
       this.reconnectBaseMs * Math.pow(2, Math.max(0, this.reconnectAttempts - 1)),
     );
     const jitter = Math.floor(exp * 0.2 * this.randomFn());
-    const delayMs = exp + jitter;
+    const delayMs = Math.min(this.reconnectMaxMs, exp + jitter);
 
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
