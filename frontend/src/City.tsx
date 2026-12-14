@@ -25,6 +25,7 @@ export interface CityProps {
   selected: string | null;
   onSelect: (uid: string) => void;
   filterKey?: string;
+  initialGroupMode?: GroupMode;
 }
 
 const GROUND_Y = 1.615;
@@ -255,9 +256,9 @@ interface SceneEngine {
   requestFrame: () => void;
 }
 
-export default function City({ entities, edges, selected, onSelect, filterKey }: CityProps): React.ReactElement {
+export default function City({ entities, edges, selected, onSelect, filterKey, initialGroupMode }: CityProps): React.ReactElement {
   const autoMode = useMemo(() => defaultGroupMode(entities), [entities]);
-  const [manualMode, setManualMode] = useState<GroupMode | null>(null);
+  const [manualMode, setManualMode] = useState<GroupMode | null>(initialGroupMode ?? null);
   const groupMode: GroupMode = manualMode ?? autoMode;
 
   const [webglUnavailable, setWebglUnavailable] = useState(false);
