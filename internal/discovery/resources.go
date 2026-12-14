@@ -68,6 +68,9 @@ func (e *Engine) resolveResources(ctx context.Context) ([]resourceSpec, bool) {
 	}
 	add("autoscaling", "v1", "horizontalpodautoscalers")
 	for _, r := range optionalAllowlist {
+		if !e.optional.allows(r.group) {
+			continue
+		}
 		for _, version := range r.versions {
 			add(r.group, version, r.resource)
 		}
@@ -106,7 +109,7 @@ func (e *Engine) resolveResources(ctx context.Context) ([]resourceSpec, bool) {
 	}
 	metricsAvailable := hasAnyResource(available, "metrics.k8s.io", "v1beta1")
 	specs := e.selectBuiltinResources(available)
-	specs = append(specs, selectOptionalResources(available)...)
+	specs = append(specs, e.selectOptionalResources(available)...)
 	return specs, metricsAvailable
 }
 
@@ -129,9 +132,23 @@ func (e *Engine) selectBuiltinResources(available map[string]map[string]struct{}
 	return specs
 }
 
-func selectOptionalResources(available map[string]map[string]struct{}) []resourceSpec {
+func (o OptionalAPIs) allows(group string) bool {
+	switch group {
+	case "gateway.networking.k8s.io":
+		return o.Gateway
+	case "argoproj.io":
+		return o.Rollouts
+	default:
+		return false
+	}
+}
+
+func (e *Engine) selectOptionalResources(available map[string]map[string]struct{}) []resourceSpec {
 	var specs []resourceSpec
 	for _, opt := range optionalAllowlist {
+		if !e.optional.allows(opt.group) {
+			continue
+		}
 		if spec, ok := pickOptionalVersion(available, opt); ok {
 			specs = append(specs, spec)
 		}

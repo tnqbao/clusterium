@@ -96,6 +96,8 @@ Both binaries are configured exclusively via environment variables (no CLI flags
 | `TLS_KEY_FILE` | `""` | Server TLS private key PEM (required if `GRPC_ADDR` is set) |
 | `AGENT_NAMESPACE` | `""` | Allowed agent Pod/SA namespace (required if `GRPC_ADDR` is set) |
 | `AGENT_SERVICE_ACCOUNT` | `""` | Allowed agent ServiceAccount name (required if `GRPC_ADDR` is set) |
+| `DISCOVER_GATEWAY_API` | `false` | Enable allowlisted Gateway resources when both installed and granted by RBAC |
+| `DISCOVER_ROLLOUTS` | `false` | Enable Argo Rollouts when both installed and granted by RBAC |
 | `WATCH_NAMESPACE` | `""` (all) | Restrict namespaced discovery controllers to a single namespace |
 | `FLOW_TTL` | `5m` | Expiration TTL for flows, observed edges, and stale agents |
 | `BATCH_INTERVAL` | `500ms` | WebSocket delta flush interval |
@@ -152,7 +154,7 @@ helm install clusterium ./deploy/helm/clusterium \
   --namespace clusterium --create-namespace
 ```
 
-Optional RBAC toggles in `values.yaml` (enable only for installed APIs you intend to observe; API presence does not imply permission): `--set rbac.gatewayAPI.enabled=true` and `--set rbac.rollouts.enabled=true`.
+Optional RBAC toggles in `values.yaml` (enable only for installed APIs you intend to observe; the chart sets the matching ConfigMap flags. For manual deployments upgrading from implicit discovery, set the appropriate opt-in only when the API is installed and permissions are granted. Disabled groups are not probed. An enabled advertised API with forbidden list/watch keeps readiness false.): `--set rbac.gatewayAPI.enabled=true` and `--set rbac.rollouts.enabled=true`.
 
 For local access without exposing topology externally, port-forward the existing ClusterIP Service and open `http://127.0.0.1:18080/`. Replace `YOUR_CONTEXT` with an approved test cluster context.
 

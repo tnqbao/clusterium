@@ -162,13 +162,14 @@ func buildCoreState(
 		cfg.ReplaySize,
 		cfg.FlowTTL,
 	)
-	engine := discengine.New(
+	engine := discengine.NewWithOptionalAPIs(
 		dynClient,
 		discClient,
 		cfg.WatchNamespace,
 		store.Upsert,
 		store.Delete,
 		log,
+		discengine.OptionalAPIs{Gateway: cfg.DiscoverGatewayAPI, Rollouts: cfg.DiscoverRollouts},
 	)
 	return store, engine
 }

@@ -293,7 +293,7 @@ func TestEngine_FakeWatchSyncAddUpdateDeleteAndScrub(t *testing.T) {
 	upserts := make(map[string]model.Entity)
 	var removed []string
 
-	eng := New(
+	eng := NewWithOptionalAPIs(
 		dynClient,
 		clientset.Discovery(),
 		"app-ns",
@@ -308,6 +308,7 @@ func TestEngine_FakeWatchSyncAddUpdateDeleteAndScrub(t *testing.T) {
 			mu.Unlock()
 		},
 		nil,
+		OptionalAPIs{Gateway: true, Rollouts: true},
 	)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -619,4 +620,25 @@ func waitForCondition(t *testing.T, timeout time.Duration, cond func() bool) {
 		time.Sleep(15 * time.Millisecond)
 	}
 	t.Fatal("timed out waiting for condition")
+}
+
+func TestOptionalAPISelectionRequiresExplicitEnablement(t *testing.T) {
+	advertised := map[string]map[string]struct{}{
+		"gateway.networking.k8s.io/v1": {"gateways": {}, "httproutes": {}},
+		"argoproj.io/v1alpha1":         {"rollouts": {}},
+	}
+	for _, scenario := range []struct {
+		options OptionalAPIs
+		want    int
+	}{
+		{OptionalAPIs{}, 0},
+		{OptionalAPIs{Gateway: true}, 2},
+		{OptionalAPIs{Rollouts: true}, 1},
+		{OptionalAPIs{Gateway: true, Rollouts: true}, 3},
+	} {
+		engine := NewWithOptionalAPIs(nil, nil, "", nil, nil, nil, scenario.options)
+		if got := engine.selectOptionalResources(advertised); len(got) != scenario.want {
+			t.Fatalf("options=%+v selected %d resources; want %d", scenario.options, len(got), scenario.want)
+		}
+	}
 }

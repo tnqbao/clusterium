@@ -48,7 +48,7 @@ All unverified items remain open (`[ ]`) until implemented and directly verified
 - [ ] **Benchmarks**: Verified memory, CPU, and latency budgets at target scale: 100 nodes / 1,000 services / 5,000 pods / 100,000 flows
 
 - [x] **Local Microbenchmarks**: Inventory, flow aggregation, delta propagation and steady-state Agent Add measured on 2026-12-14 ([results](docs/performance.md)); not production performance budgets.
-- [ ] **Optional APIs / RBAC**: Advertised but forbidden optional APIs currently retry and invalidate readiness; implement explicit permission/configuration handling without expanding read privileges.
+- [ ] **Optional APIs / RBAC**: Gateway API and Rollouts are explicit opt-ins. Verify on a live cluster that disabled groups leave Core ready and that enabled but forbidden advertised groups are reported unready, without broadening RBAC.
 - [ ] **Agent Pod Binding**: Replace the dedicated namespace-scoped informer with bounded list/watch, fail closed when authorization inventory is stale/interrupted, and verify capacity/loss metrics and readiness wiring for both binding paths.
 - [ ] **Dashboard access control**: HTTP read-only API is not user-authenticated; keep private or behind an authenticated proxy.
 - [ ] **Frontend and monorepo layout**: Integrate existing UI/fix branches, verify frontend and embedded binary, then split backend/ and frontend/ source directories.
