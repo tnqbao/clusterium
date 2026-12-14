@@ -500,3 +500,16 @@ test("physical islands use only Node names and scheduled Pod placement", () => {
     assert.equal(namespaced.buildingByUid.get(uid)?.islandKey, "ns:default");
   }
 });
+
+test("a surviving building keeps its coordinates when one sibling joins and leaves", () => {
+  const memory = new LayoutMemory();
+  const first = makeEntity("first");
+  const second = makeEntity("second");
+  const at = (entities: Entity[]) => {
+    const building = computeCityLayout(entities, [], null, "node", memory).buildingByUid.get(first.uid)!;
+    return [building.x, building.z];
+  };
+  const before = at([first]);
+  assert.deepEqual(at([first, second]), before);
+  assert.deepEqual(at([first]), before);
+});

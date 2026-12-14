@@ -132,18 +132,21 @@ export interface CityLayoutResult {
 
 export class LayoutMemory {
   mode: GroupMode | null = null;
-  readonly islandCoords = new Map<string, { gx: number; gz: number; seed: number }>();
+  readonly islandCoords = new Map<
+    string,
+    { gx: number; gz: number; seed: number; offsetX?: number; offsetZ?: number }
+  >();
   readonly islandPlots = new Map<string, Map<string, number>>();
-  gridStepX = 82;
-  gridStepZ = 72;
+  gridStepX = 96;
+  gridStepZ = 84;
 
   resetIfModeChanged(mode: GroupMode): boolean {
     if (this.mode === mode) return false;
     this.mode = mode;
     this.islandCoords.clear();
     this.islandPlots.clear();
-    this.gridStepX = 82;
-    this.gridStepZ = 72;
+    this.gridStepX = 96;
+    this.gridStepZ = 84;
     return true;
   }
 }
@@ -468,8 +471,15 @@ export function computeCityLayout(
 
     const width = localMaxX - localMinX;
     const depth = localMaxZ - localMinZ;
-    neededStepX = Math.max(neededStepX, width + 22);
-    neededStepZ = Math.max(neededStepZ, depth + 22);
+    const centerOffsetX = coord.offsetX ?? (localMinX + localMaxX) / 2;
+    const centerOffsetZ = coord.offsetZ ?? (localMinZ + localMaxZ) / 2;
+    coord.offsetX = centerOffsetX;
+    coord.offsetZ = centerOffsetZ;
+
+    const maxHalfX = Math.max(Math.abs(localMinX - centerOffsetX), Math.abs(localMaxX - centerOffsetX));
+    const maxHalfZ = Math.max(Math.abs(localMinZ - centerOffsetZ), Math.abs(localMaxZ - centerOffsetZ));
+    neededStepX = Math.max(neededStepX, Math.max(width, maxHalfX * 2) + 22);
+    neededStepZ = Math.max(neededStepZ, Math.max(depth, maxHalfZ * 2) + 22);
 
     rawIslands.push({
       key,
@@ -482,8 +492,8 @@ export function computeCityLayout(
       localMaxX,
       localMinZ,
       localMaxZ,
-      centerOffsetX: (localMinX + localMaxX) / 2,
-      centerOffsetZ: (localMinZ + localMaxZ) / 2,
+      centerOffsetX,
+      centerOffsetZ,
       streets,
       hasCrossAvenue,
       avenueX,
