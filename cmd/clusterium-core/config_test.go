@@ -311,3 +311,84 @@ func TestAgentPodBinder(t *testing.T) {
 		t.Fatal("expected deleted pod to be rejected")
 	}
 }
+
+func TestExplicitKubeContext(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config")
+	const cfg = `apiVersion: v1
+kind: Config
+current-context: local
+clusters:
+- name: local
+  cluster: {server: "https://local.example"}
+- name: target
+  cluster: {server: "https://target.example"}
+contexts:
+- name: local
+  context: {cluster: local}
+- name: target
+  context: {cluster: target}
+`
+	if err := os.WriteFile(path, []byte(cfg), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"target", ""} {
+		c, err := loadKubeConfig(path, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expected := "https://target.example"
+		if name == "" {
+			expected = "https://local.example"
+		}
+		if c.Host != expected {
+			t.Fatalf("context %q selected %q", name, c.Host)
+		}
+	}
+	if _, err := loadKubeConfig(path, "missing"); err == nil {
+		t.Fatal("unknown context must fail closed")
+	}
+}
+
+func TestExplicitKubeContextUsesMergedFilesWithoutMutationOrFallback(t *testing.T) {
+	dir := t.TempDir()
+	contexts := filepath.Join(dir, "contexts")
+	clusters := filepath.Join(dir, "clusters")
+	const first = `apiVersion: v1
+kind: Config
+current-context: previous
+contexts:
+- name: selected
+  context: {cluster: chosen}
+- name: broken
+  context: {cluster: no-server}
+`
+	const second = `apiVersion: v1
+kind: Config
+clusters:
+- name: chosen
+  cluster: {server: "https://selected.example"}
+- name: no-server
+  cluster: {}
+`
+	for path, data := range map[string]string{contexts: first, clusters: second} {
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	paths := contexts + string(os.PathListSeparator) + clusters
+	cfg, err := loadKubeConfig(paths, "selected")
+	if err != nil || cfg.Host != "https://selected.example" {
+		t.Fatalf("expected selected context from merged files, got config=%v error=%v", cfg != nil, err)
+	}
+	for _, name := range []string{"missing", "broken"} {
+		if cfg, err := loadKubeConfig(paths, name); err == nil || cfg != nil {
+			t.Fatalf("expected %q to fail closed", name)
+		}
+	}
+	for path, expected := range map[string]string{contexts: first, clusters: second} {
+		data, err := os.ReadFile(path)
+		if err != nil || string(data) != expected {
+			t.Fatalf("kubeconfig source was modified: %v", err)
+		}
+	}
+}

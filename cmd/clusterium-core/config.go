@@ -30,6 +30,7 @@ type Config struct {
 	FlowTTL             time.Duration
 	BatchInterval       time.Duration
 	Kubeconfig          string
+	KubeContext         string
 	AssetOverrides      string
 	MaxEntities         int
 	MaxFlows            int
@@ -84,6 +85,7 @@ func loadConfig(getenv func(string) string) (Config, error) {
 		FlowTTL:             flowTTL,
 		BatchInterval:       batchInterval,
 		Kubeconfig:          strings.TrimSpace(getenv("KUBECONFIG")),
+		KubeContext:         strings.TrimSpace(getenv("KUBE_CONTEXT")),
 		AssetOverrides:      strings.TrimSpace(getenv("ASSET_OVERRIDES")),
 		MaxEntities:         maxEntities,
 		MaxFlows:            maxFlows,
