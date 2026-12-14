@@ -111,3 +111,7 @@ REST inventory and metrics requests and queued/in-flight WebSocket snapshots or 
 ### Browser live-stream admission
 
 The browser does not report a fresh connection as live until it accepts a complete snapshot. A valid resume may be idle. Invalid frames, cursor gaps and rejected snapshots preserve the last valid state and retry without a cursor using capped backoff. The client admits at most 500 deltas per frame and bounds the entity, edge, flow and agent mirrors to the current Core defaults, including derived and observed edges. These are record-count limits, not heap or network-byte guarantees. A slow REST fallback request is allowed to span poll intervals up to an independent deadline; late results from expired requests are ignored. The current numeric JSON protocol is unchanged; the browser refuses cursors outside JavaScript's safe integer range rather than rounding them.
+
+### Replay and live activity
+
+A delta message can include the optional boolean `live: true`. After a successful resume, Core freezes the store's sequence at connection setup and sends earlier records as state-only batches (the field is absent). No batch crosses that boundary. After a fresh snapshot, the boundary is the snapshot's sequence. The browser can update its topology without this marker, but does not animate network activity from such frames. Replay, REST snapshots and replacement snapshots are baselines, not newly observed trips.

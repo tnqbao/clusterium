@@ -97,3 +97,36 @@ func TestFailedEnqueueReleasesReservation(t *testing.T) {
 		t.Fatal("failed enqueue leaked reservation")
 	}
 }
+
+func TestStreamKeepsReplayAndLiveFramesSeparate(t *testing.T) {
+	store := &fakeStore{snap: sampleSnapshot()}
+	store.snap.Sequence = 1001
+	for seq := uint64(1); seq <= 1001; seq++ {
+		store.deltas = append(store.deltas, model.Delta{Epoch: store.snap.Epoch, Sequence: seq})
+	}
+	s := New(store, nil, nil, nil, 0)
+	ch := make(chan wsMessage, 1)
+	cur := s.initStreamCursor(ch, store.snap.Epoch, 0)
+	frame := <-ch
+	if frame.Live || len(frame.Deltas) != s.deltaBatch {
+		t.Fatal("first replay batch was not marked as replay")
+	}
+	s.releaseMessage(frame)
+	// A live mutation arrives before the final historical record is replayed.
+	store.snap.Sequence++
+	store.deltas = append(store.deltas, model.Delta{Epoch: store.snap.Epoch, Sequence: store.snap.Sequence})
+	for cur.seq < 1001 {
+		s.stepStreamCursor(ch, &cur)
+		frame := <-ch
+		if frame.Live || len(frame.Deltas) == 0 || frame.Deltas[len(frame.Deltas)-1].Sequence > 1001 {
+			t.Fatal("a replay frame crossed the frozen boundary")
+		}
+		s.releaseMessage(frame)
+	}
+	s.stepStreamCursor(ch, &cur)
+	frame = <-ch
+	if !frame.Live || len(frame.Deltas) != 1 || frame.Deltas[0].Sequence != 1002 {
+		t.Fatal("a post-replay record was not marked as live")
+	}
+	s.releaseMessage(frame)
+}

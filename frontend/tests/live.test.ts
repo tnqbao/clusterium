@@ -938,3 +938,24 @@ test("slow fallback survives poll intervals and expired completions cannot repla
     client.close();
   }
 });
+
+test("packet increments use the committed replay baseline, never the previous UI render", () => {
+  const store = new ClusterStore();
+  const flow = makeFlow("traffic", "a", "b");
+  assert.ok(store.replaceSnapshot({epoch:"e",sequence:1,entities:[],edges:[],flows:[flow],agents:[]}));
+  const delta = (sequence:number, packets:number, observed = flow.flow.observed) => ({
+    type:"flow_upsert", id:flow.key, epoch:"e", sequence, flow:{...flow,flow:{...flow.flow,packets,observed}},
+  });
+  assert.equal(store.applyDeltas([delta(2, 20)]).observations, undefined);
+  const live = store.applyDeltas([delta(3, 25)], true);
+  assert.equal(live.observations?.[0].packets, 5);
+  assert.equal(store.applyDeltas([delta(4, 30, "2000-01-01T00:00:00Z")], true).observations, undefined);
+  assert.equal(store.applyDeltas([delta(5, 42), delta(7, 55)], true).observations, undefined);
+  assert.equal(store.getSnapshot()?.sequence, 4);
+});
+
+test("only explicit valid live delta markers are parsed as live", () => {
+  assert.deepEqual(parseStreamMessage({type:"deltas",deltas:[],live:true}), {type:"deltas",deltas:[],live:true});
+  assert.deepEqual(parseStreamMessage({type:"deltas",deltas:[],live:false}), {type:"deltas",deltas:[]});
+  assert.equal(parseStreamMessage({type:"deltas",deltas:[],live:"true"}), null);
+});

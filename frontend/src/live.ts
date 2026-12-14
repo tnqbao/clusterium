@@ -148,19 +148,27 @@ export interface Delta {
   event?: Event;
 }
 
+export interface FlowActivity {
+  aggregate: Aggregate;
+  packets: number;
+}
+
 export type StreamMessage =
   | { type: "snapshot"; snapshot: Snapshot }
-  | { type: "deltas"; deltas: Delta[] };
+  | { type: "deltas"; deltas: Delta[]; live?: true };
 
 export type ClusterStatus = "connecting" | "live" | "reconnecting" | "offline";
 
 export interface ClusterState {
   snapshot: Snapshot | null;
+  observations?: readonly FlowActivity[];
+  baseline?: number;
   status: ClusterStatus;
   error: string | null;
 }
 
 export interface ApplyDeltasResult {
+  observations?: FlowActivity[];
   applied: number;
   skipped: number;
   resyncNeeded: boolean;
@@ -377,6 +385,7 @@ export function parseStreamMessage(raw: unknown): StreamMessage | null {
     return snapshot ? { type: "snapshot", snapshot } : null;
   }
   if (parsed.type === "deltas") {
+    if (!optional(parsed.live, isBoolean)) return null;
     if (!Array.isArray(parsed.deltas) || parsed.deltas.length > MAX_DELTA_BATCH) {
       return null;
     }
@@ -387,7 +396,7 @@ export function parseStreamMessage(raw: unknown): StreamMessage | null {
       }
       deltas.push(item);
     }
-    return { type: "deltas", deltas };
+    return parsed.live === true ? { type: "deltas", deltas, live: true } : { type: "deltas", deltas };
   }
   return null;
 }
@@ -553,7 +562,7 @@ export class ClusterStore {
     return this.replaceValidatedSnapshot(snap);
   }
 
-  applyDeltas(rawDeltas: unknown[]): ApplyDeltasResult {
+  applyDeltas(rawDeltas: unknown[], live = false): ApplyDeltasResult {
     if (!this.hasSnapshot) {
       return {
         applied: 0,
@@ -644,7 +653,26 @@ export class ClusterStore {
       return { applied: 0, skipped, resyncNeeded: false };
     }
 
+    const activity = new Map<string, FlowActivity>();
     for (const m of staged) {
+      if (live && m.target === "flows") {
+        if (m.op === "delete") activity.delete(m.key);
+        else {
+          const packets = observedPacketIncrease(this.flows.get(m.key), m.value);
+          const previous = activity.get(m.key);
+          if (packets > 0) {
+            activity.delete(m.key);
+            activity.set(m.key, { aggregate: m.value, packets: packets + (previous?.packets ?? 0) });
+            if (activity.size > 24) {
+              const oldest = activity.keys().next();
+              if (!oldest.done) activity.delete(oldest.value);
+            }
+          } else {
+            // Counter resets and identity/time regressions invalidate an earlier sample of this key.
+            activity.delete(m.key);
+          }
+        }
+      }
       this.commitMutation(m);
     }
 
@@ -655,6 +683,7 @@ export class ClusterStore {
       applied: staged.length,
       skipped,
       resyncNeeded: false,
+      ...(activity.size ? { observations: [...activity.values()] } : {}),
     };
   }
 
@@ -696,6 +725,17 @@ export class ClusterStore {
         break;
     }
   }
+}
+
+function observedPacketIncrease(previous: Aggregate | undefined, next: Aggregate): number {
+  if (next.level !== "pod" || next.from === next.to || !Number.isSafeInteger(next.flow.packets) || next.flow.packets <= 0) return 0;
+  const seen = Date.parse(next.flow.observed);
+  if (!Number.isFinite(seen)) return 0;
+  if (!previous) return next.flow.packets;
+  const oldSeen = Date.parse(previous.flow.observed);
+  if (previous.level !== "pod" || previous.from !== next.from || previous.to !== next.to
+    || !Number.isSafeInteger(previous.flow.packets) || !Number.isFinite(oldSeen) || seen < oldSeen) return 0;
+  return Math.max(0, next.flow.packets - previous.flow.packets);
 }
 
 export function buildStreamUrl(
@@ -794,9 +834,14 @@ export class ClusterClient {
     this.randomFn = options.randomFn ?? Math.random;
   }
 
+  private observations: readonly FlowActivity[] = [];
+  private baseline = 0;
+
   getState(): ClusterState {
     return {
       snapshot: this.store.getSnapshot(),
+      ...(this.baseline ? { baseline: this.baseline } : {}),
+      ...(this.observations.length ? { observations: this.observations } : {}),
       status: this.status,
       error: this.error,
     };
@@ -911,10 +956,12 @@ export class ClusterClient {
     }
 
     if (msg.type === "snapshot") {
+      this.observations = [];
       if (!this.store.replaceSnapshot(msg.snapshot)) {
         this.requestFreshSnapshot("Received a stale snapshot");
         return;
       }
+      this.baseline++;
       this.markLive();
       return;
     }
@@ -923,13 +970,14 @@ export class ClusterClient {
       this.requestFreshSnapshot("Expected a fresh snapshot before deltas");
       return;
     }
-    const result = this.store.applyDeltas(msg.deltas);
+    const result = this.store.applyDeltas(msg.deltas, msg.live === true);
     if (result.resyncNeeded) {
       this.requestFreshSnapshot("Stream resync required (" + (result.reason ?? "unknown") + ")");
       return;
     }
 
     if (result.applied > 0) {
+      this.observations = result.observations ?? [];
       this.error = null;
       this.emit();
     }
@@ -956,6 +1004,7 @@ export class ClusterClient {
       return;
     }
     this.clearConnectTimer();
+    this.observations = [];
     this.reconnectAttempts += 1;
     const isBrowserOffline =
       typeof navigator !== "undefined" && navigator.onLine === false;
@@ -1046,6 +1095,7 @@ export class ClusterClient {
         return;
       }
       if (this.store.applyRestFallback(data)) {
+        this.baseline++;
         this.emit();
       }
     } catch {

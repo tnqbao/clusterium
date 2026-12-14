@@ -18,6 +18,7 @@ type wsMessage struct {
 	Type     string          `json:"type"`
 	Snapshot *model.Snapshot `json:"snapshot,omitempty"`
 	Deltas   []model.Delta   `json:"deltas,omitempty"`
+	Live     bool            `json:"live,omitempty"`
 	reserved bool
 }
 
@@ -82,9 +83,10 @@ func parseStreamResume(r *http.Request) (string, uint64, error) {
 }
 
 type streamCursor struct {
-	epoch       string
-	seq         uint64
-	needsResync bool
+	epoch         string
+	seq           uint64
+	needsResync   bool
+	replayThrough uint64
 }
 
 func (s *Server) runStreamReader(conn *websocket.Conn, cancel context.CancelFunc, wg *sync.WaitGroup) {
@@ -154,7 +156,8 @@ func (s *Server) runStreamLoop(ctx context.Context, sendCh chan<- wsMessage, res
 }
 
 func (s *Server) initStreamCursor(sendCh chan<- wsMessage, resumeEpoch string, resumeAfter uint64) streamCursor {
-	cur := streamCursor{epoch: resumeEpoch, seq: resumeAfter, needsResync: resumeEpoch == ""}
+	epoch, head := s.store.Cursor()
+	cur := streamCursor{epoch: resumeEpoch, seq: resumeAfter, needsResync: resumeEpoch != epoch, replayThrough: head}
 	s.stepStreamCursor(sendCh, &cur)
 	return cur
 }
@@ -173,12 +176,17 @@ func (s *Server) stepStreamCursor(sendCh chan<- wsMessage, cur *streamCursor) {
 		s.enqueueSnapshot(sendCh, cur)
 		return
 	}
-	deltas, ok := s.store.Since(cur.epoch, cur.seq, s.deltaBatch)
+	limit := s.deltaBatch
+	live := cur.seq >= cur.replayThrough
+	if !live && cur.replayThrough-cur.seq < uint64(limit) {
+		limit = int(cur.replayThrough - cur.seq)
+	}
+	deltas, ok := s.store.Since(cur.epoch, cur.seq, limit)
 	if !ok {
 		s.enqueueSnapshot(sendCh, cur)
 		return
 	}
-	s.enqueueDeltas(sendCh, cur, deltas)
+	s.enqueueDeltas(sendCh, cur, deltas, live)
 }
 
 // Both enqueue functions consume a reservation held by stepStreamCursor.
@@ -190,15 +198,16 @@ func (s *Server) enqueueSnapshot(sendCh chan<- wsMessage, cur *streamCursor) {
 	}
 	cur.epoch = snap.Epoch
 	cur.seq = snap.Sequence
+	cur.replayThrough = snap.Sequence
 	cur.needsResync = false
 }
 
-func (s *Server) enqueueDeltas(sendCh chan<- wsMessage, cur *streamCursor, deltas []model.Delta) {
+func (s *Server) enqueueDeltas(sendCh chan<- wsMessage, cur *streamCursor, deltas []model.Delta, live bool) {
 	if len(deltas) == 0 {
 		s.releaseWork()
 		return
 	}
-	if !s.enqueue(sendCh, wsMessage{Type: "deltas", Deltas: deltas, reserved: true}) {
+	if !s.enqueue(sendCh, wsMessage{Type: "deltas", Deltas: deltas, Live: live, reserved: true}) {
 		cur.needsResync = true
 		return
 	}

@@ -1,8 +1,8 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { Fragment, useMemo, useState } from "react";
-import type { Aggregate, Edge, Entity } from "../src/live";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import type { Aggregate, Edge, Entity, FlowActivity } from "../src/live";
 import { NodeDirectory } from "../src/NodeDirectory";
 import { useCluster } from "../src/useCluster";
 
@@ -264,7 +264,7 @@ function EntityInspector({
 }
 
 export default function HomePage() {
-  const { snapshot, status, error } = useCluster();
+  const { snapshot, status, error, observations, baseline } = useCluster();
   const [tab, setTab] = useState<TabKey>("topology");
   const [namespace, setNamespace] = useState("");
   const [namespaceSearch, setNamespaceSearch] = useState("");
@@ -274,6 +274,10 @@ export default function HomePage() {
   const [entityPage, setEntityPage] = useState(0);
   const [flowPage, setFlowPage] = useState(0);
   const [agentPage, setAgentPage] = useState(0);
+  const [recent, setRecent] = useState<FlowActivity[]>([]);
+  const seenObservations = useRef(observations);
+  const recentScope = useRef<string | null>(null);
+
 
   const entities = snapshot?.entities ?? [];
   const edges = snapshot?.edges ?? [];
@@ -347,6 +351,30 @@ export default function HomePage() {
       .sort((a, b) => kindPriority(a.kind) - kindPriority(b.kind) || a.kind.localeCompare(b.kind));
   }, [filteredEntities]);
 
+  const recentKey = JSON.stringify([baseline, activeNamespace, query]);
+  useEffect(() => {
+    const changed = seenObservations.current !== observations;
+    seenObservations.current = observations;
+    if (status !== "live" || recentScope.current !== recentKey) {
+      recentScope.current = recentKey;
+      setRecent([]);
+      return;
+    }
+    if (changed && observations?.length) {
+      const scoped = observations.filter(({aggregate}) => {
+        const {from,to} = aggregate;
+        const source = entityByUid.get(from);
+        const target = entityByUid.get(to);
+        return source?.kind === "Pod" && (target?.kind === "Pod" || target?.kind === "Service")
+          && (!filteredUids || (filteredUids.has(from) && filteredUids.has(to)));
+      });
+      if (scoped.length) setRecent((old) => [...scoped.slice(-5).reverse(), ...old].slice(0, 5));
+    }
+  }, [recentKey, observations, status, entityByUid, filteredUids]);
+  const recentVisible = recent.filter(({aggregate}) =>
+    entityByUid.has(aggregate.from) && entityByUid.has(aggregate.to)
+      && (!filteredUids || (filteredUids.has(aggregate.from) && filteredUids.has(aggregate.to))));
+
   const selectedEntity = selectedUid ? (entityByUid.get(selectedUid) ?? null) : null;
   const related = useMemo(() => ({
     edges: selectedUid ? collectRelated(edges, (e) => e.from === selectedUid || e.to === selectedUid) : { items: [], total: 0 },
@@ -407,7 +435,7 @@ export default function HomePage() {
       <main className="workspace">
         {tab === "topology" && (
           <section className="map" aria-label="Cluster topology map">
-            <City key={namespaceView} initialGroupMode={namespaceView ? "namespace" : undefined} entities={filteredEntities} edges={filteredEdges} selected={selectedUid} onSelect={setSelectedUid} filterKey={JSON.stringify([activeNamespace, query])} />
+            <City key={namespaceView} initialGroupMode={namespaceView ? "namespace" : undefined} observations={observations} flowEvidence={podFlows} telemetryLive={status === "live"} baseline={baseline} entities={filteredEntities} edges={filteredEdges} selected={selectedUid} onSelect={setSelectedUid} filterKey={JSON.stringify([activeNamespace, query])} />
           </section>
         )}
 
@@ -510,6 +538,12 @@ export default function HomePage() {
                   ? `${ebpfReports} agents last reported eBPF capability. See Agents for last seen.`
                   : "No retained reports of eBPF capture. Placement comes from Kubernetes discovery."
                   : "Waiting for the first snapshot."}
+                {status === "live" && recentVisible.length > 0 && <section aria-label="Recent observed traffic">
+                  <h3>Recent observed traffic</h3>
+                  <ul>{recentVisible.map(({aggregate,packets}, index) => <li key={`${aggregate.key}:${index}`}>
+                    {resolveName(aggregate.from, entityByUid)} to {resolveName(aggregate.to, entityByUid)} · +{packets} packets
+                  </li>)}</ul>
+                </section>}
               </div>
             </>
           ) : tab === "inventory" ? (
