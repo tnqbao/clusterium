@@ -513,3 +513,9 @@ test("a surviving building keeps its coordinates when one sibling joins and leav
   assert.deepEqual(at([first, second]), before);
   assert.deepEqual(at([first]), before);
 });
+
+test("only positive Node label evidence picks the control-plane landmark", () => {
+  assert.equal(resolveAssetId(makeEntity("role", {kind:"Node", name:"known", control_plane:true})), "control-plane-dome");
+  assert.equal(resolveAssetId(makeEntity("unverified", {kind:"Node", name:"master-like", control_plane:false})), "application");
+  assert.equal(resolveAssetId(makeEntity("non-node", {kind:"Pod", control_plane:true})), "application");
+});

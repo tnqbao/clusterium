@@ -6,9 +6,11 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Edge, Entity } from './live';
+import { animateModel, movingPart, type Motion } from './city-motion';
 import {
   ALLOWLISTED_ASSET_IDS,
   computeCityLayout,
+  isControlPlaneNode,
   defaultGroupMode,
   LayoutMemory,
   MAX_VISIBLE_LINES,
@@ -138,14 +140,15 @@ function createIslandGeometry(xmin: number, xmax: number, zmin: number, zmax: nu
   return geo;
 }
 
-function optimizeGltfTemplate(
+export function optimizeGltfTemplate(
+  assetId: string,
   root: THREE.Object3D,
   sharedGeos: Set<THREE.BufferGeometry>,
   sharedMats: Set<THREE.Material>,
 ): THREE.Group {
   root.updateMatrixWorld(true);
   const result = new THREE.Group();
-  const buckets = new Map<string, { material: THREE.Material; parts: THREE.BufferGeometry[] }>();
+  const buckets = new Map<string, { material: THREE.Material; motion: string; parts: THREE.BufferGeometry[] }>();
 
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
@@ -162,29 +165,34 @@ function optimizeGltfTemplate(
     sharedMats.add(mat);
     const g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
     g.applyMatrix4(mesh.matrixWorld);
+    const motion = movingPart(assetId, mesh.name);
     const sig = Object.entries(g.attributes)
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([k, v]) => `${k}:${v.itemSize}:${v.normalized}:${v.array.constructor.name}`)
       .join('|');
-    const key = `${mat.uuid}|${sig}`;
+    const key = `${mat.uuid}|${motion}|${sig}`;
     let bucket = buckets.get(key);
     if (!bucket) {
-      bucket = { material: mat, parts: [] };
+      bucket = { material: mat, motion, parts: [] };
       buckets.set(key, bucket);
     }
     bucket.parts.push(g);
   });
 
-  for (const { material, parts } of buckets.values()) {
+  for (const { material, motion, parts } of buckets.values()) {
     const merged = parts.length > 1 ? mergeGeometries(parts, false) : parts[0];
     if (merged) {
       if (parts.length > 1) parts.forEach((p) => p.dispose());
       sharedGeos.add(merged);
-      result.add(new THREE.Mesh(merged, material));
+      const mesh = new THREE.Mesh(merged, material);
+      if (motion) mesh.userData.motion = motion;
+      result.add(mesh);
     } else {
       for (const p of parts) {
         sharedGeos.add(p);
-        result.add(new THREE.Mesh(p, material));
+        const mesh = new THREE.Mesh(p, material);
+        if (motion) mesh.userData.motion = motion;
+        result.add(mesh);
       }
     }
   }
@@ -202,6 +210,8 @@ interface MountedBuilding {
   z: number;
   placement: BuildingPlacement;
   instance?: THREE.Group;
+  animate?: Motion;
+  beacon?: THREE.Mesh;
 }
 
 type Template =
@@ -265,6 +275,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
   const [assetError, setAssetError] = useState<string | null>(null);
   const [assetRevision, refreshAssets] = useState(0);
   const [reducedMotion, setReducedMotion] = useState(false);
+  const [paused, setPaused] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
 
   const memoryRef = useRef<LayoutMemory | null>(null);
@@ -287,7 +298,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
   const reducedMotionRef = useRef(reducedMotion);
-  reducedMotionRef.current = reducedMotion;
+  reducedMotionRef.current = reducedMotion || paused;
 
   // Track prefers-reduced-motion.
   useEffect(() => {
@@ -531,7 +542,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
           disposeObjectTree(gltf.scene);
           return;
         }
-        const root = optimizeGltfTemplate(gltf.scene, sharedGeos, sharedMats);
+        const root = optimizeGltfTemplate(assetId, gltf.scene, sharedGeos, sharedMats);
         disposeObjectTree(gltf.scene, sharedGeos, sharedMats);
         templateCache.set(assetId, { state: 'ready', root, bounds: new THREE.Box3().setFromObject(root) });
         assetsChanged = true;
@@ -726,6 +737,8 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
 
     let lastSelected: string | null = null;
     let pulseUntil = 0;
+    let motionTime = 0;
+    let previousMotionFrame: number | null = null;
     const tick = (now: number) => {
       rafId = 0;
       if (engine.disposed) return;
@@ -734,6 +747,18 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
         refreshAssets((revision) => revision + 1);
       }
 
+      let hasMotion = false;
+      if (!reducedMotionRef.current && !document.hidden) {
+        const elapsed = motionTime + (previousMotionFrame === null ? 0 : Math.min(0.05, (now - previousMotionFrame) / 1000));
+        for (const building of engine.buildings.values()) {
+          if (!building.placement.entity.terminating && building.animate) {
+            building.animate(elapsed);
+            hasMotion = true;
+          }
+        }
+        if (hasMotion) motionTime = elapsed;
+      }
+      previousMotionFrame = hasMotion ? now : null;
       controls.enableDamping = !reducedMotionRef.current;
       const dampingMoved = runControlsUpdate();
 
@@ -755,7 +780,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
       projectOverlayLabels();
       engine.needsRender = false;
 
-      if ((dampingMoved || pulsing) && !rafId && !engine.disposed) {
+      if ((dampingMoved || pulsing || hasMotion) && !rafId && !engine.disposed) {
         rafId = window.requestAnimationFrame(tick);
       }
     };
@@ -797,6 +822,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
 
     const ro = new ResizeObserver(resize);
     ro.observe(host);
+    document.addEventListener('visibilitychange', engine.requestFrame);
     engineRef.current = engine;
     resize();
 
@@ -805,6 +831,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
       engineRef.current = null;
       if (rafId) window.cancelAnimationFrame(rafId);
       ro.disconnect();
+      document.removeEventListener('visibilitychange', engine.requestFrame);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       controls.dispose();
@@ -830,7 +857,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
   // Wake render when reducedMotion changes.
   useEffect(() => {
     engineRef.current?.requestFrame();
-  }, [reducedMotion]);
+  }, [reducedMotion, paused]);
 
   // Reconcile islands, town roads/trees, buildings, and observed/inferred/declared links on telemetry updates.
   useEffect(() => {
@@ -1098,6 +1125,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
         if (!mounted.instance) {
           mounted.instance = template.root.clone(true);
           mounted.root.add(mounted.instance);
+          mounted.animate = animateModel(mounted.instance);
         }
         const size = template.bounds.getSize(new THREE.Vector3());
         const center = template.bounds.getCenter(new THREE.Vector3());
@@ -1108,6 +1136,17 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
         mounted.instance.rotation.y = reversed ? Math.PI : 0;
         mounted.instance.position.set(-sign * center.x * scale, -template.bounds.min.y * scale, -sign * center.z * scale);
         mounted.height = size.y * scale;
+      }
+      if (isControlPlaneNode(b.entity)) {
+        if (!mounted.beacon) {
+          mounted.beacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.74), new THREE.MeshBasicMaterial({ color: 0xffcb61 }));
+          mounted.root.add(mounted.beacon);
+        }
+        mounted.beacon.position.y = mounted.height + 1.2;
+      } else if (mounted.beacon) {
+        mounted.root.remove(mounted.beacon);
+        disposeObjectTree(mounted.beacon);
+        mounted.beacon = undefined;
       }
     }
     setAssetError(failedAsset ? `Failed to load model ${failedAsset}.glb` : null);
@@ -1383,6 +1422,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
               zIndex: 3,
             }}
           >
+            {isl.buildings.some((b) => isControlPlaneNode(b.entity)) && <span style={{ color: '#ffcf75' }}>{isMobile ? 'CP · ' : 'Control plane · '}</span>}
             {isl.title}{' '}
             <span style={{ fontWeight: 500, fontSize: isMobile ? 9 : 10, color: '#88e5cd' }}>
               {isl.key.startsWith('node:')
@@ -1475,6 +1515,11 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
           zIndex: 6,
         }}
       >
+        <button type="button" style={btnStyle} disabled={reducedMotion} aria-pressed={paused}
+          title="Pause illustrative model motion; it does not represent network traffic"
+          onClick={() => setPaused((value) => !value)}>
+          {reducedMotion ? 'Reduced motion' : paused ? 'Resume motion' : 'Pause motion'}
+        </button>
         <button
           type="button"
           onClick={handleToggleGroupMode}
