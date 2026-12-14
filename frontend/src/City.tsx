@@ -382,7 +382,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
         el.style.visibility = 'hidden';
         return;
       }
-      const boxW = Math.min(maxLabelW, el.offsetWidth || estW);
+      const boxW = el.offsetWidth || Math.min(maxLabelW, estW);
       const boxH = el.offsetHeight || estH;
       let px = (vec.x * 0.5 + 0.5) * w;
       let py = (-vec.y * 0.5 + 0.5) * h;

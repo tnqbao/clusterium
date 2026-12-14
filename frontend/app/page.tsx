@@ -335,14 +335,15 @@ export default function HomePage() {
   const filteredAgents = useMemo(() => agents.filter((a) => matchesQuery([a.id, a.node, a.capability, a.session], query)), [agents, query]);
 
   const counts = useMemo(() => {
-    let nodes = 0, pods = 0, services = 0;
+    const nodes = cityEntities.filter((entity) => normalizeKind(entity) === "node").length;
+    let pods = 0, services = 0;
     for (const e of filteredEntities) {
-      if (e.kind === "Node") nodes += 1;
-      else if (e.kind === "Pod") pods += 1;
-      else if (e.kind === "Service") services += 1;
+      const kind = normalizeKind(e);
+      if (kind === "pod") pods += 1;
+      else if (kind === "service") services += 1;
     }
     return { nodes, pods, services, flows: filteredFlows.length };
-  }, [filteredEntities, filteredFlows]);
+  }, [cityEntities, filteredEntities, filteredFlows]);
 
   const kindBreakdown = useMemo(() => {
     const map = new Map<string, number>();
