@@ -99,7 +99,8 @@ Both binaries are configured exclusively via environment variables (no CLI flags
 | `WATCH_NAMESPACE` | `""` (all) | Restrict namespaced discovery controllers to a single namespace |
 | `FLOW_TTL` | `5m` | Expiration TTL for flows, observed edges, and stale agents |
 | `BATCH_INTERVAL` | `500ms` | WebSocket delta flush interval |
-| `KUBECONFIG` | `""` | Local kubeconfig path; falls back to in-cluster, then default rules |
+| `KUBECONFIG` | `""` | Local kubeconfig path used for discovery |
+| `KUBE_CONTEXT` | `""` | Use a named kubeconfig context without changing the current context; errors if the named context has no API server |
 | `ASSET_OVERRIDES` | `""` | Optional JSON file path (`map[string]string`) for asset classification overrides |
 | `MAX_ENTITIES` | `50000` | Maximum entities retained in the in-memory store |
 | `MAX_FLOWS` | `150000` | Maximum aggregated flows retained in the in-memory store |

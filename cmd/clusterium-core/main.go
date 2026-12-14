@@ -12,6 +12,7 @@ import (
 	"net/http/pprof"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -71,7 +72,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	restCfg, err := loadKubeConfig(cfg.Kubeconfig)
+	restCfg, err := loadKubeConfig(cfg.Kubeconfig, cfg.KubeContext)
 	if err != nil {
 		log.Error("failed to load kubernetes configuration", "error", err)
 		os.Exit(1)
@@ -436,7 +437,29 @@ func loadAssetOverrides(path string) (map[string]string, error) {
 	return overrides, nil
 }
 
-func loadKubeConfig(kubeconfigPath string) (*rest.Config, error) {
+func loadKubeConfig(kubeconfigPath, contextName string) (*rest.Config, error) {
+	if contextName != "" {
+		rules := clientcmd.NewDefaultClientConfigLoadingRules()
+		// A read-only context selection must not copy legacy kubeconfig files.
+		rules.MigrationRules = nil
+		if kubeconfigPath != "" {
+			rules.Precedence = filepath.SplitList(kubeconfigPath)
+		}
+		overrides := &clientcmd.ConfigOverrides{CurrentContext: contextName}
+		raw, err := rules.Load()
+		if err != nil {
+			return nil, fmt.Errorf("load kubeconfig for context %q: %w", contextName, err)
+		}
+		selected, ok := raw.Contexts[contextName]
+		if !ok || selected == nil || selected.Cluster == "" {
+			return nil, fmt.Errorf("kubeconfig context %q is missing or has no cluster", contextName)
+		}
+		cluster, ok := raw.Clusters[selected.Cluster]
+		if !ok || cluster == nil || cluster.Server == "" {
+			return nil, fmt.Errorf("kubeconfig context %q has no API server", contextName)
+		}
+		return clientcmd.NewNonInteractiveClientConfig(*raw, contextName, overrides, rules).ClientConfig()
+	}
 	if kubeconfigPath != "" {
 		return clientcmd.BuildConfigFromFlags("", kubeconfigPath)
 	}
