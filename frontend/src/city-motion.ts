@@ -2,6 +2,14 @@ import type * as THREE from 'three';
 
 export type Motion = (seconds: number) => void;
 
+export const CONSTRUCTION_DURATION_MS = 2400;
+export const MAX_CONCURRENT_CONSTRUCTIONS = 12;
+
+export function constructionHeight(elapsedMs: number): number {
+  const t = Math.max(0, Math.min(1, elapsedMs / CONSTRUCTION_DURATION_MS));
+  return 0.12 + 0.88 * (t * t * (3 - 2 * t));
+}
+
 // Keep the demo's movable parts out of the static geometry batches.
 export function movingPart(asset: string, name: string) {
   const key = name.toLowerCase().replace(/[^a-z0-9]/g, '');

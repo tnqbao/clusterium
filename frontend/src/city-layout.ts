@@ -203,6 +203,47 @@ const visualVariants = new Map([
   ['control-plane', 'control-plane-civic'],
 ]);
 
+/** Keep node infrastructure separate from the workload/namespace filter. */
+export function scopeCityEntities(
+  matching: readonly Entity[],
+  inventory: readonly Entity[],
+  namespace: string,
+  searchActive = false,
+): Entity[] {
+  const workloads = matching.filter((entity) => {
+    const kind = normalizeKind(entity);
+    return kind !== 'node' && (!namespace || (kind === 'pod' && entity.namespace === namespace));
+  });
+  const occupiedNodes = new Set(workloads.flatMap((entity) => {
+    const name = physicalNodeName(entity);
+    return name ? [name] : [];
+  }));
+  const matchingNodes = new Set(matching.filter((entity) => normalizeKind(entity) === 'node').map((entity) => entity.uid));
+  const nodes = inventory.filter((entity) =>
+    normalizeKind(entity) === 'node' &&
+    (occupiedNodes.has(entity.name) || (!namespace && (!searchActive || matchingNodes.has(entity.uid)))));
+  return [...workloads, ...nodes];
+}
+
+export type ComponentHint = { name: string; evidence: 'role' | 'observed-pod' | 'unverified' };
+
+/** These are annotations, never synthetic Pods or live health. */
+export function nodeComponentHints(node: Entity, systemPods: readonly Entity[]): ComponentHint[] {
+  if (normalizeKind(node) !== 'node') return [];
+  const seen = (name: string) => systemPods.some((entity) =>
+    normalizeKind(entity) === 'pod' && entity.namespace === 'kube-system' && entity.node_name === node.name &&
+    (entity.name === name || (name === 'kube-proxy' ? entity.name.startsWith('kube-proxy-') : entity.name === `etcd-${node.name}`)));
+  const hints: ComponentHint[] = [
+    { name: 'kubelet', evidence: 'role' },
+    { name: 'kube-proxy', evidence: seen('kube-proxy') ? 'observed-pod' : 'unverified' },
+  ];
+  if (isControlPlaneNode(node)) {
+    hints.push({ name: 'kube-apiserver', evidence: 'role' });
+    hints.push({ name: 'etcd', evidence: seen('etcd') ? 'observed-pod' : 'unverified' });
+  }
+  return hints;
+}
+
 export function isControlPlaneNode(entity: Entity): boolean {
   return normalizeKind(entity) === 'node' && entity.control_plane === true;
 }
@@ -339,7 +380,7 @@ export function computeCityLayout(
 
   const deduped = new Map<string, Entity>();
   for (const e of entities) {
-    if (isRenderableEntity(e, selected) && (mode !== 'node' || physicalNodeName(e))) {
+    if (isRenderableEntity(e, selected) && (mode === 'node' ? physicalNodeName(e) : normalizeKind(e) !== 'node')) {
       deduped.set(e.uid, e);
     }
   }

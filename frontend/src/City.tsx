@@ -7,11 +7,12 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Aggregate, Edge, Entity, FlowActivity } from './live';
 import { ObservedTrips } from './ObservedTrips';
-import { animateModel, movingPart, type Motion } from './city-motion';
+import { animateModel, CONSTRUCTION_DURATION_MS, constructionHeight, MAX_CONCURRENT_CONSTRUCTIONS, movingPart, type Motion } from './city-motion';
 import {
   ALLOWLISTED_ASSET_IDS,
   computeCityLayout,
   isControlPlaneNode,
+  nodeComponentHints,
   defaultGroupMode,
   LayoutMemory,
   MAX_VISIBLE_LINES,
@@ -28,7 +29,9 @@ export interface CityProps {
   onSelect: (uid: string) => void;
   filterKey?: string;
   initialGroupMode?: GroupMode;
+  systemPods?: readonly Entity[];
   observations?: readonly FlowActivity[];
+  podStarts?: readonly string[];
   flowEvidence?: readonly Aggregate[];
   telemetryLive?: boolean;
   baseline?: number;
@@ -216,6 +219,9 @@ interface MountedBuilding {
   instance?: THREE.Group;
   animate?: Motion;
   beacon?: THREE.Mesh;
+  componentModels?: Map<string, THREE.Group>;
+  modelLift?: number;
+  construction?: { started: number; rig: THREE.Group; arm: THREE.Group };
 }
 
 type Template =
@@ -253,6 +259,7 @@ interface SceneEngine {
   ringSelectedMat: THREE.MeshBasicMaterial;
   padSelectedMat: THREE.MeshBasicMaterial;
   padTerminatingMat: THREE.MeshBasicMaterial;
+  constructionMat: THREE.MeshStandardMaterial;
   islandSignature: string;
   linkSignature: string;
   bounds: { west: number; east: number; north: number; south: number };
@@ -271,7 +278,20 @@ interface SceneEngine {
   requestFrame: () => void;
 }
 
-export default function City({ entities, edges, selected, onSelect, filterKey, initialGroupMode, observations, flowEvidence, telemetryLive = false, baseline = 0 }: CityProps): React.ReactElement {
+const EMPTY_SYSTEM_PODS: readonly Entity[] = [];
+const componentEvidence = {
+  role: 'Expected from node role; runtime health is not measured',
+  'observed-pod': 'Pod discovered on this node; not a health check',
+  unverified: 'Not verified; may be disabled or use an alternative',
+} as const;
+const componentAssets: Readonly<Record<string, string>> = {
+  kubelet: 'kubelet-depot',
+  'kube-proxy': 'kube-proxy-utility',
+  'kube-apiserver': 'kube-apiserver',
+  etcd: 'etcd-vault',
+};
+
+export default function City({ entities, edges, selected, onSelect, filterKey, initialGroupMode, observations, podStarts, flowEvidence, telemetryLive = false, baseline = 0, systemPods = EMPTY_SYSTEM_PODS }: CityProps): React.ReactElement {
   const autoMode = useMemo(() => defaultGroupMode(entities), [entities]);
   const [manualMode, setManualMode] = useState<GroupMode | null>(initialGroupMode ?? null);
   const groupMode: GroupMode = manualMode ?? autoMode;
@@ -291,6 +311,11 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
     [entities, edges, selected, groupMode, flowEvidence],
   );
 
+  const nodeHints = useMemo(() => new Map(layout.islands.map((island) => {
+    const node = island.key.startsWith('node:') ? island.buildings.find((building) => building.kindNorm === 'node') : undefined;
+    return [island.key, node ? nodeComponentHints(node.entity, systemPods) : []] as const;
+  })), [layout, systemPods]);
+
   const hostRef = useRef<HTMLDivElement | null>(null);
   const labelsContainerRef = useRef<HTMLDivElement | null>(null);
   const islandLabelElsRef = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -305,6 +330,8 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
   telemetryLiveRef.current = telemetryLive;
   const consumedObservations = useRef(observations);
   const trafficScope = useRef('');
+  const constructionScope = useRef('');
+  const consumedStarts = useRef(podStarts);
   const trafficPositions = useRef('');
   selectedRef.current = selected;
   const reducedMotionRef = useRef(reducedMotion);
@@ -355,7 +382,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
         el.style.visibility = 'hidden';
         return;
       }
-      const boxW = Math.min(maxLabelW, el.offsetWidth || estW);
+      const boxW = el.offsetWidth || Math.min(maxLabelW, estW);
       const boxH = el.offsetHeight || estH;
       let px = (vec.x * 0.5 + 0.5) * w;
       let py = (-vec.y * 0.5 + 0.5) * h;
@@ -609,6 +636,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
       ringSelectedMat,
       padSelectedMat,
       padTerminatingMat,
+      constructionMat: makeStdMat(0xf6ad28),
       islandSignature: '',
       linkSignature: '',
       bounds: { west: -40, east: 40, north: -35, south: 35 },
@@ -759,6 +787,27 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
         refreshAssets((revision) => revision + 1);
       }
 
+      let constructing = false;
+      for (const building of engine.buildings.values()) {
+        const job = building.construction;
+        if (!job) continue;
+        const elapsed = now - job.started;
+        const done = reducedMotionRef.current || document.hidden || elapsed >= CONSTRUCTION_DURATION_MS;
+        const factor = done ? 1 : constructionHeight(elapsed);
+        if (building.instance) {
+          building.instance.scale.y = building.instance.scale.x * factor;
+          building.instance.position.y = (building.modelLift ?? 0) * factor;
+        }
+        if (done) {
+          building.root.remove(job.rig);
+          building.construction = undefined;
+          buildingLabelElsRef.current.get(building.uid)?.removeAttribute('data-constructing');
+        } else {
+          job.arm.rotation.y = Math.sin(elapsed / 760) * 0.7;
+          constructing = true;
+        }
+      }
+
       let hasMotion = false;
       if (!reducedMotionRef.current && !document.hidden) {
         const elapsed = motionTime + (previousMotionFrame === null ? 0 : Math.min(0.05, (now - previousMotionFrame) / 1000));
@@ -794,7 +843,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
       projectOverlayLabels();
       engine.needsRender = false;
 
-      if ((dampingMoved || pulsing || hasMotion || trafficMoving) && !rafId && !engine.disposed) {
+      if ((dampingMoved || pulsing || hasMotion || trafficMoving || constructing) && !rafId && !engine.disposed) {
         rafId = window.requestAnimationFrame(tick);
       }
     };
@@ -882,6 +931,26 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine || engine.disposed) return;
+
+    const key = JSON.stringify([baseline, groupMode, filterKey]);
+    const sameScope = key === constructionScope.current;
+    const freshStarts = consumedStarts.current !== podStarts;
+    constructionScope.current = key;
+    consumedStarts.current = podStarts;
+    const allowConstruction = sameScope && telemetryLive && !reducedMotion && !paused && !document.hidden;
+    const starts = new Set(allowConstruction && freshStarts ? podStarts : []);
+    let constructions = 0;
+    for (const building of engine.buildings.values()) {
+      if (!building.construction) continue;
+      if (allowConstruction) { constructions++; continue; }
+      building.root.remove(building.construction.rig);
+      building.construction = undefined;
+      if (building.instance) {
+        building.instance.scale.y = building.instance.scale.x;
+        building.instance.position.y = building.modelLift ?? 0;
+      }
+      buildingLabelElsRef.current.get(building.uid)?.removeAttribute('data-constructing');
+    }
 
     engine.bounds = layout.bounds;
     engine.islands = layout.islands.map((isl) => ({
@@ -1138,6 +1207,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
       }
 
       const mounted = engine.buildings.get(b.uid)!;
+      const hints = b.kindNorm === 'node' ? nodeHints.get(b.islandKey) ?? [] : [];
       const template = engine.getTemplate(b.assetId);
       if (template.state === 'failed') failedAsset ??= b.assetId;
       if (template.state === 'ready') {
@@ -1148,13 +1218,69 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
         }
         const size = template.bounds.getSize(new THREE.Vector3());
         const center = template.bounds.getCenter(new THREE.Vector3());
-        const scale = Math.min(b.scale, 9.5 / (size.x || 1), 8.3 / (size.z || 1));
+        const scale = Math.min(b.scale, (hints.length ? 7 : 9.5) / (size.x || 1), (hints.length ? 5.5 : 8.3) / (size.z || 1));
         const reversed = b.z >= b.streetZ;
         const sign = reversed ? -1 : 1;
         mounted.instance.scale.setScalar(scale);
         mounted.instance.rotation.y = reversed ? Math.PI : 0;
-        mounted.instance.position.set(-sign * center.x * scale, -template.bounds.min.y * scale, -sign * center.z * scale);
+        mounted.modelLift = -template.bounds.min.y * scale;
+        mounted.instance.position.set(-sign * center.x * scale, mounted.modelLift, -sign * center.z * scale + (hints.length ? sign * 1.0 : 0));
         mounted.height = size.y * scale;
+      }
+      if (b.kindNorm === 'pod' && starts.has(b.uid) && !mounted.construction && constructions < MAX_CONCURRENT_CONSTRUCTIONS) {
+        const rig = new THREE.Group();
+        const arm = new THREE.Group();
+        rig.position.set(3.0, 0, -1.9);
+        arm.position.y = 4.4;
+        const bar = (parent: THREE.Group, x: number, y: number, z: number, w: number, h: number, d: number) => {
+          const mesh = new THREE.Mesh(engine.unitBox, engine.constructionMat);
+          mesh.position.set(x, y, z);
+          mesh.scale.set(w, h, d);
+          parent.add(mesh);
+        };
+        bar(rig, 0, 2.2, 0, 0.38, 4.4, 0.38);
+        bar(rig, 0, 0.13, 0, 1.0, 0.26, 1.0);
+        bar(arm, -1.2, 0, 0, 4.4, 0.27, 0.33);
+        bar(arm, -2.7, -0.62, 0, 0.08, 1.24, 0.08);
+        bar(arm, -2.7, -1.26, 0, 0.48, 0.1, 0.35);
+        rig.add(arm);
+        mounted.root.add(rig);
+        mounted.construction = { started: performance.now(), rig, arm };
+        buildingLabelElsRef.current.get(b.uid)?.setAttribute('data-constructing', 'true');
+        constructions++;
+      }
+      // Decorative components on the Node plot. They are not entities, do not
+      // have traffic endpoints, and share the bounded GLB cache.
+      if (hints.length) {
+        const models = mounted.componentModels ??= new Map();
+        const streetSign = b.z >= b.streetZ ? -1 : 1;
+        for (const [index, hint] of hints.entries()) {
+          const asset = componentAssets[hint.name];
+          if (!asset) continue;
+          const part = engine.getTemplate(asset);
+          if (part.state !== 'ready') continue;
+          let model = models.get(hint.name);
+          if (!model) {
+            model = part.root.clone(true);
+            models.set(hint.name, model);
+            mounted.root.add(model);
+          }
+          const bounds = part.bounds.getSize(new THREE.Vector3());
+          const center = part.bounds.getCenter(new THREE.Vector3());
+          const scale = Math.min(1.65 / (bounds.x || 1), 1.65 / (bounds.z || 1), 2.2 / (bounds.y || 1));
+          model.scale.setScalar(scale);
+          model.position.set((index - (hints.length - 1) / 2) * 2.1 - center.x * scale,
+            -part.bounds.min.y * scale, -streetSign * 3.3 - center.z * scale);
+        }
+        for (const [name, model] of models) {
+          if (!hints.some((hint) => hint.name === name)) {
+            mounted.root.remove(model);
+            models.delete(name);
+          }
+        }
+      } else if (mounted.componentModels) {
+        for (const model of mounted.componentModels.values()) mounted.root.remove(model);
+        mounted.componentModels = undefined;
       }
       if (isControlPlaneNode(b.entity)) {
         if (!mounted.beacon) {
@@ -1288,7 +1414,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
     }
 
     engine.requestFrame();
-  }, [layout, selected, groupMode, filterKey, assetRevision]);
+  }, [layout, selected, groupMode, filterKey, assetRevision, nodeHints, baseline, podStarts, telemetryLive, reducedMotion, paused]);
 
   useEffect(() => {
     const engine = engineRef.current;
@@ -1382,6 +1508,11 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
             >
               <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 8 }}>
                 {isl.title} <span style={{ fontWeight: 500, color: '#5b6f75', fontSize: 11 }}>· {isl.subtitle}</span>
+                {nodeHints.get(isl.key)?.map(({ name, evidence }) => (
+                  <small key={name} title={componentEvidence[evidence]} style={{ display: 'block', fontWeight: 500 }}>
+                    {name} · {evidence === 'observed-pod' ? 'Pod discovered' : evidence === 'role' ? 'Expected' : 'Unverified'}
+                  </small>
+                ))}
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                 {isl.buildings.map((b) => {
@@ -1440,6 +1571,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
         {layout.islands.map((isl) => (
           <div
             key={isl.key}
+            data-island-badge={isl.key}
             ref={(el) => {
               if (el) islandLabelElsRef.current.set(isl.key, el);
               else islandLabelElsRef.current.delete(isl.key);
@@ -1450,10 +1582,12 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
               top: 0,
               visibility: 'hidden',
               willChange: 'transform',
-              maxWidth: isMobile ? 132 : 196,
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              padding: isMobile ? '2px 7px' : '3px 9px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: isMobile ? 4 : 6,
+              maxWidth: isMobile ? 166 : 230,
+              lineHeight: 1.3,
+              padding: isMobile ? '3px 7px' : '4px 9px',
               borderRadius: 999,
               background: '#102630',
               border: '1px solid #75bbae',
@@ -1466,11 +1600,13 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
               zIndex: 3,
             }}
           >
-            {isl.buildings.some((b) => isControlPlaneNode(b.entity)) && <span style={{ color: '#ffcf75' }}>{isMobile ? 'CP · ' : 'Control plane · '}</span>}
-            {isl.title}{' '}
-            <span style={{ fontWeight: 500, fontSize: isMobile ? 9 : 10, color: '#88e5cd' }}>
+            {isl.buildings.some((b) => isControlPlaneNode(b.entity)) && (
+              <span aria-label="Control plane" style={{ color: '#ffcf75', flexShrink: 0 }}>CP</span>
+            )}
+            <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{isl.title}</span>
+            <span style={{ flexShrink: 0, fontWeight: 500, fontSize: isMobile ? 9 : 10, color: '#88e5cd' }}>
               {isl.key.startsWith('node:')
-                ? `${isl.buildings.filter((building) => building.kindNorm === 'pod').length} pods shown`
+                ? `${isl.buildings.filter((building) => building.kindNorm === 'pod').length} pods`
                 : `${isl.buildings.length} shown`}
             </span>
           </div>

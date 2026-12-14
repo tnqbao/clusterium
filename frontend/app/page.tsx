@@ -8,6 +8,7 @@ import { useCluster } from "../src/useCluster";
 
 import type { CityProps } from "../src/City";
 import { collectRelated, MAX_ROWS, namespaceScope, paginate, type PageSlice } from "../src/dashboard-state";
+import { nodeComponentHints, normalizeKind, scopeCityEntities } from "../src/city-layout";
 
 const City = dynamic<CityProps>(() => import("../src/City"), { ssr: false });
 
@@ -264,7 +265,7 @@ function EntityInspector({
 }
 
 export default function HomePage() {
-  const { snapshot, status, error, observations, baseline } = useCluster();
+  const { snapshot, status, error, observations, podStarts, baseline } = useCluster();
   const [tab, setTab] = useState<TabKey>("topology");
   const [namespace, setNamespace] = useState("");
   const [namespaceSearch, setNamespaceSearch] = useState("");
@@ -317,6 +318,8 @@ export default function HomePage() {
         .sort(compareEntities),
     [entities, activeNamespace, query],
   );
+  const cityEntities = useMemo(() => scopeCityEntities(filteredEntities, entities, activeNamespace, Boolean(query)), [filteredEntities, entities, activeNamespace, query]);
+  const systemPods = useMemo(() => entities.filter((e) => e.namespace === "kube-system" && normalizeKind(e) === "pod"), [entities]);
   const filteredUids = useMemo(() => activeNamespace || query ? new Set(filteredEntities.map((e) => e.uid)) : null, [filteredEntities, activeNamespace, query]);
   const filteredEdges = useMemo(() => filteredUids ? edges.filter((e) => filteredUids.has(e.from) && filteredUids.has(e.to)) : edges, [edges, filteredUids]);
   const filteredFlows = useMemo(
@@ -332,14 +335,15 @@ export default function HomePage() {
   const filteredAgents = useMemo(() => agents.filter((a) => matchesQuery([a.id, a.node, a.capability, a.session], query)), [agents, query]);
 
   const counts = useMemo(() => {
-    let nodes = 0, pods = 0, services = 0;
+    const nodes = cityEntities.filter((entity) => normalizeKind(entity) === "node").length;
+    let pods = 0, services = 0;
     for (const e of filteredEntities) {
-      if (e.kind === "Node") nodes += 1;
-      else if (e.kind === "Pod") pods += 1;
-      else if (e.kind === "Service") services += 1;
+      const kind = normalizeKind(e);
+      if (kind === "pod") pods += 1;
+      else if (kind === "service") services += 1;
     }
     return { nodes, pods, services, flows: filteredFlows.length };
-  }, [filteredEntities, filteredFlows]);
+  }, [cityEntities, filteredEntities, filteredFlows]);
 
   const kindBreakdown = useMemo(() => {
     const map = new Map<string, number>();
@@ -376,6 +380,7 @@ export default function HomePage() {
       && (!filteredUids || (filteredUids.has(aggregate.from) && filteredUids.has(aggregate.to))));
 
   const selectedEntity = selectedUid ? (entityByUid.get(selectedUid) ?? null) : null;
+  const selectedNodeComponents = useMemo(() => selectedEntity ? nodeComponentHints(selectedEntity, systemPods) : [], [selectedEntity, systemPods]);
   const related = useMemo(() => ({
     edges: selectedUid ? collectRelated(edges, (e) => e.from === selectedUid || e.to === selectedUid) : { items: [], total: 0 },
     flows: selectedUid ? collectRelated(podFlows, (f) => f.from === selectedUid || f.to === selectedUid) : { items: [], total: 0 },
@@ -435,7 +440,7 @@ export default function HomePage() {
       <main className="workspace">
         {tab === "topology" && (
           <section className="map" aria-label="Cluster topology map">
-            <City key={namespaceView} initialGroupMode={namespaceView ? "namespace" : undefined} observations={observations} flowEvidence={podFlows} telemetryLive={status === "live"} baseline={baseline} entities={filteredEntities} edges={filteredEdges} selected={selectedUid} onSelect={setSelectedUid} filterKey={JSON.stringify([activeNamespace, query])} />
+            <City key={namespaceView} initialGroupMode={namespaceView ? "namespace" : "node"} observations={observations} podStarts={podStarts} flowEvidence={podFlows} telemetryLive={status === "live"} baseline={baseline} entities={cityEntities} systemPods={systemPods} edges={filteredEdges} selected={selectedUid} onSelect={setSelectedUid} filterKey={JSON.stringify([activeNamespace, query])} />
           </section>
         )}
 
@@ -515,8 +520,8 @@ export default function HomePage() {
           {selectedEntity ? (
             <div>
             <div className="panel-meta">
-              {filteredUids && !filteredUids.has(selectedEntity.uid) && <p>Selection is outside the current filters.</p>}
-              <button type="button" className="reset-btn" onClick={revealInMap}>Show in namespace view</button>
+              {filteredUids && !filteredUids.has(selectedEntity.uid) && !cityEntities.some((entity) => entity.uid === selectedEntity.uid) && <p>Selection is outside the current filters.</p>}
+              {normalizeKind(selectedEntity) !== "node" && <button type="button" className="reset-btn" onClick={revealInMap}>Show in namespace view</button>}
             </div>
             <EntityInspector
               entity={selectedEntity}
@@ -528,10 +533,23 @@ export default function HomePage() {
               onSelect={setSelectedUid}
               onReset={() => setSelectedUid(null)}
             />
+            {selectedNodeComponents.length > 0 && (
+              <section className="capture-note" aria-label="Node components">
+                <h2>Node components</h2>
+                <dl className="detail-grid">
+                  {selectedNodeComponents.map(({ name, evidence }) => (
+                    <div key={name} style={{ display: "contents" }}>
+                      <dt>{name}</dt><dd>{evidence === "observed-pod" ? "Pod discovered" : evidence === "role" ? "Expected by role" : "Unverified"}</dd>
+                    </div>
+                  ))}
+                </dl>
+                <p>Component evidence is not a health check.</p>
+              </section>
+            )}
             </div>
           ) : tab === "topology" ? (
             <>
-              <NodeDirectory records={filteredEntities} onSelect={setSelectedUid} />
+              <NodeDirectory records={cityEntities} onSelect={setSelectedUid} />
               <div className="capture-note">
                 <h2>Traffic</h2>
                 {snapshot ? ebpfReports

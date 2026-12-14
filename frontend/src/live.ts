@@ -162,6 +162,7 @@ export type ClusterStatus = "connecting" | "live" | "reconnecting" | "offline";
 export interface ClusterState {
   snapshot: Snapshot | null;
   observations?: readonly FlowActivity[];
+  podStarts?: readonly string[];
   baseline?: number;
   status: ClusterStatus;
   error: string | null;
@@ -169,6 +170,7 @@ export interface ClusterState {
 
 export interface ApplyDeltasResult {
   observations?: FlowActivity[];
+  podStarts?: string[];
   applied: number;
   skipped: number;
   resyncNeeded: boolean;
@@ -654,7 +656,15 @@ export class ClusterStore {
     }
 
     const activity = new Map<string, FlowActivity>();
+    const podStarts = new Set<string>();
+    const scheduled = (entity: Entity | undefined) => entity &&
+      (entity.resource_kind || entity.kind).toLowerCase() === "pod" &&
+      Boolean(entity.node_name?.trim()) && !entity.terminating;
     for (const m of staged) {
+      if (live && m.target === "entities") {
+        if (m.op === "delete" || !scheduled(m.value)) podStarts.delete(m.key);
+        else if (!scheduled(this.entities.get(m.key))) podStarts.add(m.key);
+      }
       if (live && m.target === "flows") {
         if (m.op === "delete") activity.delete(m.key);
         else {
@@ -684,6 +694,7 @@ export class ClusterStore {
       skipped,
       resyncNeeded: false,
       ...(activity.size ? { observations: [...activity.values()] } : {}),
+      ...(podStarts.size ? { podStarts: [...podStarts] } : {}),
     };
   }
 
@@ -835,6 +846,7 @@ export class ClusterClient {
   }
 
   private observations: readonly FlowActivity[] = [];
+  private podStarts: readonly string[] = [];
   private baseline = 0;
 
   getState(): ClusterState {
@@ -842,6 +854,7 @@ export class ClusterClient {
       snapshot: this.store.getSnapshot(),
       ...(this.baseline ? { baseline: this.baseline } : {}),
       ...(this.observations.length ? { observations: this.observations } : {}),
+      ...(this.podStarts.length ? { podStarts: this.podStarts } : {}),
       status: this.status,
       error: this.error,
     };
@@ -957,6 +970,7 @@ export class ClusterClient {
 
     if (msg.type === "snapshot") {
       this.observations = [];
+      this.podStarts = [];
       if (!this.store.replaceSnapshot(msg.snapshot)) {
         this.requestFreshSnapshot("Received a stale snapshot");
         return;
@@ -978,6 +992,7 @@ export class ClusterClient {
 
     if (result.applied > 0) {
       this.observations = result.observations ?? [];
+      this.podStarts = result.podStarts ?? [];
       this.error = null;
       this.emit();
     }
@@ -1005,6 +1020,7 @@ export class ClusterClient {
     }
     this.clearConnectTimer();
     this.observations = [];
+    this.podStarts = [];
     this.reconnectAttempts += 1;
     const isBrowserOffline =
       typeof navigator !== "undefined" && navigator.onLine === false;
