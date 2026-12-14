@@ -1,18 +1,34 @@
 GO ?= go
+NPM ?= npm
 BIN_DIR ?= bin
 IMAGE_TAG ?= dev
 ARCH ?= $(shell $(GO) env GOARCH)
 HELM_CHART ?= deploy/helm/clusterium
 LDFLAGS ?= -s -w
 
-.PHONY: all build test race vet fmt check helm proto bpf images clean
+.PHONY: all build build-core build-agent build-webui frontend test race vet fmt check helm proto bpf images clean
 
 all: build
 
-build:
+build: build-core build-agent
+
+build-core:
 	@mkdir -p $(BIN_DIR)
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) $(GO) build -trimpath -ldflags="$(LDFLAGS)" -o $(BIN_DIR)/clusterium-core ./cmd/clusterium-core
+
+build-agent:
+	@mkdir -p $(BIN_DIR)
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) $(GO) build -trimpath -ldflags="$(LDFLAGS)" -o $(BIN_DIR)/clusterium-agent ./cmd/clusterium-agent
+
+frontend:
+	$(NPM) --prefix frontend ci --ignore-scripts --no-audit --no-fund
+	$(NPM) --prefix frontend test
+	NEXT_TELEMETRY_DISABLED=1 $(NPM) --prefix frontend run typecheck
+	NEXT_TELEMETRY_DISABLED=1 $(NPM) --prefix frontend run build
+
+build-webui: frontend
+	@mkdir -p $(BIN_DIR)
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) $(GO) build -tags webui -trimpath -ldflags="$(LDFLAGS)" -o $(BIN_DIR)/clusterium-core-webui ./cmd/clusterium-core
 
 test:
 	$(GO) test ./...
@@ -24,7 +40,7 @@ vet:
 	$(GO) vet ./...
 
 fmt:
-	@unformatted=$$(gofmt -l .); \
+	@unformatted=$$(find . -path ./frontend/node_modules -prune -o -path ./frontend/out -prune -o -path ./frontend/.next -prune -o -path ./.git -prune -o -name '*.go' -print0 | xargs -0 -r gofmt -l) || exit 1; \
 	if [ -n "$$unformatted" ]; then \
 		echo "Unformatted Go files:"; \
 		echo "$$unformatted"; \
@@ -43,13 +59,13 @@ proto:
 bpf:
 	$(GO) generate ./internal/capture
 
-images: build
-	$(GO) run ./build -binary $(BIN_DIR)/clusterium-core -output $(BIN_DIR)/oci-core -entrypoint /clusterium-core -arch $(ARCH) -tag $(IMAGE_TAG)
+images: build-webui build-agent
+	$(GO) run ./build -binary $(BIN_DIR)/clusterium-core-webui -output $(BIN_DIR)/oci-core -entrypoint /clusterium-core -arch $(ARCH) -tag $(IMAGE_TAG)
 	$(GO) run ./build -binary $(BIN_DIR)/clusterium-agent -output $(BIN_DIR)/oci-agent -entrypoint /clusterium-agent -arch $(ARCH) -tag $(IMAGE_TAG)
 
 clean:
 	@test -n "$(BIN_DIR)" && test "$(BIN_DIR)" != /
-	rm -f -- "$(BIN_DIR)/clusterium-core" "$(BIN_DIR)/clusterium-agent"
+	rm -f -- "$(BIN_DIR)/clusterium-core" "$(BIN_DIR)/clusterium-core-webui" "$(BIN_DIR)/clusterium-agent"
 	@for dir in "$(BIN_DIR)/oci-core" "$(BIN_DIR)/oci-agent"; do \
 		if [ -L "$$dir" ] || [ ! -f "$$dir/oci-layout" ] || [ -L "$$dir/oci-layout" ]; then continue; fi; \
 		if [ -L "$$dir/blobs" ] || [ -L "$$dir/blobs/sha256" ]; then continue; fi; \
