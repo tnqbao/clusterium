@@ -140,7 +140,7 @@ function createIslandGeometry(xmin: number, xmax: number, zmin: number, zmax: nu
   return geo;
 }
 
-function optimizeGltfTemplate(
+export function optimizeGltfTemplate(
   assetId: string,
   root: THREE.Object3D,
   sharedGeos: Set<THREE.BufferGeometry>,
@@ -148,7 +148,7 @@ function optimizeGltfTemplate(
 ): THREE.Group {
   root.updateMatrixWorld(true);
   const result = new THREE.Group();
-  const buckets = new Map<string, { material: THREE.Material; parts: THREE.BufferGeometry[] }>();
+  const buckets = new Map<string, { material: THREE.Material; motion: string; parts: THREE.BufferGeometry[] }>();
 
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
@@ -166,36 +166,33 @@ function optimizeGltfTemplate(
     const g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
     g.applyMatrix4(mesh.matrixWorld);
     const motion = movingPart(assetId, mesh.name);
-    if (motion) {
-      const part = new THREE.Mesh(g, mat);
-      part.userData.motion = motion;
-      sharedGeos.add(g);
-      result.add(part);
-      return;
-    }
     const sig = Object.entries(g.attributes)
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([k, v]) => `${k}:${v.itemSize}:${v.normalized}:${v.array.constructor.name}`)
       .join('|');
-    const key = `${mat.uuid}|${sig}`;
+    const key = `${mat.uuid}|${motion}|${sig}`;
     let bucket = buckets.get(key);
     if (!bucket) {
-      bucket = { material: mat, parts: [] };
+      bucket = { material: mat, motion, parts: [] };
       buckets.set(key, bucket);
     }
     bucket.parts.push(g);
   });
 
-  for (const { material, parts } of buckets.values()) {
+  for (const { material, motion, parts } of buckets.values()) {
     const merged = parts.length > 1 ? mergeGeometries(parts, false) : parts[0];
     if (merged) {
       if (parts.length > 1) parts.forEach((p) => p.dispose());
       sharedGeos.add(merged);
-      result.add(new THREE.Mesh(merged, material));
+      const mesh = new THREE.Mesh(merged, material);
+      if (motion) mesh.userData.motion = motion;
+      result.add(mesh);
     } else {
       for (const p of parts) {
         sharedGeos.add(p);
-        result.add(new THREE.Mesh(p, material));
+        const mesh = new THREE.Mesh(p, material);
+        if (motion) mesh.userData.motion = motion;
+        result.add(mesh);
       }
     }
   }
