@@ -440,6 +440,8 @@ func loadAssetOverrides(path string) (map[string]string, error) {
 func loadKubeConfig(kubeconfigPath, contextName string) (*rest.Config, error) {
 	if contextName != "" {
 		rules := clientcmd.NewDefaultClientConfigLoadingRules()
+		// A read-only context selection must not copy legacy kubeconfig files.
+		rules.MigrationRules = nil
 		if kubeconfigPath != "" {
 			rules.Precedence = filepath.SplitList(kubeconfigPath)
 		}

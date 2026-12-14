@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/tools/cache"
+	"k8s.io/client-go/tools/clientcmd"
 )
 
 func mapGetenv(m map[string]string) func(string) string {
@@ -390,5 +392,32 @@ clusters:
 		if err != nil || string(data) != expected {
 			t.Fatalf("kubeconfig source was modified: %v", err)
 		}
+	}
+}
+
+func TestNamedKubeContextDoesNotMigrateLegacyConfig(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	kubeDir := filepath.Join(home, clientcmd.RecommendedHomeDir)
+	if err := os.MkdirAll(kubeDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	legacyName := ".kubeconfig"
+	if runtime.GOOS == "windows" {
+		legacyName = clientcmd.RecommendedFileName
+	}
+	legacy := filepath.Join(kubeDir, legacyName)
+	if err := os.WriteFile(legacy, []byte("legacy-config"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	oldDefault := clientcmd.RecommendedHomeFile
+	clientcmd.RecommendedHomeFile = filepath.Join(home, "missing-default")
+	t.Cleanup(func() { clientcmd.RecommendedHomeFile = oldDefault })
+	missing := filepath.Join(home, "missing-selected-config")
+	if _, err := loadKubeConfig(missing, "explicit"); err == nil {
+		t.Fatal("missing named context must fail")
+	}
+	if _, err := os.Stat(clientcmd.RecommendedHomeFile); !os.IsNotExist(err) {
+		t.Fatalf("read-only context selection changed default file: %v", err)
 	}
 }
