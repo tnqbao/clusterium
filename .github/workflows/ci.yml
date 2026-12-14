@@ -27,7 +27,8 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
           cache: true
 
       - name: Set up Helm
@@ -57,8 +58,8 @@ jobs:
 
       - name: Verify embedded webui Go packages
         run: |
-          go vet -tags webui ./frontend ./internal/httpapi ./cmd/clusterium-core
-          go test -race -tags webui ./frontend ./internal/httpapi ./cmd/clusterium-core
+          go -C backend vet -tags webui ./internal/webui ./internal/httpapi ./cmd/clusterium-core
+          go -C backend test -race -tags webui ./internal/webui ./internal/httpapi ./cmd/clusterium-core
 
       - name: Lint and template Helm chart
         run: make helm

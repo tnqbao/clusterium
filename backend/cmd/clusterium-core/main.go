@@ -20,7 +20,6 @@ import (
 
 	v1 "github.com/tnqbao/clusterium/api/proto/v1"
 	"github.com/tnqbao/clusterium/assets"
-	"github.com/tnqbao/clusterium/frontend"
 	"github.com/tnqbao/clusterium/internal/auth"
 	"github.com/tnqbao/clusterium/internal/classification"
 	discengine "github.com/tnqbao/clusterium/internal/discovery"
@@ -31,6 +30,7 @@ import (
 	"github.com/tnqbao/clusterium/internal/model"
 	"github.com/tnqbao/clusterium/internal/state"
 	"github.com/tnqbao/clusterium/internal/topology"
+	"github.com/tnqbao/clusterium/internal/webui"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"k8s.io/client-go/discovery"
@@ -207,7 +207,7 @@ func listenCoreServers(
 	extraMetrics := func() string {
 		return formatExtraMetrics(engine, store, ingestSrv, aggDurationNanos)
 	}
-	staticFS, err := frontend.DistFS()
+	staticFS, err := webui.DistFS()
 	if err != nil {
 		closeListeners(servers.grpcLis)
 		return nil, fmt.Errorf("load embedded frontend: %w", err)

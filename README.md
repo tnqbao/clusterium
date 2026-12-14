@@ -16,21 +16,27 @@
 - **Historical evidence only:** the earlier single-node Kind tests and eBPF/Helm observations recorded in [telemetry limitations](docs/telemetry-limitations.md#7-verification-scope) used a different source tree. They do not establish live verification of the current integrated backend.
 - **Open gates:** live discovery/resync, real traffic, token rotation and multi-node soak on the integrated revision, clean Helm lifecycle, production performance, optional API/RBAC behavior, live fail-closed authorization during interrupted discovery. See [TODO.md](TODO.md).
 
+## Repository layout
+
+- `backend/`: Go module, components, API contracts, and tests.
+- `frontend/`: Next.js app, models, and frontend tests.
+- `deploy/`: Helm chart. Run Makefile targets from the repository root. Go package paths such as cmd/, internal/, assets/, tests/, and bpf/ in the project docs are relative to backend/.
+
 ## Contracts & Documentation
 
 - [Engineering Rules](RULE_MUST_FOLLOW.md) — Go, concurrency, security, testing, and Git Flow standards
 - [Architecture](docs/architecture.md) — system design for `clusterium-core` and `clusterium-agent`
-- [OpenAPI v1 Specification](api/openapi/clusterium.yaml) — HTTP/REST `/api/v1/...` schema
+- [OpenAPI v1 Specification](backend/api/openapi/clusterium.yaml) — HTTP/REST `/api/v1/...` schema
 - [WebSocket Stream Protocol](docs/stream.md) — `/api/v1/stream` handshake, `epoch`/`after` resume, message formats, and backpressure
 - [Telemetry Limitations](docs/telemetry-limitations.md) — eBPF, kernel, sampling, attribution, TLS/CA rotation, and verification boundaries
 - [Local Microbenchmarks](docs/performance.md) — measured in-process benchmark results and exclusions
 - [Implementation Checklist](TODO.md) — tracked build and verification gates
-- [Asset Manifest](assets/manifest.json) — embedded 59-entry asset catalog for deterministic classification
-- [Telemetry Protobuf v1](api/proto/v1/telemetry.proto) — agent-to-core gRPC batch contract
+- [Asset Manifest](backend/assets/manifest.json) — embedded 59-entry asset catalog for deterministic classification
+- [Telemetry Protobuf v1](backend/api/proto/v1/telemetry.proto) — agent-to-core gRPC batch contract
 
 ## Building (Go 1.26 and Node 22 for the UI)
 
-Requires Go `1.26.0` (as declared in [go.mod](go.mod)). The embedded dashboard also requires Node 22 and npm.
+Requires Go `1.26.0` (as declared in [go.mod](backend/go.mod)). The embedded dashboard also requires Node 22 and npm.
 
 ```bash
 # Build static Linux binaries into bin/clusterium-core and bin/clusterium-agent
@@ -40,7 +46,7 @@ make build
 make build-webui
 
 # Or build all Go packages for the host platform without the dashboard
-go build ./...
+go -C backend build ./...
 ```
 
 ## Local Read-Only Run (`KUBECONFIG`)
@@ -129,7 +135,7 @@ Both binaries are configured exclusively via environment variables (no CLI flags
 
 ### OCI Image Layouts (`make images`)
 
-Clusterium does **not** publish or claim prebuilt images on any public container registry. `make images` builds the embedded Core and Go-only Agent binaries and runs `go run ./build` to write local scratch OCI image layouts to `bin/oci-core` and `bin/oci-agent`:
+Clusterium does **not** publish or claim prebuilt images on any public container registry. `make images` builds the embedded Core and Go-only Agent binaries and runs `go -C backend run ./build` to write local scratch OCI image layouts to `bin/oci-core` and `bin/oci-agent`:
 
 ```bash
 make images IMAGE_TAG=local-$(git rev-parse --short HEAD)
@@ -177,13 +183,13 @@ npm --prefix frontend run typecheck
 npm --prefix frontend test
 
 # In-memory store and sender benchmarks (100 nodes / 1,000 services / 5,000 pods / 100,000 flows)
-go test -bench=. -benchmem ./tests/integration/...
+go -C backend test -bench=. -benchmem ./tests/integration/...
 ```
 
 Gated live tests (skipped by default):
-- `CLUSTERIUM_LIVE_URL=http://127.0.0.1:8080 go test -v ./tests/e2e/...` — verifies live discovery and WebSocket sync against a running Core instance.
-- `CLUSTERIUM_LIVE_BPF=1 go test -v ./internal/capture -run TestLiveLoopbackSmoke` — requires Linux with cgroup v2 and `CAP_BPF`/`CAP_NET_ADMIN` (or root).
+- `CLUSTERIUM_LIVE_URL=http://127.0.0.1:8080 go -C backend test -v ./tests/e2e/...` — verifies live discovery and WebSocket sync against a running Core instance.
+- `CLUSTERIUM_LIVE_BPF=1 go -C backend test -v ./internal/capture -run TestLiveLoopbackSmoke` — requires Linux with cgroup v2 and `CAP_BPF`/`CAP_NET_ADMIN` (or root).
 
 ### Performance & Memory Bounds
 
-Clusterium bounds its store, replay, agent aggregation, WebSocket, and gRPC ingest structures (`MAX_ENTITIES=50000`, `MAX_FLOWS=150000`, `REPLAY_SIZE=8192`, `MAX_KEYS=4096`, 64 WebSocket subscribers, four shared snapshot/replay work slots, and 4096 gRPC ingest sessions). The main discovery engine uses paginated bounded list/watch controllers, with a shared 128 MiB estimated inventory budget; see [architecture](docs/architecture.md). These are not process RSS limits. A dedicated agent identity controller, when needed, shares the same inventory budget and keeps its projection out of public topology. Its count limit is the smaller of MAX_ENTITIES and 10,000 Pods, applied across the configured agent namespace; a capacity failure is logged and stops Core instead of accepting from a partial inventory. `tests/integration/benchmark_test.go` measures in-process inventory ingestion, flow aggregation, and delta propagation (see [docs/performance.md](docs/performance.md) for measured numbers and exclusions); live traffic and idle targets on the integrated revision, and concurrent end-to-end benchmarks, remain unverified.
+Clusterium bounds its store, replay, agent aggregation, WebSocket, and gRPC ingest structures (`MAX_ENTITIES=50000`, `MAX_FLOWS=150000`, `REPLAY_SIZE=8192`, `MAX_KEYS=4096`, 64 WebSocket subscribers, four shared snapshot/replay work slots, and 4096 gRPC ingest sessions). The main discovery engine uses paginated bounded list/watch controllers, with a shared 128 MiB estimated inventory budget; see [architecture](docs/architecture.md). These are not process RSS limits. A dedicated agent identity controller, when needed, shares the same inventory budget and keeps its projection out of public topology. Its count limit is the smaller of MAX_ENTITIES and 10,000 Pods, applied across the configured agent namespace; a capacity failure is logged and stops Core instead of accepting from a partial inventory. `backend/tests/integration/benchmark_test.go` measures in-process inventory ingestion, flow aggregation, and delta propagation (see [docs/performance.md](docs/performance.md) for measured numbers and exclusions); live traffic and idle targets on the integrated revision, and concurrent end-to-end benchmarks, remain unverified.

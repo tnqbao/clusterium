@@ -14,7 +14,7 @@
 
 ### Integration Benchmarks (`./tests/integration`)
 
-Executed via compiled test binary (`go test -c ./tests/integration`) with `-test.run='^$' -test.bench='Benchmark(Inventory|Flows)$' -test.benchtime=1x -test.benchmem -test.count=3`:
+Executed before the source move via compiled test binary (`go test -c ./tests/integration`) with `-test.run='^$' -test.bench='Benchmark(Inventory|Flows)$' -test.benchtime=1x -test.benchmem -test.count=3`:
 
 | Benchmark | Scope | Wall Time (3 runs) | Allocated / op |
 | --- | --- | --- | --- |
@@ -50,16 +50,16 @@ Executed separately with `-test.benchtime=1s`:
 
 ```bash
 # Build integration test binary and run Inventory/Flows benchmarks
-go test -c ./tests/integration
-/usr/bin/time -v ./integration.test -test.run='^$' -test.bench='Benchmark(Inventory|Flows)$' -test.benchtime=1x -test.benchmem -test.count=3
+go -C backend test -c ./tests/integration
+/usr/bin/time -v ./backend/integration.test -test.run='^$' -test.bench='Benchmark(Inventory|Flows)$' -test.benchtime=1x -test.benchmem -test.count=3
 
 # Run BenchmarkAgentAdd separately
-go test -run='^$' -bench='^BenchmarkAgentAdd$' -benchtime=1s -benchmem ./tests/integration
+go -C backend test -run='^$' -bench='^BenchmarkAgentAdd$' -benchtime=1s -benchmem ./tests/integration
 
 # CPU and memory profiling with pprof
-go test -run='^$' -bench='Benchmark(Inventory|Flows)$' -benchtime=1x -benchmem -cpuprofile=cpu.prof -memprofile=mem.prof ./tests/integration
-go tool pprof -http=:0 cpu.prof
+go -C backend test -run='^$' -bench='Benchmark(Inventory|Flows)$' -benchtime=1x -benchmem -cpuprofile=cpu.prof -memprofile=mem.prof ./tests/integration
+go -C backend tool pprof -http=127.0.0.1:0 cpu.prof
 
 # Race detector verification
-go test -race ./...
+go -C backend test -race ./...
 ```
