@@ -12,6 +12,7 @@
 
 - **Implemented and locally checked on the integrated backend (develop `c91b77f`, 2026-12-14):** Go formatting, vet, build, race suite, 15 API route contract checks, static Linux binaries, OCI image layout generation, Helm lint/template, and local in-process benchmarks. CI on the reviewed head of PR #25 also passed.
 - **Features:** bounded Kubernetes list/watch discovery, indexed topology and replay, deterministic 59-entry asset classification, TLS/OIDC/JWKS gRPC ingestion, read-only HTTP/REST and WebSocket streaming, Prometheus operational metrics, and passive Linux eBPF capture with discovery-only fallback.
+- **Read-only dashboard:** Clusterium shows bounded topology, inventory, Pod flow aggregates and recent Agent reports. The frontend was tested in a browser using fixture data; see the open gates below for live validation.
 - **Historical evidence only:** the earlier single-node Kind tests and eBPF/Helm observations recorded in [telemetry limitations](docs/telemetry-limitations.md#7-verification-scope) used a different source tree. They do not establish live verification of the current integrated backend.
 - **Open gates:** live discovery/resync, real traffic, token rotation and multi-node soak on the integrated revision, clean Helm lifecycle, production performance, optional API/RBAC behavior, dedicated Pod binder bounds and fail-closed authorization during interrupted discovery. See [TODO.md](TODO.md).
 
@@ -27,15 +28,18 @@
 - [Asset Manifest](assets/manifest.json) — embedded 59-entry asset catalog for deterministic classification
 - [Telemetry Protobuf v1](api/proto/v1/telemetry.proto) — agent-to-core gRPC batch contract
 
-## Building (Go 1.26)
+## Building (Go 1.26 and Node 22 for the UI)
 
-Requires Go `1.26.0` (as declared in [go.mod](go.mod)).
+Requires Go `1.26.0` (as declared in [go.mod](go.mod)). The embedded dashboard also requires Node 22 and npm.
 
 ```bash
 # Build static Linux binaries into bin/clusterium-core and bin/clusterium-agent
 make build
 
-# Or build all Go packages for the host platform
+# Build the embedded dashboard into bin/clusterium-core-webui
+make build-webui
+
+# Or build all Go packages for the host platform without the dashboard
 go build ./...
 ```
 
@@ -48,6 +52,8 @@ KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config}" ./bin/clusterium-core
 ```
 
 By default, `HTTP_ADDR` binds to `127.0.0.1:8080` and `WATCH_NAMESPACE` watches all namespaces.
+
+To run with the dashboard, use `./bin/clusterium-core-webui` in the same command and open `http://127.0.0.1:8080/`. The dashboard uses same-origin WebSocket streaming with REST fallback and an inventory view when WebGL is unavailable. It shows at most 120 buildings and 180 links per view. Inventory lists have 120 rows per page.
 
 ## HTTP Verification (`curl`) & WebSocket Stream
 
@@ -120,13 +126,13 @@ Both binaries are configured exclusively via environment variables (no CLI flags
 
 ### OCI Image Layouts (`make images`)
 
-Clusterium does **not** publish or claim prebuilt images on any public container registry. `make images` builds the static Linux binaries and runs `go run ./build` to write local scratch OCI image layouts to `bin/oci-core` and `bin/oci-agent`:
+Clusterium does **not** publish or claim prebuilt images on any public container registry. `make images` builds the embedded Core and Go-only Agent binaries and runs `go run ./build` to write local scratch OCI image layouts to `bin/oci-core` and `bin/oci-agent`:
 
 ```bash
-make images IMAGE_TAG=dev
+make images IMAGE_TAG=local-$(git rev-parse --short HEAD)
 ```
 
-Before installing the Helm chart on a cluster, import those OCI layouts into your node runtime / local registry or push them to a registry accessible by your cluster, and set `core.image.repository`/`core.image.tag` and `agent.image.repository`/`agent.image.tag` accordingly.
+Before installing the Helm chart on a cluster, use the same unique tag in the image layouts and chart values. Import those OCI layouts into your node runtime / local registry or push them to a registry accessible by your cluster, and set `core.image.repository`/`core.image.tag` and `agent.image.repository`/`agent.image.tag` accordingly.
 
 ### Helm Installation (`deploy/helm/clusterium`)
 
@@ -147,16 +153,25 @@ helm install clusterium ./deploy/helm/clusterium \
 
 Optional RBAC toggles in `values.yaml` (enable only for installed APIs you intend to observe; API presence does not imply permission): `--set rbac.gatewayAPI.enabled=true` and `--set rbac.rollouts.enabled=true`.
 
+For local access without exposing topology externally, port-forward the existing ClusterIP Service and open `http://127.0.0.1:18080/`. Replace `YOUR_CONTEXT` with an approved test cluster context.
+
+```bash
+kubectl --context YOUR_CONTEXT -n clusterium port-forward --address 127.0.0.1 svc/clusterium-core 18080:8080
+```
+
 ## Testing & Performance
 
 ```bash
 # Format check, go vet, static Linux build, and race-enabled unit tests
 make check
 
-# Unit tests / race tests / Helm lint & template
+# Go tests, Helm lint/template, and frontend checks
 make test
 make race
 make helm
+npm --prefix frontend ci --ignore-scripts --no-audit --no-fund
+npm --prefix frontend run typecheck
+npm --prefix frontend test
 
 # In-memory store and sender benchmarks (100 nodes / 1,000 services / 5,000 pods / 100,000 flows)
 go test -bench=. -benchmem ./tests/integration/...

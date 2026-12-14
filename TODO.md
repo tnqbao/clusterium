@@ -54,3 +54,9 @@ All unverified items remain open (`[ ]`) until implemented and directly verified
 - [ ] **Frontend and monorepo layout**: Integrate existing UI/fix branches, verify frontend and embedded binary, then split backend/ and frontend/ source directories.
 
 Historical single-node Kind/eBPF/Helm evidence is retained in [telemetry limitations](docs/telemetry-limitations.md); it does not close live gates for the current integrated revision.
+
+## 9. Read-Only Web UI
+
+- [x] **Local frontend**: Typecheck, unit tests, and static export; Chromium fixture checks for GLB loading, REST fallback, selection, and the no-WebGL view.
+- [ ] **Live dashboard**: Verify the packaged UI via port-forward on the current integrated revision; check live WebSocket snapshots/deltas and reconcile UI counts against the API.
+- [ ] **Live browser performance**: Measure render calls, responsiveness, memory, and update cost on realistic topologies. Unit caps are not browser or production performance guarantees.
