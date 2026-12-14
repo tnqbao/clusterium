@@ -1,4 +1,4 @@
-import type { Edge, Entity } from './live';
+import type { Aggregate, Edge, Entity } from './live';
 
 export const MAX_VISIBLE_MODELS = 120;
 export const MAX_VISIBLE_LINES = 180;
@@ -333,6 +333,7 @@ export function computeCityLayout(
   mode: GroupMode,
   memory: LayoutMemory,
   includeObservedServices = false,
+  flowEvidence: readonly Aggregate[] = [],
 ): CityLayoutResult {
   memory.resetIfModeChanged(mode);
 
@@ -358,11 +359,18 @@ export function computeCityLayout(
     const visiblePods = new Set(chosenEntities.filter((e) => normalizeKind(e) === 'pod').map((e) => e.uid));
     const serviceByUid = new Map(entities.filter((e) => e.uid && normalizeKind(e) === 'service').map((e) => [e.uid, e]));
     const observedTargets = new Map<string, string>();
-    for (const edge of edges) {
-      if (edge.type === 'OBSERVED_NETWORK_FLOW' && edge.origin === 'observed'
-        && visiblePods.has(edge.from) && serviceByUid.has(edge.to) && !observedTargets.has(edge.to)) {
-        observedTargets.set(edge.to, edge.from);
+    const record = (from: string, to: string) => {
+      if (visiblePods.has(from) && serviceByUid.has(to) && !observedTargets.has(to)) {
+        observedTargets.set(to, from);
       }
+    };
+    for (const edge of edges) {
+      if (edge.type === 'OBSERVED_NETWORK_FLOW' && edge.origin === 'observed') record(edge.from, edge.to);
+    }
+    // Core can publish the accepted flow before its derived edge. The
+    // measured aggregate carries the actual destination UID on its own.
+    for (const flow of flowEvidence) {
+      if (flow.level === 'pod' && flow.flow.packets > 0) record(flow.from, flow.to);
     }
     virtualEligible = observedTargets.size;
     const protectedSources = new Set<string>();

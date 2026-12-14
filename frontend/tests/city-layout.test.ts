@@ -13,7 +13,7 @@ import {
   isRenderableEntity,
   resolveAssetId,
 } from "../src/city-layout";
-import type { Edge, Entity } from "../src/live";
+import type { Aggregate, Edge, Entity } from "../src/live";
 
 function makeEntity(
   uid: string,
@@ -537,4 +537,22 @@ test("an observed Service uses a virtual island and does not displace its visibl
   assert.equal(layout.buildingByUid.has(unobserved.uid), false);
   const namespaced = computeCityLayout([pods[19], service, unobserved], edges, null, "namespace", new LayoutMemory(), true);
   assert.equal(namespaced.buildingByUid.get(service.uid)?.islandKey, "ns:default");
+});
+
+test("a measured flow admits its actual Service before the derived edge", () => {
+  const pods = [makeEntity("caller")];
+  const services = Array.from({length: 13}, (_, i) => makeEntity("service-" + i, {kind:"Service"}));
+  const flows = services.map((service, i): Aggregate => ({
+    key: "flow-" + i, from:"caller", to:service.uid, level:"pod", evidence:"service-vip", confidence:1,
+    flow:{src_ip:"10.0.0.1",dst_ip:"10.0.0.2",protocol:"TCP",direction:"egress",node:"worker-1",
+      src_port:1,dst_port:2,bytes:64,packets:1,observed:"2026-12-14T00:00:00Z"},
+  }));
+  const memory = new LayoutMemory();
+  const absent = computeCityLayout([...pods,...services], [], null, "node", memory, true);
+  assert.equal(absent.buildings.length, 1);
+  const present = computeCityLayout([...pods,...services], [], null, "node", memory, true, flows);
+  assert.equal(present.buildingByUid.get("service-0")?.islandKey, "virtual:services");
+  assert.equal(present.buildings.length, 13);
+  assert.equal(present.totalEligibleModels, 14);
+  assert.equal(present.modelsCapped, true);
 });

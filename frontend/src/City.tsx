@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { Edge, Entity, FlowActivity } from './live';
+import type { Aggregate, Edge, Entity, FlowActivity } from './live';
 import { ObservedTrips } from './ObservedTrips';
 import { animateModel, movingPart, type Motion } from './city-motion';
 import {
@@ -15,7 +15,6 @@ import {
   defaultGroupMode,
   LayoutMemory,
   MAX_VISIBLE_LINES,
-  MAX_VISIBLE_MODELS,
   type BuildingPlacement,
   type CityLayoutResult,
   type GroupMode,
@@ -30,6 +29,7 @@ export interface CityProps {
   filterKey?: string;
   initialGroupMode?: GroupMode;
   observations?: readonly FlowActivity[];
+  flowEvidence?: readonly Aggregate[];
   telemetryLive?: boolean;
   baseline?: number;
 }
@@ -271,7 +271,7 @@ interface SceneEngine {
   requestFrame: () => void;
 }
 
-export default function City({ entities, edges, selected, onSelect, filterKey, initialGroupMode, observations, telemetryLive = false, baseline = 0 }: CityProps): React.ReactElement {
+export default function City({ entities, edges, selected, onSelect, filterKey, initialGroupMode, observations, flowEvidence, telemetryLive = false, baseline = 0 }: CityProps): React.ReactElement {
   const autoMode = useMemo(() => defaultGroupMode(entities), [entities]);
   const [manualMode, setManualMode] = useState<GroupMode | null>(initialGroupMode ?? null);
   const groupMode: GroupMode = manualMode ?? autoMode;
@@ -287,8 +287,8 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
   if (!memoryRef.current) memoryRef.current = new LayoutMemory();
 
   const layout: CityLayoutResult = useMemo(
-    () => computeCityLayout(entities, edges, selected, groupMode, memoryRef.current!, true),
-    [entities, edges, selected, groupMode],
+    () => computeCityLayout(entities, edges, selected, groupMode, memoryRef.current!, true, flowEvidence),
+    [entities, edges, selected, groupMode, flowEvidence],
   );
 
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -305,6 +305,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
   telemetryLiveRef.current = telemetryLive;
   const consumedObservations = useRef(observations);
   const trafficScope = useRef('');
+  const trafficPositions = useRef('');
   selectedRef.current = selected;
   const reducedMotionRef = useRef(reducedMotion);
   reducedMotionRef.current = reducedMotion || paused;
@@ -835,7 +836,11 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
 
     const ro = new ResizeObserver(resize);
     ro.observe(host);
-    document.addEventListener('visibilitychange', engine.requestFrame);
+    const onVisibilityChange = () => {
+      if (document.hidden) engine.trips.clear();
+      engine.requestFrame();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
     engineRef.current = engine;
     resize();
 
@@ -844,7 +849,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
       engineRef.current = null;
       if (rafId) window.cancelAnimationFrame(rafId);
       ro.disconnect();
-      document.removeEventListener('visibilitychange', engine.requestFrame);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       controls.dispose();
@@ -1290,7 +1295,14 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
     const changed = consumedObservations.current !== observations;
     consumedObservations.current = observations;
     if (!engine) return;
-    const scope = JSON.stringify([baseline, groupMode, filterKey, layout.buildings.map((b) => [b.uid, b.islandKey, b.x, b.z])]);
+    const positions = JSON.stringify(layout.buildings.map((b) => [b.uid, b.islandKey, b.x, b.z]));
+    if (positions !== trafficPositions.current) {
+      trafficPositions.current = positions;
+      engine.trips.clear();
+    }
+    // Geometry can legitimately change in the same batch as a brand-new
+    // observation. Only a change of view or baseline invalidates that batch.
+    const scope = JSON.stringify([baseline, groupMode, filterKey]);
     if (scope !== trafficScope.current || !telemetryLive || reducedMotion || paused || document.hidden) {
       trafficScope.current = scope;
       engine.trips.clear();
@@ -1317,7 +1329,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
 
   const disclosureParts: string[] = [];
   if (layout.modelsCapped) {
-    disclosureParts.push(`showing ${MAX_VISIBLE_MODELS} of ${layout.totalEligibleModels} buildings`);
+    disclosureParts.push(`showing ${layout.buildings.length} of ${layout.totalEligibleModels} buildings`);
   }
   if (layout.linesCapped) {
     disclosureParts.push(`showing ${MAX_VISIBLE_LINES} of ${layout.totalEligibleLines} links`);

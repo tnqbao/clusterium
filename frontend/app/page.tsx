@@ -372,7 +372,8 @@ export default function HomePage() {
     }
   }, [recentKey, observations, status, entityByUid, filteredUids]);
   const recentVisible = recent.filter(({aggregate}) =>
-    entityByUid.has(aggregate.from) && entityByUid.has(aggregate.to));
+    entityByUid.has(aggregate.from) && entityByUid.has(aggregate.to)
+      && (!filteredUids || (filteredUids.has(aggregate.from) && filteredUids.has(aggregate.to))));
 
   const selectedEntity = selectedUid ? (entityByUid.get(selectedUid) ?? null) : null;
   const related = useMemo(() => ({
@@ -434,7 +435,7 @@ export default function HomePage() {
       <main className="workspace">
         {tab === "topology" && (
           <section className="map" aria-label="Cluster topology map">
-            <City key={namespaceView} initialGroupMode={namespaceView ? "namespace" : undefined} observations={observations} telemetryLive={status === "live"} baseline={baseline} entities={filteredEntities} edges={filteredEdges} selected={selectedUid} onSelect={setSelectedUid} filterKey={JSON.stringify([activeNamespace, query])} />
+            <City key={namespaceView} initialGroupMode={namespaceView ? "namespace" : undefined} observations={observations} flowEvidence={podFlows} telemetryLive={status === "live"} baseline={baseline} entities={filteredEntities} edges={filteredEdges} selected={selectedUid} onSelect={setSelectedUid} filterKey={JSON.stringify([activeNamespace, query])} />
           </section>
         )}
 
