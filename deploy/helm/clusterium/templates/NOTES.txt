@@ -1,0 +1,15 @@
+Clusterium has been installed.
+
+Core Service:
+  {{ include "clusterium.core.fullname" . }}.{{ .Release.Namespace }}.svc.cluster.local
+  HTTP port: {{ .Values.core.service.httpPort }} (/healthz, /readyz, /metrics)
+{{- if and .Values.agent.enabled .Values.core.grpcAddr }}
+  gRPC port: {{ .Values.core.service.grpcPort }}
+{{- end }}
+
+Mode:
+{{- if .Values.agent.enabled }}
+  Core + Linux eBPF Agent DaemonSet
+{{- else }}
+  Discovery-only (agent.enabled=false)
+{{- end }}

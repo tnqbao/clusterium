@@ -1,0 +1,83 @@
+nameOverride: ""
+fullnameOverride: ""
+
+imagePullSecrets: []
+
+core:
+  replicaCount: 1
+  image:
+    repository: clusterium-core
+    tag: dev
+    pullPolicy: IfNotPresent
+  serviceAccount:
+    create: true
+    name: ""
+    annotations: {}
+  service:
+    type: ClusterIP
+    httpPort: 8080
+    grpcPort: 9090
+    annotations: {}
+  httpAddr: ":8080"
+  grpcAddr: ":9090"
+  watchNamespace: ""
+  flowTTL: "5m"
+  batchInterval: "500ms"
+  maxEntities: 50000
+  maxFlows: 150000
+  replaySize: 8192
+  assetOverrides: {}
+  pprofAddr: ""
+  podAnnotations: {}
+  podLabels: {}
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+agent:
+  enabled: true
+  image:
+    repository: clusterium-agent
+    tag: dev
+    pullPolicy: IfNotPresent
+  serviceAccount:
+    create: true
+    name: ""
+    annotations: {}
+  httpAddr: ":8081"
+  cgroupRoot: "/sys/fs/cgroup"
+  sampleEvery: 1
+  batchInterval: "500ms"
+  maxKeys: 4096
+  pprofAddr: ""
+  tokenExpirationSeconds: 3600
+  podAnnotations: {}
+  podLabels: {}
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+  nodeSelector:
+    kubernetes.io/os: linux
+  tolerations: []
+  affinity: {}
+
+tls:
+  validityDays: 365
+
+rbac:
+  create: true
+  gatewayAPI:
+    enabled: false
+  rollouts:
+    enabled: false

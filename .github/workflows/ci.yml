@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - master
+      - develop
+  pull_request:
+    branches:
+      - master
+      - develop
+
+permissions:
+  contents: read
+
+env:
+  NEXT_TELEMETRY_DISABLED: "1"
+
+jobs:
+  verify:
+    name: Format, Vet, Build, Race, Images, and Helm
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+          cache: true
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Check Go formatting
+        run: make fmt
+
+      - name: Run go vet
+        run: make vet
+
+      - name: Build static binaries
+        run: make build
+
+      - name: Run unit tests with race detector
+        run: make race
+
+      - name: Build OCI runtime image layouts
+        run: make images
+
+      - name: Verify embedded webui Go packages
+        run: |
+          go -C backend vet -tags webui ./internal/webui ./internal/httpapi ./cmd/clusterium-core
+          go -C backend test -race -tags webui ./internal/webui ./internal/httpapi ./cmd/clusterium-core
+
+      - name: Lint and template Helm chart
+        run: make helm
+
+  frontend:
+    name: Frontend typecheck and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts --no-audit
+      - name: Check TypeScript
+        run: npm run typecheck
+      - name: Run frontend tests
+        run: npm test
