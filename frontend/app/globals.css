@@ -955,6 +955,15 @@ select:focus-visible {
 .ops-embedded .toolbar .search-input { flex: 2 1 140px; min-width: 0; }
 .ops-embedded .workspace { flex-direction: row; overflow: hidden; }
 .ops-embedded .map { flex: 1 1 auto; height: auto; min-height: 0; }
+/* The parent supplies the outer viewport inset. Only scrolling lists, not
+   the WebGL canvas, need room to reveal their last row or pager. */
+.ops-embedded .list-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: calc(20px + var(--terminal-inset, 0px));
+  scroll-padding-bottom: var(--terminal-inset, 0px);
+}
 
 .map-json-button { white-space: nowrap; cursor: pointer; }
 .map-json-notice { font-size: .8rem; }

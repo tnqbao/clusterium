@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="/ops/style.css">
   <script src="/ops/app.js" defer></script>
 </head>
-<body>
+<body class="console-workspace">
   <header class="topbar">
     <a class="brand" href="/" aria-label="Clusterium home">
       <img src="/clusterium-icon.png" width="32" height="32" alt="">
@@ -151,7 +151,7 @@
       </div>
     </aside>
   </main>
-  <footer class="bottom-dock">
+  <footer class="bottom-dock" id="terminal-dock" data-mode="closed">
     <div class="dock-bar">
       <button class="dock-tab" id="toggle" type="button" aria-controls="dock" aria-expanded="false"><b aria-hidden="true">&gt;_</b> <span>Terminal</span> <svg class="terminal-chevron" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m4 10 4-4 4 4"/></svg></button>
       <span id="log-dock-slot"></span>
@@ -165,23 +165,26 @@
         <button id="close-terminal" type="button" data-label="Close terminal" aria-label="Close terminal" title="Esc">×</button>
       </div>
     </div>
-    <section id="dock" hidden aria-label="Read-only terminal" data-label="Read-only terminal">
-      <div id="output" role="log" aria-live="polite" tabindex="0" aria-label="Command output" data-label="Command output"></div>
-      <form id="query-form" autocomplete="off">
-        <span id="prompt" aria-hidden="true"></span>
-        <div class="terminal-input">
-          <div id="query-mirror" aria-hidden="true"><span id="query-prefix"></span><span id="query-ghost"></span></div>
-          <input type="text" id="query" aria-label="Terminal command" data-label="Terminal command" aria-autocomplete="inline" aria-describedby="terminal-help" maxlength="384" autocorrect="off" spellcheck="false" autocapitalize="off" enterkeyhint="go">
-        </div>
-        <span id="terminal-help" class="sr-only" data-copy="Tab completes kubectl. Enter runs. Up and Down browse history. Control+C cancels. Control+L clears. Type help for more.">Tab completes kubectl. Enter runs. Up and Down browse history. Control+C cancels. Control+L clears. Type help for more.</span>
-        <span id="query-completion" class="sr-only" role="status"></span>
-      </form>
-      <form id="admin-auth" autocomplete="off" hidden>
-        <label for="admin-key" data-copy="Security key:">Security key:</label>
-        <input type="password" id="admin-key" maxlength="66" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" enterkeyhint="go" aria-describedby="admin-auth-help">
-        <span id="admin-auth-help" class="sr-only" data-copy="Enter submits. Escape cancels.">Enter submits. Escape cancels.</span>
-      </form>
-    </section>
+    <div id="terminal-inset" aria-hidden="true"></div>
+    <div id="terminal-tray">
+      <section id="dock" inert aria-hidden="true" aria-label="Read-only terminal" data-label="Read-only terminal">
+        <div id="output" role="log" aria-live="polite" tabindex="0" aria-label="Command output" data-label="Command output"></div>
+        <form id="query-form" autocomplete="off">
+          <span id="prompt" aria-hidden="true"></span>
+          <div class="terminal-input">
+            <div id="query-mirror" aria-hidden="true"><span id="query-prefix"></span><span id="query-ghost"></span></div>
+            <input type="text" id="query" aria-label="Terminal command" data-label="Terminal command" aria-autocomplete="inline" aria-describedby="terminal-help" maxlength="384" autocorrect="off" spellcheck="false" autocapitalize="off" enterkeyhint="go">
+          </div>
+          <span id="terminal-help" class="sr-only" data-copy="Tab completes kubectl. Enter runs. Up and Down browse history. Control+C cancels. Control+L clears. Type help for more.">Tab completes kubectl. Enter runs. Up and Down browse history. Control+C cancels. Control+L clears. Type help for more.</span>
+          <span id="query-completion" class="sr-only" role="status"></span>
+        </form>
+        <form id="admin-auth" autocomplete="off" hidden>
+          <label for="admin-key" data-copy="Security key:">Security key:</label>
+          <input type="password" id="admin-key" maxlength="66" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" enterkeyhint="go" aria-describedby="admin-auth-help">
+          <span id="admin-auth-help" class="sr-only" data-copy="Enter submits. Escape cancels.">Enter submits. Escape cancels.</span>
+        </form>
+      </section>
+    </div>
   </footer>
 </body>
 </html>

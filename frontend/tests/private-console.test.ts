@@ -23,13 +23,18 @@ class Element {
   dataset = {};
   lastElementChild = { textContent: "" };
   hidden = true;
+  inert = false;
+  offsetHeight = 0;
   open = false;
+  attrs = new Map<string, string>();
+  classList = { toggle() {} };
   focus() {}
+  contains(other: Element | null): boolean { return other === this || this.children.some(child => child.contains(other)); }
   showModal() { this.open = true; }
   close() { this.open = false; }
   onclick?: () => void;
   onsubmit?: (event: { preventDefault(): void }) => Promise<void>;
-  setAttribute() {}
+  setAttribute(name: string, value: string) { this.attrs.set(name, value); }
   addEventListener() {}
   querySelectorAll() { return []; }
   querySelector() { return new Element(); }
@@ -47,20 +52,38 @@ type FixtureResponse = {status: number; data?: unknown};
 async function workspace(search: string, options: {admin?: boolean; reply?: (call: FixtureCall) => FixtureResponse | undefined} = {}) {
   const script = await readFile(new URL("../private-console/app.js", import.meta.url), "utf8");
   const elements = new Map<string, Element>();
+  let focused: Element;
+  function focusable() {
+    const element = new Element();
+    element.focus = () => { focused = element; };
+    return element;
+  }
   function get(id: string) {
-    if (!elements.has(id)) elements.set(id, new Element());
+    if (!elements.has(id)) elements.set(id, focusable());
     return elements.get(id)!;
   }
+  focused = get("query");
+  get("dock").append(get("query"), get("admin-key"), get("output"));
+  get("dock").inert = true;
+  get("terminal-dock").dataset = {mode: "closed"};
+  const viewport = {
+    matches: false,
+    change: () => {},
+    addEventListener(type: string, fn: () => void) { if (type === "change") this.change = fn; },
+  };
   const requests: string[] = [];
   const calls: FixtureCall[] = [];
   const navigations: string[] = [];
   let pageSelection = "";
   let holdInventory: ((signal: AbortSignal) => Promise<void>) | undefined;
   const publicQueries: number[] = [];
+  const dockMessages: {mode: string; inset: number}[] = [];
+  let syncInset = () => {};
   let onMessage: (event: object) => void;
   const mapWindow = {
-    postMessage(data: {type: string; id: number}) {
+    postMessage(data: {type: string; id: number; mode: string; inset: number}) {
       if (data.type === "clusterium:public-pods") publicQueries.push(data.id);
+      if (data.type === "clusterium:terminal-dock") dockMessages.push({mode: data.mode, inset: data.inset});
     },
   };
   Object.assign(get("map"), {contentWindow: mapWindow});
@@ -73,14 +96,19 @@ async function workspace(search: string, options: {admin?: boolean; reply?: (cal
       assign(url: string) { navigations.push(url); },
       replace(url: string) { navigations.push(url); },
     },
-    window: { getSelection: () => pageSelection,
+    window: { getSelection: () => pageSelection, matchMedia: () => viewport,
+      ResizeObserver: class {
+        constructor(fn: () => void) { syncInset = fn; }
+        observe() {}
+      },
       addEventListener(type: string, handler: (event: object) => void) {
         if (type === "message") onMessage = handler;
       },
     },
     document: {
-      activeElement: get("query"), documentElement: {}, getElementById: get, querySelectorAll: () => [], addEventListener() {},
-      createElement: () => new Element(), createTextNode: () => new Element(),
+      get activeElement() { return focused; }, documentElement: {},
+      getElementById: get, querySelector: get, querySelectorAll: () => [], addEventListener() {},
+      createElement: focusable, createTextNode: () => new Element(),
     },
     fetch: async (url: string, {signal, method, body, headers}: FixtureCall & {signal: AbortSignal}) => {
       requests.push(url);
@@ -98,7 +126,10 @@ async function workspace(search: string, options: {admin?: boolean; reply?: (cal
   });
   await new Promise<void>(resolve => setImmediate(resolve));
   return {
-    get, requests, calls, navigations, publicQueries,
+    get, requests, calls, navigations, publicQueries, dockMessages,
+    focused: () => focused,
+    resizeInset(height: number) { get("terminal-inset").offsetHeight = height; syncInset(); },
+    setMobile(matches: boolean) { viewport.matches = matches; viewport.change(); },
     selectPage(text: string) { pageSelection = text; },
     resolvePublic(id: number, name: string) {
       onMessage({origin: "https://console.example.org", source: mapWindow, data: {
@@ -149,6 +180,69 @@ test("a shared workspace does not request Viewer data or create log controls", a
   assert.match(await work.submit("kubectl logs api-0"), /not available in the shared view/);
   assert.equal(work.get("log-dock-slot").children.length, 0);
   assert.deepEqual(work.requests, []);
+});
+
+test("dock retargets rapidly, restores expanded mode and retains the transcript and draft", async () => {
+  const work = await workspace("");
+  const mode = () => (work.get("terminal-dock").dataset as {mode: string}).mode;
+  const toggle = work.get("toggle");
+  const dock = work.get("dock");
+  const query = work.get("query");
+  assert.equal(mode(), "closed");
+  assert.equal(dock.inert, true);
+  toggle.onclick!();
+  assert.equal(mode(), "compact");
+  assert.equal(toggle.attrs.get("aria-expanded"), "true");
+  assert.equal(work.focused(), query);
+  assert.equal(dock.inert, false);
+  await work.submit("whoami");
+  work.type("kubectl get po");
+  work.get("terminal-expand").onclick!();
+  assert.equal(mode(), "expanded");
+  assert.equal(work.get("terminal-expand").attrs.get("aria-pressed"), "true");
+  assert.equal(work.key("Escape"), true);
+  assert.equal(mode(), "closed");
+  assert.equal(toggle.attrs.get("aria-expanded"), "false");
+  assert.equal(dock.attrs.get("aria-hidden"), "true");
+  assert.equal(dock.inert, true);
+  assert.equal(work.focused(), toggle);
+  toggle.onclick!();
+  toggle.onclick!();
+  toggle.onclick!();
+  assert.equal(mode(), "expanded");
+  assert.equal(work.focused(), query);
+  assert.equal(dock.attrs.get("aria-hidden"), "false");
+  assert.equal(query.value, "kubectl get po");
+  assert.match(work.get("output").content(), /guest/);
+  assert.deepEqual(work.dockMessages.map(message => message.mode), ["compact", "expanded", "closed", "expanded", "closed", "expanded"]);
+  work.resizeInset(320);
+  work.resizeInset(320);
+  assert.equal(work.dockMessages.length, 7);
+  assert.deepEqual(work.dockMessages.at(-1), {mode: "expanded", inset: 320});
+});
+
+test("closing the tray clears masked credentials and mobile logs do not steal focus", async () => {
+  const work = await workspace("?mode=private");
+  const toggle = work.get("toggle");
+  const sideButton = work.get("log-dock-slot").children[0];
+  toggle.onclick!();
+  await work.submit("clusterium login");
+  const key = work.get("admin-key");
+  assert.equal(work.focused(), key);
+  key.value = "masked fixture";
+  const mode = work.get("terminal-dock").dataset as {mode: string};
+  work.setMobile(true);
+  sideButton.focus();
+  sideButton.onclick!();
+  assert.equal(mode.mode, "closed");
+  assert.equal(work.get("side").hidden, false);
+  assert.equal(work.focused(), sideButton);
+  assert.equal(key.value, "");
+  assert.equal(work.get("admin-auth").hidden, true);
+  toggle.onclick!();
+  assert.equal(mode.mode, "compact");
+  assert.equal(work.get("side").hidden, true);
+  assert.equal(work.focused(), work.get("query"));
 });
 
 test("Tab accepts only an active kubectl completion and never submits it", async () => {
