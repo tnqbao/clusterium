@@ -59,6 +59,9 @@ func run(ctx context.Context) error {
 			return errors.New("invalid browser console origin")
 		}
 		web = &browserGate{}
+		if err := web.admin.load(adminHashPath); err != nil {
+			return err
+		}
 		if err := web.view.load(viewHashPath); err != nil {
 			return err
 		}
@@ -132,6 +135,7 @@ func run(ctx context.Context) error {
 		w.WriteHeader(204)
 	})
 	if web != nil {
+		mux.HandleFunc("/admin-key", web.admin.localHandler(adminHashPath))
 		mux.HandleFunc("POST /view-invite", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
 			link, err := web.issue(ops.now())
