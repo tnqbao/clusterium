@@ -121,9 +121,11 @@ test("a pending Pod without a node never gets a trip", () => {
   const scene = new Group();
   const traffic = new ObservedTrips(scene, () => ({ state: "ready", root: new Group() }));
   for (const mode of ["node", "namespace"] as const) {
-    const map = computeResourceMap([
-      entity("app", "Pod", "a"), { ...entity("queue", "Pod"), phase: "Pending" },
-    ], null, mode, new LayoutMemory());
+    const pods = [entity("app", "Pod", "a"), { ...entity("queue", "Pod"), phase: "Pending" }];
+    assert.equal(computeResourceMap(pods, null, mode, new LayoutMemory()).buildingByUid.has("queue"), false);
+    // Exercise traffic's independent guard even with a raw layout that
+    // includes an unassigned Pod in a virtual group.
+    const map = computeCityLayout(pods, [], null, mode, new LayoutMemory());
     assert.equal(map.buildings.length, 2);
     traffic.enqueue(map, [data("app", "queue"), data("queue", "app")], 1);
     assert.equal(traffic.tick(50), false);
