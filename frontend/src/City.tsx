@@ -10,6 +10,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Entity, FlowActivity } from './live';
+import { FOUNDATION, PodDismantling } from './pod-dismantling';
 import { ObservedTrips } from './ObservedTrips';
 import { CONSTRUCTION_DURATION_MS, constructionHeight, MAX_CONCURRENT_CONSTRUCTIONS, movingPart } from './city-motion';
 import {
@@ -39,6 +40,8 @@ export interface CityProps {
   systemPods?: readonly Entity[];
   observations?: readonly FlowActivity[];
   podStarts?: readonly string[];
+  podEnds?: readonly string[];
+  displayScope?: object;
   telemetryLive?: boolean;
   showTraffic?: boolean;
   language?: MapLanguage;
@@ -274,6 +277,7 @@ interface MountedBuilding {
   beacon?: THREE.Mesh;
   componentModels?: Map<string, THREE.Group>;
   modelLift?: number;
+  retiring?: boolean;
   construction?: { started: number; rig: THREE.Group; arm: THREE.Group };
 }
 
@@ -293,6 +297,7 @@ interface SceneEngine {
   buildings: Map<string, MountedBuilding>;
   getTemplate: (assetId: string) => Template;
   trips: ObservedTrips;
+  dismantling: PodDismantling;
   sharedGeos: Set<THREE.BufferGeometry>;
   sharedMats: Set<THREE.Material>;
   assetPaint: Map<string, THREE.MeshStandardMaterial>;
@@ -339,7 +344,7 @@ const componentAssets: Readonly<Record<string, string>> = {
   'kube-apiserver': 'kube-apiserver', etcd: 'etcd-vault',
 };
 
-export default function City({ entities, selected, onSelect, filterKey, preferredMode, resourceKind = "pod", systemPods = EMPTY_SYSTEM_PODS, observations, podStarts, telemetryLive = false, showTraffic = true, language = "en", baseline = 0, assetStyle = "detailed" }: CityProps): React.ReactElement {
+export default function City({ entities, selected, onSelect, filterKey, preferredMode, resourceKind = "pod", systemPods = EMPTY_SYSTEM_PODS, observations, podStarts, podEnds, displayScope, telemetryLive = false, showTraffic = true, language = "en", baseline = 0, assetStyle = "detailed" }: CityProps): React.ReactElement {
   const t = (label: string) => mapText(language, label);
   const groupMode = groupModeForResource(resourceKind, preferredMode);
 
@@ -381,6 +386,8 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
   const trafficScope = useRef('');
   const constructionScope = useRef('');
   const consumedStarts = useRef(podStarts);
+  const consumedEnds = useRef(podEnds);
+  const displayScopeRef = useRef(displayScope);
   const trafficPositions = useRef('');
   selectedRef.current = selected;
   const reducedMotionRef = useRef(reducedMotion);
@@ -665,6 +672,7 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
 
     const compactMaterial = makeStdMat(0xffffff);
     compactMaterial.vertexColors = true;
+    const constructionMat = makeStdMat(0xf6ad28);
     const engine: SceneEngine = {
       renderer,
       scene,
@@ -696,7 +704,9 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
       ringSelectedMat,
       padSelectedMat,
       padTerminatingMat,
-      constructionMat: makeStdMat(0xf6ad28),
+      constructionMat,
+      dismantling: new PodDismantling(scene, unitBox, constructionMat,
+        root => disposeObjectTree(root, sharedGeos, sharedMats)),
       islandSignature: '',
       hasUnscheduled: false,
       bounds: { west: -40, east: 40, north: -35, south: 35 },
@@ -870,6 +880,11 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
         }
       }
 
+      const dismantling = engine.dismantling.tick(now);
+      const activeDismantles = String(engine.dismantling.size);
+      if (renderer.domElement.dataset.activeDismantles !== activeDismantles) {
+        renderer.domElement.dataset.activeDismantles = activeDismantles;
+      }
       const canShowTraffic = showTrafficRef.current && telemetryLiveRef.current && !document.hidden && !reducedMotionRef.current;
       const trafficMoving = canShowTraffic ? engine.trips.tick(now) : (engine.trips.clear(), false);
       const activeTraffic = String(engine.trips.activeCount);
@@ -895,7 +910,7 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
       projectOverlayLabels();
       engine.needsRender = false;
 
-      if ((dampingMoved || pulsing || trafficMoving || constructing) && !rafId && !engine.disposed) {
+      if ((dampingMoved || pulsing || trafficMoving || constructing || dismantling) && !rafId && !engine.disposed) {
         rafId = window.requestAnimationFrame(tick);
       }
     };
@@ -938,7 +953,13 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
     const ro = new ResizeObserver(resize);
     ro.observe(host);
     const onVisibilityChange = () => {
-      if (document.hidden) engine.trips.clear();
+      if (document.hidden) {
+        engine.trips.clear();
+        // Finish in place: clearing would restore full height for one frame
+        // on return, then jump to the foundation on the next live update.
+        engine.dismantling.tick(Number.POSITIVE_INFINITY);
+        renderer.domElement.dataset.activeDismantles = '0';
+      }
       engine.requestFrame();
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
@@ -955,6 +976,7 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       controls.dispose();
       engine.trips.dispose();
+      engine.dismantling.dispose();
 
       disposeObjectTree(islandsGroup, sharedGeos, sharedMats);
       disposeObjectTree(propsGroup, sharedGeos, sharedMats);
@@ -993,17 +1015,22 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
     const engine = engineRef.current;
     if (!engine || engine.disposed) return;
 
-    const key = JSON.stringify([baseline, groupMode, filterKey]);
-    const sameScope = key === constructionScope.current;
+    const key = JSON.stringify([baseline, groupMode, filterKey, assetStyle]);
+    const sameScope = key === constructionScope.current && displayScopeRef.current === displayScope;
+    displayScopeRef.current = displayScope;
     const freshStarts = consumedStarts.current !== podStarts;
     constructionScope.current = key;
     consumedStarts.current = podStarts;
     const allowConstruction = sameScope && telemetryLive && !reducedMotion && !paused && !document.hidden;
     const starts = new Set(allowConstruction && freshStarts ? podStarts : []);
+    const ends = new Set(allowConstruction && consumedEnds.current !== podEnds ? podEnds : []);
+    consumedEnds.current = podEnds;
+    if (!allowConstruction) engine.dismantling.clear();
+    else engine.dismantling.reconcile(layout);
     let constructions = 0;
     for (const building of engine.buildings.values()) {
       if (!building.construction) continue;
-      if (allowConstruction) { constructions++; continue; }
+      if (allowConstruction && !ends.has(building.uid) && layout.buildingByUid.has(building.uid)) { constructions++; continue; }
       building.root.remove(building.construction.rig);
       building.construction = undefined;
       if (building.instance) {
@@ -1215,13 +1242,28 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
     }
 
     // 2. Reconcile buildings by real entity UID without reloading unchanged models.
-    const activeUids = new Set(layout.buildings.map((b) => b.uid));
-    for (const [uid, mounted] of [...engine.buildings.entries()]) {
-      if (!activeUids.has(uid)) {
-        engine.buildingsGroup.remove(mounted.root);
-        disposeObjectTree(mounted.root, engine.sharedGeos, engine.sharedMats);
-        engine.buildings.delete(uid);
+    // Start only on a live transition from a previously visible, placed Pod.
+    // Visual churn (cap, re-ranking, search) is never a removal signal.
+    for (const [uid, mounted] of engine.buildings) {
+      const next = layout.buildingByUid.get(uid);
+      const endsHere = ends.has(uid) && mounted.placement.kindNorm === 'pod' &&
+        (!next || (next.entity.terminating && next.assetId === mounted.assetId));
+      if (mounted.retiring && (!allowConstruction || (next && (!next.entity.terminating || next.assetId !== mounted.assetId)))) {
+        engine.dismantling.cancel(uid);
+        mounted.retiring = false;
       }
+      if (endsHere && !mounted.placement.entity.terminating && mounted.instance && !mounted.retiring) {
+        mounted.retiring = engine.dismantling.start(uid, mounted.placement.islandKey, mounted.root,
+          mounted.instance, mounted.modelLift ?? 0, mounted.height, constructions, performance.now());
+      }
+      if (next) continue;
+      engine.buildingsGroup.remove(mounted.root);
+      engine.buildings.delete(uid);
+      mounted.ring.visible = false;
+      mounted.pad.visible = false;
+      if (endsHere && engine.dismantling.detach(uid, layout)) continue;
+      engine.dismantling.cancel(uid);
+      disposeObjectTree(mounted.root, engine.sharedGeos, engine.sharedMats);
     }
 
     let failedAsset: string | null = null;
@@ -1333,8 +1375,13 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
         mounted.modelLift = -template.bounds.min.y * scale;
         mounted.instance.position.set(-sign * center.x * scale, mounted.modelLift, -sign * center.z * scale + (hints.length ? sign * 1.0 : 0));
         mounted.height = size.y * scale;
+        if (mounted.retiring) {
+          // The next tick animates a live job, or leaves its foundation visible.
+          mounted.instance.scale.y = scale * FOUNDATION;
+          mounted.instance.position.y = mounted.modelLift * FOUNDATION;
+        }
       }
-      if (b.kindNorm === 'pod' && starts.has(b.uid) && !mounted.construction && constructions < MAX_CONCURRENT_CONSTRUCTIONS) {
+      if (b.kindNorm === 'pod' && starts.has(b.uid) && !mounted.construction && constructions + engine.dismantling.size < MAX_CONCURRENT_CONSTRUCTIONS) {
         const rig = new THREE.Group();
         const arm = new THREE.Group();
         rig.position.set(3.0, 0, -1.9);
@@ -1411,7 +1458,7 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
     }
 
     engine.requestFrame();
-  }, [layout, selected, groupMode, filterKey, assetRevision, baseline, podStarts, telemetryLive, reducedMotion, paused, systemPods, assetStyle]);
+  }, [layout, selected, groupMode, filterKey, assetRevision, baseline, podStarts, podEnds, displayScope, telemetryLive, reducedMotion, paused, systemPods, assetStyle]);
 
   useEffect(() => {
     const engine = engineRef.current;

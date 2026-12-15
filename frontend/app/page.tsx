@@ -284,7 +284,7 @@ function EntityInspector({
 export default function HomePage() {
   const live = useCluster(undefined, !publicPath);
   const gallery = useCatalogPreview();
-  const { snapshot, status, error, observations, podStarts, baseline } = publicPath ? gallery : live;
+  const { snapshot, status, error, observations, podStarts, podEnds, baseline } = publicPath ? gallery : live;
   const publicSnapshot = useRef(snapshot);
   publicSnapshot.current = snapshot;
   const [embedded, setEmbedded] = useState(false);
@@ -610,7 +610,7 @@ export default function HomePage() {
       <main className="workspace">
         {tab === "topology" && (
           <section className="map" aria-label={t("Cluster topology map")}>
-            <City language={language} showTraffic={showTraffic} assetStyle={assetStyle} preferredMode={groupMode} observations={observations} podStarts={podStarts} telemetryLive={status === "live"} baseline={baseline} entities={mapEntities} resourceKind={resourceKind} systemPods={systemPods} selected={selectedUid} onSelect={(uid) => {
+            <City language={language} showTraffic={showTraffic} assetStyle={assetStyle} preferredMode={groupMode} observations={observations} podStarts={podStarts} podEnds={podEnds} displayScope={displayConfig} telemetryLive={status === "live"} baseline={baseline} entities={mapEntities} resourceKind={resourceKind} systemPods={systemPods} selected={selectedUid} onSelect={(uid) => {
               setSelectedUid(uid);
               if (embedded && entityByUid.get(uid)?.kind === "Pod") {
                 window.parent.postMessage({ type: "clusterium:pod-selected", uid, namespace: entityByUid.get(uid)?.namespace ?? "" }, window.location.origin);
