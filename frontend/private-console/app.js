@@ -999,7 +999,16 @@ document.addEventListener("selectionchange", () => {
   if (document.activeElement === cmdInput) syncCompletion();
 });
 el("dock").onclick = event => {
-  if (event.target === el("dock") && !window.getSelection()?.toString()) cmdInput.focus();
+  if (!dockOpen() || event.button !== 0 || event.detail > 1 ||
+      event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
+      event.target.closest?.("a, button, input, select, textarea, label, [contenteditable], [role='button']") ||
+      window.getSelection()?.toString()) return;
+  // A plain click in the transcript or prompt refocuses the active composer.
+  // Native text selection and the masked login input remain independent.
+  const input = el("admin-auth").hidden ? cmdInput : el("admin-key");
+  input.focus({preventScroll: true});
+  // Don't move old output away from the pointer between native double-clicks.
+  if (!el("output").contains(event.target)) scrollToPrompt();
 };
 el("dock").onkeydown = event => {
   if (event.isComposing || composing) return;
