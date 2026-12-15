@@ -354,6 +354,8 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
   const [reducedMotion, setReducedMotion] = useState(false);
   const [paused, setPaused] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
+  // Leave enough space for node names when the role text is wider.
+  const stackIslandRole = isMobile || language === 'vi';
 
   const memoryRef = useRef<LayoutMemory | null>(null);
   if (!memoryRef.current) memoryRef.current = new LayoutMemory();
@@ -1607,7 +1609,7 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
               visibility: 'hidden',
               willChange: 'transform',
               display: 'grid',
-              gridTemplateColumns: !isMobile && controlPlaneIslands.has(isl.key)
+              gridTemplateColumns: !stackIslandRole && controlPlaneIslands.has(isl.key)
                 ? 'auto minmax(0, 1fr) auto'
                 : 'minmax(0, 1fr) auto',
               alignItems: 'center',
@@ -1629,7 +1631,7 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
             }}
           >
             {controlPlaneIslands.has(isl.key) && (
-              <span className="island-badge-role" style={{ color: '#ffcf75', gridColumn: isMobile ? '1 / -1' : undefined }}>
+              <span className="island-badge-role" style={{ color: '#ffcf75', gridColumn: stackIslandRole ? '1 / -1' : undefined }}>
                 {t("Control plane")}
               </span>
             )}
