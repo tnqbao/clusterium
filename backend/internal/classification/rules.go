@@ -71,7 +71,7 @@ var k8sComponentRules = map[string]ruleTarget{
 	"kube-dns":                {assetID: "coredns-directory", category: CategoryDNS, rule: "kube-dns"},
 	"containerd":              {assetID: "container-runtime-workshop", category: CategoryContainerRuntime, rule: "containerd"},
 	"cri-o":                   {assetID: "container-runtime-workshop", category: CategoryContainerRuntime, rule: "cri-o"},
-	"metrics-server":          {assetID: "control-plane", category: CategoryControlPlane, rule: "metrics-server"},
+	"metrics-server":          {assetID: "monitoring-station", category: "Metrics", rule: "metrics-server"},
 }
 
 var imageRepoRules = map[string]ruleTarget{

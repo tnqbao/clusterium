@@ -3,8 +3,12 @@
 import { publicPath } from "../src/public-path";
 
 import dynamic from "next/dynamic";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Aggregate, Edge, Entity, FlowActivity } from "../src/live";
+import { readyBackendAssets } from "../src/service-display";
+import { MapDisplayEditor } from "../src/MapDisplayEditor";
+import { applyDisplayConfig, defaultDisplayConfig, displayConfigDraft, DISPLAY_CONFIG_KEY, MAX_DISPLAY_CONFIG_CHARS, parseDisplayConfig } from "../src/map-display-config";
+import { ASSET_STYLE_KEY, type AssetStyle } from "../src/asset-style";
 import { NodeDirectory } from "../src/NodeDirectory";
 import { useCluster } from "../src/useCluster";
 import { useCatalogPreview } from "../src/useCatalogPreview";
@@ -291,6 +295,31 @@ export default function HomePage() {
   const [groupMode, setGroupMode] = useState<GroupMode>("node");
   const [search, setSearch] = useState("");
   const [selectedUid, setSelectedUid] = useState<string | null>(null);
+  const [displayConfig, setDisplayConfig] = useState(defaultDisplayConfig);
+  const [assetStyle, setAssetStyle] = useState<AssetStyle>("detailed");
+  const [hostSettings, setHostSettings] = useState(false);
+  const mapSettingsRef = useRef({ config: displayConfig, style: assetStyle, inventory: [] as readonly Entity[] });
+  mapSettingsRef.current.config = displayConfig;
+  mapSettingsRef.current.style = assetStyle;
+  const commitMapConfig = useCallback((next: ReturnType<typeof defaultDisplayConfig>) => {
+    mapSettingsRef.current.config = next;
+    setDisplayConfig(next);
+    try { localStorage.setItem(DISPLAY_CONFIG_KEY, JSON.stringify(next)); }
+    catch { return false; }
+    return true;
+  }, []);
+  const commitAssetStyle = useCallback((next: AssetStyle) => {
+    mapSettingsRef.current.style = next;
+    setAssetStyle(next);
+    try { localStorage.setItem(ASSET_STYLE_KEY, next); } catch { /* session-only preference */ }
+  }, []);
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem(DISPLAY_CONFIG_KEY);
+      if (stored) setDisplayConfig(parseDisplayConfig(stored));
+      if (localStorage.getItem(ASSET_STYLE_KEY) === "simple") setAssetStyle("simple");
+    } catch { /* Invalid or unavailable preferences never block the map. */ }
+  }, []);
   const [entityPage, setEntityPage] = useState(0);
   const [flowPage, setFlowPage] = useState(0);
   const [agentPage, setAgentPage] = useState(0);
@@ -350,9 +379,32 @@ export default function HomePage() {
         window.parent.postMessage({ type:"clusterium:public-pods-result", id, ready: !!current, items, truncated }, window.location.origin);
         return;
       }
+      if (event.data?.type === "clusterium:map-settings") {
+        const { id, action, style, text } = event.data;
+        if (!Number.isSafeInteger(id) || id < 0) return;
+        const respond = (payload: Record<string, unknown>) =>
+          window.parent.postMessage({ type: "clusterium:map-settings-result", id, ...payload }, window.location.origin);
+        if (action === "style" && (style === "simple" || style === "detailed")) {
+          commitAssetStyle(style);
+          const current = mapSettingsRef.current;
+          respond({ style, text: displayConfigDraft(current.config, current.inventory, style) });
+          return;
+        }
+        let saved = true;
+        if (action === "apply") {
+          if (typeof text !== "string" || text.length > MAX_DISPLAY_CONFIG_CHARS) return respond({ error: "Configuration is too large" });
+          try { saved = commitMapConfig(parseDisplayConfig(text)); }
+          catch (err) { return respond({ error: err instanceof Error ? err.message : "Invalid display JSON." }); }
+        } else if (action !== "read" && action !== "defaults") return;
+        const current = mapSettingsRef.current;
+        const config = action === "defaults" ? defaultDisplayConfig() : current.config;
+        respond({ style: current.style, text: displayConfigDraft(config, current.inventory, current.style), saved });
+        return;
+      }
       if (event.data?.type === "clusterium:display") {
         if (event.data.language === "vi" || event.data.language === "en") setLanguage(event.data.language);
         if (typeof event.data.showTraffic === "boolean") setShowTraffic(event.data.showTraffic);
+        if (event.data.mapSettings === true) setHostSettings(true);
         return;
       }
       if (event.data?.type !== "clusterium:namespace" || typeof event.data.namespace !== "string" || (event.data.namespace !== "" && !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(event.data.namespace))) return;
@@ -400,7 +452,18 @@ export default function HomePage() {
     () => (resourceKind === "node" ? cityEntities : filteredEntities).filter((entity) => normalizeKind(entity) === resourceKind),
     [resourceKind, cityEntities, filteredEntities],
   );
-  const mapEntities = resourceKind === "pod" || resourceKind === "node" ? cityEntities : filteredEntities;
+  const backendAssets = useMemo(() => resourceKind === "service" ? readyBackendAssets(entities, edges) : new Map(), [resourceKind, entities, edges]);
+  const mapInventory = useMemo(() => {
+    if (resourceKind === "pod" || resourceKind === "node") return cityEntities;
+    if (!backendAssets.size) return filteredEntities;
+    return filteredEntities.map((entity) => {
+      const asset = backendAssets.get(entity.uid);
+      return asset ? { ...entity, asset } : entity;
+    });
+  }, [resourceKind, cityEntities, backendAssets, filteredEntities]);
+  const mapEntities = useMemo(() => applyDisplayConfig(mapInventory, displayConfig), [mapInventory, displayConfig]);
+  const settingsInventory = useMemo(() => mapInventory.filter((entity) => normalizeKind(entity) === resourceKind), [mapInventory, resourceKind]);
+  mapSettingsRef.current.inventory = settingsInventory;
   const resourceHasMap = (kind: string) => PRIMARY_RESOURCE_KINDS.some(([known]) => known === kind)
     || entities.some((entity) => normalizeKind(entity) === kind && isRenderableEntity(entity, null));
   const selectResource = (kind: string) => {
@@ -468,6 +531,7 @@ export default function HomePage() {
       && (!filteredUids || (filteredUids.has(aggregate.from) && filteredUids.has(aggregate.to))));
 
   const selectedEntity = selectedUid ? (entityByUid.get(selectedUid) ?? null) : null;
+  const selectedDisplayAsset = selectedEntity ? backendAssets.get(selectedEntity.uid) : undefined;
   const selectedNodeComponents = useMemo(() => selectedEntity ? nodeComponentHints(selectedEntity, systemPods) : [], [selectedEntity, systemPods]);
   const related = useMemo(() => ({
     edges: selectedUid ? collectRelated(edges, (e) => e.from === selectedUid || e.to === selectedUid) : { items: [], total: 0 },
@@ -529,6 +593,8 @@ export default function HomePage() {
         </select>
         {!embedded && scope.unavailable && <span role="status">Namespace unavailable in this snapshot; showing all.</span>}
         <input className="search-input" type="search" aria-label={t("Search entities, flows, or agents")} placeholder={t("Search name, UID, IP, node...")} value={search} onChange={(e) => handleSearchChange(e.target.value)} />
+        {!hostSettings && <MapDisplayEditor language={language} selectedUid={selectedUid} config={displayConfig}
+          inventory={settingsInventory} style={assetStyle} onStyle={commitAssetStyle} onChange={commitMapConfig} />}
         <div className="counts">
           <span className="count-item">Nodes {snapshot ? counts.nodes : "–"}</span>
           <span className="count-item">Pods {snapshot ? counts.pods : "–"}</span>
@@ -540,7 +606,7 @@ export default function HomePage() {
       <main className="workspace">
         {tab === "topology" && (
           <section className="map" aria-label={t("Cluster topology map")}>
-            <City language={language} showTraffic={showTraffic} preferredMode={groupMode} observations={observations} podStarts={podStarts} telemetryLive={status === "live"} baseline={baseline} entities={mapEntities} resourceKind={resourceKind} systemPods={systemPods} selected={selectedUid} onSelect={(uid) => {
+            <City language={language} showTraffic={showTraffic} assetStyle={assetStyle} preferredMode={groupMode} observations={observations} podStarts={podStarts} telemetryLive={status === "live"} baseline={baseline} entities={mapEntities} resourceKind={resourceKind} systemPods={systemPods} selected={selectedUid} onSelect={(uid) => {
               setSelectedUid(uid);
               if (embedded && entityByUid.get(uid)?.kind === "Pod") {
                 window.parent.postMessage({ type: "clusterium:pod-selected", uid, namespace: entityByUid.get(uid)?.namespace ?? "" }, window.location.origin);
@@ -629,7 +695,7 @@ export default function HomePage() {
               {normalizeKind(selectedEntity) !== "node" && resourceHasMap(normalizeKind(selectedEntity)) && <button type="button" className="reset-btn" onClick={revealInMap}>Show in namespace view</button>}
             </div>
             <EntityInspector
-              entity={selectedEntity}
+              entity={selectedDisplayAsset ? { ...selectedEntity, asset: selectedDisplayAsset } : selectedEntity}
               entityByUid={entityByUid}
               relatedEdges={related.edges.items}
               totalRelatedEdges={related.edges.total}

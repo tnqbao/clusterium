@@ -58,3 +58,26 @@ The same 43-role fixture feeds each build; Beta 1 uses legacy or generic stand-i
 | 1,000 | 22,701 → 15,040 | 3,817,422 → 2,782,040 | 249.9 → 16.7 ms |
 
 Candidate issued zero WebGL draw calls while idle in all sampled scenes. The shorter software-renderer sample at the 120-model cap is not a device-level performance guarantee. Gallery smoke loaded all 48 published models with no production API traffic.
+
+## Map display preferences and Service visuals
+
+**Simple** keeps a small set of familiar silhouettes, bakes opaque colors into a single compact mesh where possible, and uses a 1× drawing buffer. It does not reduce the resource count or disable observed traffic. **Detailed** uses the full catalog. Each browser remembers its choice. Switching keeps the drawing context, positions, and previously visible geometry until replacements load; model load/decode concurrency is limited to three.
+
+**Map JSON** opens the local display editor. Download `clusterium-display.json`, edit it, then choose **Open JSON file** and **Apply**. The editor also accepts direct edits. All preferences are local to the browser and affect the map only (not the inventory or Kubernetes). Example:
+
+```json
+{
+  "version": 1,
+  "hiddenKinds": ["service"],
+  "hiddenTypes": ["cache"],
+  "hiddenAssets": [],
+  "typeAssets": { "database": "database-generic" },
+  "objects": { "pod-uid-from-inspector": { "hidden": true } }
+}
+```
+
+Individual object entries can set `asset` to a registered ID instead of `hidden`. Explicit local object choices win over type choices; hiding wins over an appearance override. An invalid document leaves saved preferences unchanged.
+
+A ClusterIP Service may reuse a backend model only when its declared EndpointSlices expose ready Pod targets in the same namespace and those Pods agree on the role and model. The map marks this as **Backend asset**; it does not indicate actual traffic or health of the Service. Empty, ambiguous, external and selector-only targets fall back instead of guessing. DNS and the distinct LoadBalancer silhouette retain their existing representations. ServiceLB Pods and metrics-server are recognized by their actual controller or image roles.
+
+**Settings → Map display** now owns the asset detail choice and JSON mapping editor. The initial document includes the registered defaults in `typeAssets` and current map objects keyed by UID, with names and their automatic asset (`autoAsset`). Saving an unchanged export does not create overrides or pin recognized product variants. Change an `asset` value to override an object, or set `hidden: true` to hide it locally. `defaultTypes` marks the type entries that came from the built-in catalog; remove a custom type entry or reset the draft to restore automatic selection.

@@ -838,6 +838,15 @@
         "capabilities": [
           "traffic-distribution"
         ]
+      },
+      {
+        "id": "k3s-servicelb",
+        "images": [
+          "klipper-lb"
+        ],
+        "capabilities": [
+          "node-port-forwarding"
+        ]
       }
     ]
   },
@@ -1953,6 +1962,16 @@
         "capabilities": [
           "metrics-storage"
         ]
+      },
+      {
+        "id": "metrics-server",
+        "images": [
+          "metrics-server",
+          "mirrored-metrics-server"
+        ],
+        "capabilities": [
+          "resource-metrics"
+        ]
       }
     ]
   },
@@ -2270,6 +2289,24 @@
         "capabilities": [
           "deployment-reconciliation"
         ]
+      },
+      {
+        "id": "argocd-applicationset",
+        "images": [
+          "argocd-applicationset"
+        ],
+        "capabilities": [
+          "application-generation"
+        ]
+      },
+      {
+        "id": "argocd-image-updater",
+        "images": [
+          "argocd-image-updater"
+        ],
+        "capabilities": [
+          "image-update-reconciliation"
+        ]
       }
     ]
   },
@@ -2389,6 +2426,24 @@
         ],
         "capabilities": [
           "workload-reconciliation"
+        ]
+      },
+      {
+        "id": "local-path-provisioner",
+        "images": [
+          "local-path-provisioner"
+        ],
+        "capabilities": [
+          "volume-provisioning"
+        ]
+      },
+      {
+        "id": "vault-agent-injector",
+        "images": [
+          "vault-k8s"
+        ],
+        "capabilities": [
+          "admission-mutation"
         ]
       }
     ]

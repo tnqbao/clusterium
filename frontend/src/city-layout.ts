@@ -1,3 +1,4 @@
+import { assetForStyle, type AssetStyle } from "./asset-style";
 import manifest from "../../backend/assets/manifest.json";
 import type { Aggregate, Edge, Entity } from './live';
 
@@ -232,7 +233,7 @@ export function resolveAssetId(entity: Entity): string {
   const candidate = entity.asset?.asset_id?.trim();
   if (candidate && ALLOWLISTED_ASSET_IDS.has(candidate)) {
     const source = entity.asset?.classification_source;
-    if (source === 'override' || source === 'asset_hint') return candidate;
+    if (source === 'override' || source === 'asset_hint' || source === 'view_override') return candidate;
     if (candidate === 'application' && k === 'pod') {
       return resolveSystemPodLandmark(entity) ?? visualVariants.get(candidate) ?? candidate;
     }
@@ -368,10 +369,11 @@ export function computeResourceMap(
   mode: GroupMode,
   memory: LayoutMemory,
   kind = 'pod',
+  assetStyle: AssetStyle = 'detailed',
 ): CityLayoutResult {
   return computeCityLayout(
     entities.filter((entity) => normalizeKind(entity) === kind && isRenderableEntity(entity, null)),
-    [], selected, groupModeForResource(kind, mode), memory,
+    [], selected, groupModeForResource(kind, mode), memory, false, [], assetStyle,
   );
 }
 
@@ -383,6 +385,7 @@ export function computeCityLayout(
   memory: LayoutMemory,
   includeObservedServices = false,
   flowEvidence: readonly Aggregate[] = [],
+  assetStyle: AssetStyle = "detailed",
 ): CityLayoutResult {
   memory.resetIfModeChanged(mode);
 
@@ -644,7 +647,9 @@ export function computeCityLayout(
     const islandBuildings: BuildingPlacement[] = [];
     for (const entry of raw.entries) {
       const kindNorm = normalizeKind(entry.entity);
-      const assetId = resolveAssetId(entry.entity);
+      const assetId = entry.entity.asset?.classification_source === "view_override"
+        ? resolveAssetId(entry.entity)
+        : assetForStyle(resolveAssetId(entry.entity), entry.entity.asset?.component_type, assetStyle);
       const placement: BuildingPlacement = {
         uid: entry.entity.uid,
         entity: entry.entity,
