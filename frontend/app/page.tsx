@@ -6,9 +6,10 @@ import type { Aggregate, Edge, Entity, FlowActivity } from "../src/live";
 import { NodeDirectory } from "../src/NodeDirectory";
 import { useCluster } from "../src/useCluster";
 
+import { mapText, type MapLanguage } from "../src/map-copy";
 import type { CityProps } from "../src/City";
 import { collectRelated, MAX_ROWS, namespaceScope, paginate, type PageSlice } from "../src/dashboard-state";
-import { nodeComponentHints, normalizeKind, scopeCityEntities } from "../src/city-layout";
+import { groupModeForResource, type GroupMode, isRenderableEntity, nodeComponentHints, normalizeKind, podAlert, PRIMARY_RESOURCE_KINDS, scopeCityEntities } from "../src/city-layout";
 
 const City = dynamic<CityProps>(() => import("../src/City"), { ssr: false });
 
@@ -121,7 +122,7 @@ function EntityList({
               <button type="button" className={selectedUid === e.uid ? "row-btn active" : "row-btn"} onClick={() => onSelect(e.uid)}>
                 <span className="row-kind" data-kind={e.kind}>{e.kind}</span>
                 <span className="row-name">{entityName(e)}</span>
-                {showMeta && <span className="row-meta">{e.phase ?? (e.ready ? "Ready" : e.node_name ?? "")}</span>}
+                {showMeta && <span className="row-meta" data-pod-state={podAlert(e)}>{e.pod_failure ?? e.phase ?? (e.ready ? "Ready" : e.node_name ?? "")}</span>}
               </button>
             </li>
           ))
@@ -198,7 +199,8 @@ function EntityInspector({
         {entity.resource_kind && <><dt>Resource</dt><dd>{entity.resource_kind}</dd></>}
         {entity.namespace && <><dt>Namespace</dt><dd>{entity.namespace}</dd></>}
         {entity.node_name && <><dt>Node</dt><dd>{entity.node_name}</dd></>}
-        {entity.phase && <><dt>Phase</dt><dd>{entity.phase}</dd></>}
+        {entity.phase && <><dt>Phase</dt><dd data-pod-state={entity.pod_failure ? undefined : podAlert(entity)}>{entity.phase}</dd></>}
+        {entity.pod_failure && <><dt>Failure</dt><dd data-pod-state={podAlert(entity)}>{entity.pod_failure}</dd></>}
         {entity.ips?.length ? <><dt>IPs</dt><dd>{entity.ips.join(", ")}</dd></> : null}
         {entity.ports?.length ? <><dt>Ports</dt><dd>{entity.ports.map((p) => `${p.protocol}/${p.port}`).join(", ")}</dd></> : null}
       </dl>
@@ -266,10 +268,18 @@ function EntityInspector({
 
 export default function HomePage() {
   const { snapshot, status, error, observations, podStarts, baseline } = useCluster();
+  const publicSnapshot = useRef(snapshot);
+  publicSnapshot.current = snapshot;
+  const [embedded, setEmbedded] = useState(false);
+  const [language, setLanguage] = useState<MapLanguage>("en");
+  const [showTraffic, setShowTraffic] = useState(true);
+  const t = (label: string) => mapText(language, label);
+  const [embeddedScope, setEmbeddedScope] = useState(false);
   const [tab, setTab] = useState<TabKey>("topology");
   const [namespace, setNamespace] = useState("");
+  const [resourceKind, setResourceKind] = useState("pod");
   const [namespaceSearch, setNamespaceSearch] = useState("");
-  const [namespaceView, setNamespaceView] = useState(0);
+  const [groupMode, setGroupMode] = useState<GroupMode>("node");
   const [search, setSearch] = useState("");
   const [selectedUid, setSelectedUid] = useState<string | null>(null);
   const [entityPage, setEntityPage] = useState(0);
@@ -296,6 +306,7 @@ export default function HomePage() {
   const handleNamespaceChange = (nextNamespace: string) => {
     setNamespace(nextNamespace);
     resetSelectionAndPages();
+    if (embedded) window.parent.postMessage({type:"clusterium:choose-namespace", namespace:nextNamespace}, window.location.origin);
   };
 
   const handleSearchChange = (nextSearch: string) => {
@@ -306,22 +317,91 @@ export default function HomePage() {
   const entityByUid = useMemo(() => new Map(entities.map((e) => [e.uid, e])), [entities]);
   const namespaces = useMemo(() => Array.from(new Set(entities.map((e) => e.namespace).filter(Boolean) as string[])).sort(), [entities]);
   const scope = useMemo(() => namespaceScope(namespaces, namespace, namespaceSearch), [namespaces, namespace, namespaceSearch]);
-  const activeNamespace = scope.active;
+  const activeNamespace = embeddedScope ? namespace : scope.active;
+
+  useEffect(() => {
+    if (window.parent === window || new URLSearchParams(window.location.search).get("view") !== "ops-map") return;
+    setEmbedded(true);
+    const receive = (event: MessageEvent) => {
+      if (event.source !== window.parent || event.origin !== window.location.origin) return;
+      if (event.data?.type === "clusterium:public-pods") {
+        const { id, namespace, name } = event.data;
+        if (!Number.isSafeInteger(id) || typeof namespace !== "string" || namespace.length > 63
+            || typeof name !== "string" || name.length > 253) return;
+        const current = publicSnapshot.current;
+        // The shared terminal reuses the public normalized snapshot. Do not
+        // include IPs, container details, logs, credentials, or hidden records.
+        const items = [];
+        let truncated = false;
+        for (const pod of current?.entities ?? []) {
+          if (pod.kind !== "Pod" || (namespace && pod.namespace !== namespace) || (name && pod.name !== name)) continue;
+          if (items.length >= 200) { truncated = true; break; }
+          items.push({namespace: pod.namespace ?? "", name: pod.name, status: pod.pod_failure || pod.phase || "Unknown", node: pod.node_name ?? ""});
+        }
+        window.parent.postMessage({ type:"clusterium:public-pods-result", id, ready: !!current, items, truncated }, window.location.origin);
+        return;
+      }
+      if (event.data?.type === "clusterium:display") {
+        if (event.data.language === "vi" || event.data.language === "en") setLanguage(event.data.language);
+        if (typeof event.data.showTraffic === "boolean") setShowTraffic(event.data.showTraffic);
+        return;
+      }
+      if (event.data?.type !== "clusterium:namespace" || typeof event.data.namespace !== "string" || (event.data.namespace !== "" && !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(event.data.namespace))) return;
+      setEmbeddedScope(true);
+      setNamespace(event.data.namespace);
+      setSelectedUid(null);
+      if (event.data.resourceKind === "pod") {
+        setResourceKind("pod");
+        setTab("topology");
+        setSearch("");
+      }
+    };
+    window.addEventListener("message", receive);
+    window.parent.postMessage({ type: "clusterium:map-ready" }, window.location.origin);
+    return () => window.removeEventListener("message", receive);
+  }, []);
+  useEffect(() => {
+    if (embedded) window.parent.postMessage({ type: "clusterium:map-namespaces", namespaces: namespaces.slice(0, 512) }, window.location.origin);
+  }, [embedded, namespaces]);
+
+  useEffect(() => { document.documentElement.lang = language; }, [language]);
+
   const podFlows = useMemo(() => allFlows.filter((f) => f.level === "pod"), [allFlows]);
 
   const filteredEntities = useMemo(
     () =>
       entities
         .filter(
-          (e) => (!activeNamespace || e.namespace === activeNamespace) && (!query || matchesQuery([e.uid, e.name, e.namespace, e.kind, e.resource_kind, e.node_name, e.phase, ...(e.ips ?? [])], query)),
+          (e) => (!activeNamespace || e.namespace === activeNamespace) && (!query || matchesQuery([e.uid, e.name, e.namespace, e.kind, e.resource_kind, e.node_name, e.phase, e.pod_failure, ...(e.ips ?? [])], query)),
         )
         .sort(compareEntities),
     [entities, activeNamespace, query],
   );
   const cityEntities = useMemo(() => scopeCityEntities(filteredEntities, entities, activeNamespace, Boolean(query)), [filteredEntities, entities, activeNamespace, query]);
+  const resourceChoices = useMemo(() => {
+    const choices = new Map<string, string>(PRIMARY_RESOURCE_KINDS);
+    for (const entity of entities) {
+      const kind = normalizeKind(entity);
+      if (kind && !choices.has(kind)) choices.set(kind, entity.resource_kind || entity.kind);
+    }
+    if (!choices.has(resourceKind)) choices.set(resourceKind, resourceKind);
+    return [...choices];
+  }, [entities, resourceKind]);
+  const inventoryResources = useMemo(
+    () => (resourceKind === "node" ? cityEntities : filteredEntities).filter((entity) => normalizeKind(entity) === resourceKind),
+    [resourceKind, cityEntities, filteredEntities],
+  );
+  const mapEntities = resourceKind === "pod" || resourceKind === "node" ? cityEntities : filteredEntities;
+  const resourceHasMap = (kind: string) => PRIMARY_RESOURCE_KINDS.some(([known]) => known === kind)
+    || entities.some((entity) => normalizeKind(entity) === kind && isRenderableEntity(entity, null));
+  const selectResource = (kind: string) => {
+    setResourceKind(kind);
+    resetSelectionAndPages();
+    if (!resourceHasMap(kind)) setTab("inventory");
+    else if (tab === "flows" || tab === "agents") setTab("topology");
+  };
   const systemPods = useMemo(() => entities.filter((e) => e.namespace === "kube-system" && normalizeKind(e) === "pod"), [entities]);
   const filteredUids = useMemo(() => activeNamespace || query ? new Set(filteredEntities.map((e) => e.uid)) : null, [filteredEntities, activeNamespace, query]);
-  const filteredEdges = useMemo(() => filteredUids ? edges.filter((e) => filteredUids.has(e.from) && filteredUids.has(e.to)) : edges, [edges, filteredUids]);
   const filteredFlows = useMemo(
     () =>
       !activeNamespace && !query ? podFlows : podFlows.filter((agg) => {
@@ -386,13 +466,14 @@ export default function HomePage() {
     flows: selectedUid ? collectRelated(podFlows, (f) => f.from === selectedUid || f.to === selectedUid) : { items: [], total: 0 },
   }), [selectedUid, edges, podFlows]);
   const revealInMap = () => {
+    if (selectedEntity) setResourceKind(normalizeKind(selectedEntity));
     setNamespace("");
     setSearch("");
-    setNamespaceView((view) => view + 1);
+    setGroupMode("namespace");
     setTab("topology");
   };
 
-  const pagedEntities = useMemo(() => paginate(filteredEntities, entityPage), [filteredEntities, entityPage]);
+  const pagedEntities = useMemo(() => paginate(inventoryResources, entityPage), [inventoryResources, entityPage]);
   const pagedFlows = useMemo(() => paginate(filteredFlows, flowPage), [filteredFlows, flowPage]);
   const pagedAgents = useMemo(() => paginate(filteredAgents, agentPage), [filteredAgents, agentPage]);
 
@@ -405,7 +486,7 @@ export default function HomePage() {
   const agentEmptyMessage = !snapshot ? "Waiting for agent reports." : agents.length === 0 ? "No agent reports yet." : "No agents match the current filters.";
 
   return (
-    <div className="shell">
+    <div className={embedded ? "shell ops-embedded" : "shell"}>
       <header className="topbar">
         <div className="brand">
           <img className="logo" src="/clusterium-icon.png" alt="Clusterium" width={28} height={28} />
@@ -418,17 +499,28 @@ export default function HomePage() {
             </button>
           ))}
         </nav>
+        <a className="ops-link" href="/ops/">Ops Console</a>
         <span className={`status ${status}`} title={error ?? status}>{status}{error ? ` (${error})` : ""}</span>
       </header>
 
-      <section className="toolbar" aria-label="Filters and cluster counts">
-        {namespaces.length > MAX_ROWS && <input className="search-input" type="search" aria-label="Find namespace" placeholder="Find namespace…" value={namespaceSearch} onChange={(e) => setNamespaceSearch(e.target.value)} />}
-        <select className="namespace-select" aria-label="Filter by namespace" value={activeNamespace} onChange={(e) => handleNamespaceChange(e.target.value)}>
-          <option value="">All namespaces</option>
+      <section className="toolbar" aria-label={t("Filters and cluster counts")}>
+        <select className="namespace-select" aria-label={t("Resource kind")} value={resourceKind} onChange={(e) => selectResource(e.target.value)}>
+          {resourceChoices.map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}
+        </select>
+        {tab === "topology" && resourceHasMap(resourceKind) && (
+          <select className="namespace-select" aria-label={t("Group map by")} value={groupModeForResource(resourceKind, groupMode)} disabled={resourceKind !== "pod"} onChange={(e) => setGroupMode(e.target.value === "namespace" ? "namespace" : "node")}>
+            <option value="node">{t("By node")}</option>
+            <option value="namespace">{t("By namespace")}</option>
+          </select>
+        )}
+        {namespaces.length > MAX_ROWS && <input className="search-input" type="search" aria-label={t("Find namespace")} placeholder={t("Find namespace")} value={namespaceSearch} onChange={(e) => setNamespaceSearch(e.target.value)} />}
+        <select className="namespace-select" aria-label={t("Filter by namespace")} value={activeNamespace} onChange={(e) => handleNamespaceChange(e.target.value)}>
+          <option value="">{t("All namespaces")}</option>
+          {activeNamespace && !scope.choices.includes(activeNamespace) && <option value={activeNamespace}>{activeNamespace}</option>}
           {scope.choices.map((ns) => <option key={ns} value={ns}>{ns}</option>)}
         </select>
-        {scope.unavailable && <span role="status">Namespace unavailable in this snapshot; showing all.</span>}
-        <input className="search-input" type="search" aria-label="Search entities, flows, or agents" placeholder="Search name, UID, IP, node..." value={search} onChange={(e) => handleSearchChange(e.target.value)} />
+        {!embedded && scope.unavailable && <span role="status">Namespace unavailable in this snapshot; showing all.</span>}
+        <input className="search-input" type="search" aria-label={t("Search entities, flows, or agents")} placeholder={t("Search name, UID, IP, node...")} value={search} onChange={(e) => handleSearchChange(e.target.value)} />
         <div className="counts">
           <span className="count-item">Nodes {snapshot ? counts.nodes : "–"}</span>
           <span className="count-item">Pods {snapshot ? counts.pods : "–"}</span>
@@ -439,8 +531,13 @@ export default function HomePage() {
 
       <main className="workspace">
         {tab === "topology" && (
-          <section className="map" aria-label="Cluster topology map">
-            <City key={namespaceView} initialGroupMode={namespaceView ? "namespace" : "node"} observations={observations} podStarts={podStarts} flowEvidence={podFlows} telemetryLive={status === "live"} baseline={baseline} entities={cityEntities} systemPods={systemPods} edges={filteredEdges} selected={selectedUid} onSelect={setSelectedUid} filterKey={JSON.stringify([activeNamespace, query])} />
+          <section className="map" aria-label={t("Cluster topology map")}>
+            <City language={language} showTraffic={showTraffic} preferredMode={groupMode} observations={observations} podStarts={podStarts} telemetryLive={status === "live"} baseline={baseline} entities={mapEntities} resourceKind={resourceKind} systemPods={systemPods} selected={selectedUid} onSelect={(uid) => {
+              setSelectedUid(uid);
+              if (embedded && entityByUid.get(uid)?.kind === "Pod") {
+                window.parent.postMessage({ type: "clusterium:pod-selected", uid, namespace: entityByUid.get(uid)?.namespace ?? "" }, window.location.origin);
+              }
+            }} filterKey={JSON.stringify([resourceKind, activeNamespace, query])} />
           </section>
         )}
 
@@ -451,7 +548,7 @@ export default function HomePage() {
               selectedUid={selectedUid}
               onSelect={setSelectedUid}
               onPageChange={setEntityPage}
-              title="Inventory"
+              title={resourceChoices.find(([kind]) => kind === resourceKind)?.[1] ?? "Inventory"}
               emptyMessage={entityEmptyMessage}
               showMeta
             />
@@ -521,7 +618,7 @@ export default function HomePage() {
             <div>
             <div className="panel-meta">
               {filteredUids && !filteredUids.has(selectedEntity.uid) && !cityEntities.some((entity) => entity.uid === selectedEntity.uid) && <p>Selection is outside the current filters.</p>}
-              {normalizeKind(selectedEntity) !== "node" && <button type="button" className="reset-btn" onClick={revealInMap}>Show in namespace view</button>}
+              {normalizeKind(selectedEntity) !== "node" && resourceHasMap(normalizeKind(selectedEntity)) && <button type="button" className="reset-btn" onClick={revealInMap}>Show in namespace view</button>}
             </div>
             <EntityInspector
               entity={selectedEntity}

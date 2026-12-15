@@ -88,7 +88,7 @@ func (s *Store) deleteEntity(uid string) {
 // Keep all internal fields, including fields intentionally omitted from JSON.
 func entityBytes(e model.Entity) int {
 	n := 1024
-	for _, v := range []string{e.UID, e.Kind, e.ResourceKind, e.Name, e.Namespace, e.NodeName, e.OwnerUID, e.Phase, e.ResourceVersion, e.ServiceName, e.ServiceType, e.ExternalName, e.ServiceAccount, e.AssetHint} {
+	for _, v := range []string{e.UID, e.Kind, e.ResourceKind, e.Name, e.Namespace, e.NodeName, e.OwnerUID, e.Phase, e.PodFailure, e.ResourceVersion, e.ServiceName, e.ServiceType, e.ExternalName, e.ServiceAccount, e.AssetHint} {
 		n += len(v)
 	}
 	for _, vs := range [][]string{e.IPs, e.Backends} {

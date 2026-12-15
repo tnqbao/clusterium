@@ -4,11 +4,12 @@ export const MAX_VISIBLE_MODELS = 120;
 export const MAX_VISIBLE_LINES = 180;
 const MAX_VIRTUAL_SERVICES = 12;
 
-// Exact 59 allowlisted GLB asset IDs from assets/manifest.json.
+// Allowlisted GLB asset IDs; tested against backend/assets/manifest.json.
 export const ALLOWLISTED_ASSET_IDS: ReadonlySet<string> = new Set([
   'application',
   'database',
   'message-broker',
+  'kafka',
   'control-plane',
   'ingress-controller',
   'redis',
@@ -168,6 +169,13 @@ export function normalizeKind(entity: Entity): string {
   return (entity.resource_kind || entity.kind || '').trim().toLowerCase();
 }
 
+/** Current evidence only: restarts, an unready probe or a previous exit are not a crash. */
+export function podAlert(entity: Entity): 'crash' | 'pending' | undefined {
+  if (normalizeKind(entity) !== 'pod' || entity.terminating || entity.phase === 'Succeeded') return;
+  if (entity.pod_failure || entity.phase === 'Failed' || entity.phase === 'CrashLoopBackOff') return 'crash';
+  if (entity.phase === 'Pending') return 'pending';
+}
+
 export function isRenderableEntity(entity: Entity, selected: string | null): boolean {
   if (!entity.uid) return false;
   if (selected && entity.uid === selected) return true;
@@ -191,9 +199,13 @@ function entityPriority(entity: Entity, selected: string | null): number {
     return 2;
   }
   if (k === 'ingress' || k === 'service') return 3;
-  if (k === 'pod') return 4;
-  if (k === 'replicaset' || k === 'replicationcontroller') return 5;
-  return 6;
+  if (k === 'pod') {
+    // Keep alerts inside the model cap, without displacing the user's selection.
+    const alert = podAlert(entity);
+    return alert === 'crash' ? 4 : alert === 'pending' ? 5 : 6;
+  }
+  if (k === 'replicaset' || k === 'replicationcontroller') return 7;
+  return 8;
 }
 
 const visualVariants = new Map([
@@ -248,17 +260,47 @@ export function isControlPlaneNode(entity: Entity): boolean {
   return normalizeKind(entity) === 'node' && entity.control_plane === true;
 }
 
+// Only change generic Pod architecture. These name + namespace pairs provide
+// visual landmarks, not inferred runtime identity, health, or network roles.
+const systemPodLandmarks: readonly [readonly string[], RegExp, string][] = [
+  [['argocd'], /^argocd-application-controller(?:-[a-z0-9]+)*$/, 'application-campus'],
+  [['argocd'], /^argocd-applicationset-controller(?:-[a-z0-9]+)*$/, 'application-lowrise'],
+  [['argocd'], /^argocd-server(?:-[a-z0-9]+)*$/, 'application-urban-tower'],
+  [['argocd'], /^argocd-repo-server(?:-[a-z0-9]+)*$/, 'application-industrial'],
+  [['argocd'], /^argocd-dex-server(?:-[a-z0-9]+)*$/, 'application-compact'],
+  [['argocd'], /^argocd-(?:notifications-controller|image-updater)(?:-[a-z0-9]+)*$/, 'background-worker'],
+  [['keda', 'kube-system'], /^keda-operator-metrics-apiserver(?:-[a-z0-9]+)*$/, 'application-tower'],
+  [['keda', 'kube-system'], /^keda-admission-webhooks(?:-[a-z0-9]+)*$/, 'application-compact'],
+  [['keda', 'kube-system'], /^keda-operator(?:-[a-z0-9]+)*$/, 'background-worker'],
+  [['karpenter', 'kube-system'], /^karpenter(?:-provider-proxmox)?(?:-[a-z0-9]+)*$/, 'application-campus'],
+  [['clusterium'], /^clusterium-agent(?:-[a-z0-9]+)*$/, 'application-compact'],
+  [['clusterium'], /^clusterium-private-console(?:-[a-z0-9]+)*$/, 'application-lowrise'],
+  [['kube-system'], /^local-path-provisioner(?:-[a-z0-9]+)*$/, 'application-industrial'],
+];
+
+function resolveSystemPodLandmark(entity: Entity): string | undefined {
+  const namespace = entity.namespace;
+  if (!namespace) return;
+  return systemPodLandmarks.find(([namespaces, names]) =>
+    namespaces.includes(namespace) && names.test(entity.name))?.[2];
+}
+
 export function resolveAssetId(entity: Entity): string {
+  const k = normalizeKind(entity);
   const candidate = entity.asset?.asset_id?.trim();
   if (candidate && ALLOWLISTED_ASSET_IDS.has(candidate)) {
     const source = entity.asset?.classification_source;
     if (source === 'override' || source === 'asset_hint') return candidate;
+    if (candidate === 'application' && k === 'pod') {
+      return resolveSystemPodLandmark(entity) ?? visualVariants.get(candidate) ?? candidate;
+    }
     return visualVariants.get(candidate) ?? candidate;
   }
-  const k = normalizeKind(entity);
+  if (!candidate && k === 'pod') return resolveSystemPodLandmark(entity) ?? 'application';
   if (k === 'node') return isControlPlaneNode(entity) ? 'control-plane-dome' : 'application';
   if (k === 'ingress') return 'ingress-dispatch-center';
   if (k === 'service') {
+    if (entity.namespace === 'kube-system' && entity.name === 'kube-dns') return 'coredns-directory';
     const st = (entity.service_type || '').toLowerCase();
     if (st === 'loadbalancer') return 'external-lb-terminal';
     if (st === 'externalname') return 'external-system';
@@ -367,6 +409,30 @@ function slotCoordinates(plotIndex: number): { localX: number; localZ: number; s
   return { localX, localZ, streetZ, col, block };
 }
 
+/** Inventory and static topology remain available outside the Pod map. */
+export const PRIMARY_RESOURCE_KINDS = [
+  ['pod', 'Pods'], ['node', 'Nodes'], ['service', 'Services'], ['ingress', 'Ingresses'],
+  ['deployment', 'Deployments'], ['statefulset', 'StatefulSets'], ['daemonset', 'DaemonSets'],
+  ['replicaset', 'ReplicaSets'], ['job', 'Jobs'], ['cronjob', 'CronJobs'],
+] as const;
+
+export function groupModeForResource(kind: string, preferred: GroupMode): GroupMode {
+  return kind === 'pod' ? preferred : kind === 'node' ? 'node' : 'namespace';
+}
+
+export function computeResourceMap(
+  entities: readonly Entity[],
+  selected: string | null,
+  mode: GroupMode,
+  memory: LayoutMemory,
+  kind = 'pod',
+): CityLayoutResult {
+  return computeCityLayout(
+    entities.filter((entity) => normalizeKind(entity) === kind && isRenderableEntity(entity, null)),
+    [], selected, groupModeForResource(kind, mode), memory,
+  );
+}
+
 export function computeCityLayout(
   entities: readonly Entity[],
   edges: readonly Edge[],
@@ -380,7 +446,8 @@ export function computeCityLayout(
 
   const deduped = new Map<string, Entity>();
   for (const e of entities) {
-    if (isRenderableEntity(e, selected) && (mode === 'node' ? physicalNodeName(e) : normalizeKind(e) !== 'node')) {
+    const eligibleInMode = mode === 'node' ? physicalNodeName(e) || podAlert(e) : normalizeKind(e) !== 'node';
+    if (isRenderableEntity(e, selected) && eligibleInMode) {
       deduped.set(e.uid, e);
     }
   }
@@ -441,9 +508,12 @@ export function computeCityLayout(
   const grouped = new Map<string, { title: string; subtitle: string; items: Entity[] }>();
 
   for (const entity of chosenEntities) {
+    const node = mode === 'node' ? physicalNodeName(entity) : undefined;
     const info = virtualServices.has(entity.uid)
       ? { key: 'virtual:services', title: 'Observed Services', subtitle: 'Virtual · not a node' }
-      : resolveIslandIdentity(entity, mode === 'node' ? physicalNodeName(entity) : undefined);
+      : mode === 'node' && !node
+        ? { key: 'virtual:unscheduled', title: 'Unscheduled', subtitle: 'No node assigned' }
+        : resolveIslandIdentity(entity, node);
     let bucket = grouped.get(info.key);
     if (!bucket) {
       bucket = { title: info.title, subtitle: info.subtitle, items: [] };

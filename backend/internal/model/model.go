@@ -13,6 +13,7 @@ type Entity struct {
 	NodeName        string            `json:"node_name,omitempty"`
 	OwnerUID        string            `json:"owner_uid,omitempty"`
 	Phase           string            `json:"phase,omitempty"`
+	PodFailure      string            `json:"pod_failure,omitempty"`
 	ResourceVersion string            `json:"-"`
 	ServiceName     string            `json:"service_name,omitempty"`
 	ServiceType     string            `json:"service_type,omitempty"`

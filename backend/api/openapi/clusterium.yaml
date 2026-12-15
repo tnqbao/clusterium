@@ -676,6 +676,10 @@ components:
           type: string
         phase:
           type: string
+        pod_failure:
+          type: string
+          enum: [CrashLoopBackOff, OOMKilled, ContainerError]
+          description: Current Pod container or init-container failure. Never inferred from previous exits or restart counts; does not replace the Kubernetes phase.
         service_name:
           type: string
         service_type:

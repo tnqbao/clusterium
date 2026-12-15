@@ -100,7 +100,7 @@ func (i *inventory) keys() []string {
 func entityBytes(c *cachedEntity) int {
 	e := c.entity
 	n := 1024 + len(c.Name) + len(c.Namespace) + len(c.UID) + len(c.ResourceVersion)
-	n += len(e.UID) + len(e.Kind) + len(e.ResourceKind) + len(e.Name) + len(e.Namespace) + len(e.NodeName) + len(e.OwnerUID) + len(e.Phase) + len(e.ResourceVersion) + len(e.ServiceName) + len(e.ServiceType) + len(e.ExternalName) + len(e.ServiceAccount) + len(e.AssetHint)
+	n += len(e.UID) + len(e.Kind) + len(e.ResourceKind) + len(e.Name) + len(e.Namespace) + len(e.NodeName) + len(e.OwnerUID) + len(e.Phase) + len(e.PodFailure) + len(e.ResourceVersion) + len(e.ServiceName) + len(e.ServiceType) + len(e.ExternalName) + len(e.ServiceAccount) + len(e.AssetHint)
 	for _, values := range [][]string{e.IPs, e.Backends} {
 		for _, v := range values {
 			n += 32 + len(v)

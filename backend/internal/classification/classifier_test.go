@@ -88,6 +88,24 @@ func TestClassifyPrecedenceAndRules(t *testing.T) {
 			wantSource:   SourceImage,
 		},
 		{
+			name: "Kafka gets its own postal hub",
+			entity: model.Entity{UID: "uid-kafka", Kind: "Pod",
+				Containers: []model.Container{{Image: "apache/kafka:4.1"}}},
+			wantAssetID: "kafka", wantCategory: CategoryMessageBroker, wantSource: SourceImage,
+		},
+		{
+			name: "RabbitMQ keeps its own conveyor hub",
+			entity: model.Entity{UID: "uid-rabbit", Kind: "Pod",
+				Containers: []model.Container{{Image: "rabbitmq:4"}}},
+			wantAssetID: "message-broker", wantCategory: CategoryMessageBroker, wantSource: SourceImage,
+		},
+		{
+			name: "Memcached shares the distinct RAM bank model",
+			entity: model.Entity{UID: "uid-cache", Kind: "Pod",
+				Containers: []model.Container{{Image: "memcached:1.6"}}},
+			wantAssetID: "redis", wantCategory: CategoryCache, wantSource: SourceImage,
+		},
+		{
 			name: "business services classify as Application",
 			entity: model.Entity{
 				UID:    "uid-biz",

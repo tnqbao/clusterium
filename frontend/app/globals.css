@@ -900,3 +900,58 @@ select:focus-visible {
   .counts { justify-content:space-between; gap: 5px; }
   .inspector { padding: 16px; }
 }
+
+/* Each status pin is an independent click target; zoom never hides it with the name. */
+.pod-pin, .pod-status {
+  --signal: #ffcf38;
+  color: #482e00;
+  background: var(--signal);
+}
+[data-pod-alert="crash"] { --signal: #da233f; color: #fff; }
+.pod-status { margin-left: 6px; border-radius: 4px; padding: 2px 4px; }
+.pod-pin {
+  position: absolute;
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  z-index: 5;
+  pointer-events: auto;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1px #142d3273, 0 3px 7px #142d3266;
+}
+.pod-pin::after {
+  content: "";
+  position: absolute;
+  bottom: -6px;
+  width: 7px;
+  height: 7px;
+  transform: rotate(45deg);
+  background: var(--signal);
+  border: solid #fff;
+  border-width: 0 2px 2px 0;
+}
+.pod-pin:hover, .pod-pin:focus-visible { outline: 2px solid #10232c; outline-offset: 2px; }
+.workspace [data-pod-state="pending"] { color: #ffdc68; }
+.workspace [data-pod-state="crash"] { color: #ff8896; }
+
+.ops-link {
+  color: #bce5e2;
+  font-size: 0.78rem;
+  white-space: nowrap;
+  text-underline-offset: 3px;
+}
+.ops-link:hover, .ops-link:focus-visible { color: white; }
+.ops-embedded { height: 100dvh; min-height: 0; overflow: hidden; }
+.ops-embedded .topbar, .ops-embedded .inspector, .ops-embedded .counts { display: none; }
+.ops-embedded .toolbar { padding: 6px 10px; flex-wrap: wrap; }
+.ops-embedded .toolbar .namespace-select { flex: 1 1 100px; min-width: 0; }
+.ops-embedded .toolbar .search-input { flex: 2 1 140px; min-width: 0; }
+.ops-embedded .workspace { flex-direction: row; overflow: hidden; }
+.ops-embedded .map { flex: 1 1 auto; height: auto; min-height: 0; }
