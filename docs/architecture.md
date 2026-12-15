@@ -39,7 +39,7 @@ Clusterium (`github.com/tnqbao/clusterium`) is a Kubernetes topology discovery a
 - **Lifecycle Replay**: Supports deterministic state reconstruction and lifecycle replay within bounded history limits.
 - **Asset Classification**: Embeds the asset catalog `backend/assets/manifest.json` and runs deterministic classification to map workloads to visual asset entries.
 - **Functional asset catalog**: See [the first batch](asset-catalog.md) for model identity, static rendering policy, and validation scope.
-- **Pod model families**: Application buildings are shared by generic workloads; databases use the warehouse, RabbitMQ uses the conveyor post office, Kafka uses a railway terminal where tracks stand for partitions, and Redis/Valkey/Memcached share a RAM bank. These visuals are illustrative and do not describe the workload’s physical architecture or message contents.
+- **Pod model families**: Application buildings are shared by generic workloads; databases use the warehouse, RabbitMQ uses the sorting depot, Kafka uses a railway terminal where tracks stand for partitions, and Redis/Valkey/Memcached share an express cache depot. These visuals are illustrative and do not describe the workload’s physical architecture or message contents.
 
 ## 4. Passive eBPF Observation (`clusterium-agent`)
 - **eBPF Program**: Uses Linux `cilium/ebpf` with passive `cgroup/skb` hooks to observe socket/cgroup-level traffic metadata without inspecting packet payloads.
