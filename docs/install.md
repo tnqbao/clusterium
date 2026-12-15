@@ -56,6 +56,10 @@ kubectl -n clusterium port-forward svc/clusterium-core 8080:8080
 
 Open [localhost:8080](http://localhost:8080/). In another terminal, check `curl -fsS http://localhost:8080/readyz`. If no node matches the selector, check the node architecture and taints. If an image cannot be pulled, verify the registry is accessible from **all** eligible nodes.
 
+## Optional operator console
+
+The v1.0.0 Helm, YAML and Argo CD examples do not install the console, add log permissions, or enroll an admin key. For a separate source build on a trusted node and HTTPS origin, see [console installation](../deploy/private-console/README.md) and [scoped admin operations](../deploy/private-console/SCOPED_OPS.md).
+
 ## Verify or mirror offline images
 
 Download the assets from the [v1.0.0 release](https://github.com/tnqbao/clusterium/releases/tag/v1.0.0) into a fresh directory. The checksum file covers the Helm package, both YAML files, the two OCI archives and the demo video when included. Verify before extracting:
