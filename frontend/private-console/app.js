@@ -994,7 +994,8 @@ el("dock").onclick = event => {
   // Native text selection and the masked login input remain independent.
   const input = el("admin-auth").hidden ? cmdInput : el("admin-key");
   input.focus({preventScroll: true});
-  scrollToPrompt();
+  // Don't move old output away from the pointer between native double-clicks.
+  if (!el("output").contains(event.target)) scrollToPrompt();
 };
 el("dock").onkeydown = event => {
   if (event.isComposing || composing) return;

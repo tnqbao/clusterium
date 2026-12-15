@@ -26,6 +26,8 @@ class Element {
   hidden = true;
   inert = false;
   offsetHeight = 0;
+  scrollTop = 0;
+  scrollHeight = 0;
   open = false;
   attrs = new Map<string, string>();
   classList = { toggle() {} };
@@ -492,10 +494,16 @@ test("clicking terminal output focuses the active input without stealing selecti
   work.clickDock(line);
   work.get("toggle").onclick!();
   work.type("kubectl g");
+  const dock = work.get("dock");
+  dock.scrollHeight = 1200;
+  dock.scrollTop = 30;
   output.focus();
   work.clickDock(line);
   assert.equal(work.focused(), query);
   assert.equal(query.value, "kubectl g");
+  assert.equal(dock.scrollTop, 30);
+  work.clickDock(dock);
+  assert.equal(dock.scrollTop, 1200);
 
   output.focus();
   work.selectPage("copied text");
