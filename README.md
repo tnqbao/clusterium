@@ -73,7 +73,7 @@ The Agent observes outbound TCP/UDP metadata, not packet payloads. A trip shows 
 
 ## Optional operator console
 
-The v1.0.0 Quick start is discovery-only. A separate, authenticated [operator console](deploy/private-console/README.md#option-b-browser-workspace) can be built from this checkout. Its terminal supports **Tab** completion for supported `kubectl` commands, **↑/↓** for history, **Ctrl+C** to cancel, **Ctrl+L** to clear, **Ctrl+A/E** to move to the start/end of the line, and **Ctrl+U** to delete before the cursor.
+The Quick start is discovery-only. A separate, authenticated [operator console](deploy/private-console/README.md#option-b-browser-workspace) can be built from this checkout. Its terminal supports **Tab** completion for supported `kubectl` commands, **↑/↓** for history, **Ctrl+C** to cancel, **Ctrl+L** to clear, **Ctrl+A/E** to move to the start/end of the line, and **Ctrl+U** to delete before the cursor.
 
 The browser console is read-only by default, with scoped logs for authorized users. [Admin key setup](deploy/private-console/README.md#optional-admin-key-for-the-browser-workspace) and [scoped admin operations](deploy/private-console/SCOPED_OPS.md) are separate opt-ins. An admin key does not grant Kubernetes permissions by itself.
 

@@ -58,7 +58,7 @@ Open [localhost:8080](http://localhost:8080/). In another terminal, check `curl 
 
 ## Optional operator console
 
-The v1.0.0 Helm, YAML and Argo CD examples do not install the console, add log permissions, or enroll an admin key. For a separate source build on a trusted node and HTTPS origin, see [console installation](../deploy/private-console/README.md) and [scoped admin operations](../deploy/private-console/SCOPED_OPS.md).
+The standard Helm, YAML and Argo CD examples do not install the console, add log permissions, or enroll an admin key. For a separate source build on a trusted node and HTTPS origin, see [console installation](../deploy/private-console/README.md) and [scoped admin operations](../deploy/private-console/SCOPED_OPS.md).
 
 ## Verify or mirror offline images
 
