@@ -1,0 +1,69 @@
+# Apply only for the optional private operator console. Never attach an Ingress,
+# Service, Funnel or TCP listener; tailscaled proxies the protected Unix socket.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: clusterium-private-console
+  namespace: clusterium
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: clusterium-private-console, namespace: clusterium}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: clusterium-private-console, namespace: clusterium}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: clusterium-private-console}
+subjects:
+  - {kind: ServiceAccount, name: clusterium-private-console, namespace: clusterium}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: clusterium-private-console
+  namespace: clusterium
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: clusterium-private-console}
+  template:
+    metadata:
+      labels: {app: clusterium-private-console}
+    spec:
+      serviceAccountName: clusterium-private-console
+      nodeSelector: {kubernetes.io/hostname: CONSOLE_NODE_PLACEHOLDER}
+      tolerations:
+        - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: console
+          image: localhost/clusterium-private-console:IMAGE_TAG
+          imagePullPolicy: Never
+          env:
+            - {name: CONSOLE_ORIGIN, value: CONSOLE_ORIGIN_PLACEHOLDER}
+            - {name: CONSOLE_LOGIN, value: CONSOLE_LOGIN_PLACEHOLDER}
+            - {name: CONSOLE_NAMESPACES, value: "clusterium"}
+          resources:
+            requests: {cpu: 15m, memory: 32Mi}
+            limits: {cpu: 150m, memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: sockets, mountPath: /console}
+      volumes:
+        - name: sockets
+          hostPath: {path: /var/lib/clusterium-console, type: Directory}

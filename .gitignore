@@ -30,3 +30,7 @@ mem.out
 # Generated embedded dashboard staging output
 /backend/internal/webui/dist/
 /backend/internal/webui/.dist-stage-*/
+
+# Optional console build inputs are generated from versioned UI and public CA roots.
+/backend/cmd/clusterium-console/web/
+/backend/cmd/clusterium-console/access-roots.pem

@@ -61,6 +61,13 @@ jobs:
           go -C backend vet -tags webui ./internal/webui ./internal/httpapi ./cmd/clusterium-core ./cmd/clusterium-preview
           go -C backend test -race -tags webui ./internal/webui ./internal/httpapi ./cmd/clusterium-core ./cmd/clusterium-preview
 
+      - name: Verify optional console UI and authorization
+        run: |
+          mkdir -p backend/cmd/clusterium-console/web
+          cp frontend/private-console/{app.js,index.html,sign-in.html,sign-in.js,style.css} backend/cmd/clusterium-console/web/
+          cp /etc/ssl/certs/ca-certificates.crt backend/cmd/clusterium-console/access-roots.pem
+          go -C backend test -race -tags consoleui ./cmd/clusterium-console
+
       - name: Lint and template Helm chart
         run: make helm
 
