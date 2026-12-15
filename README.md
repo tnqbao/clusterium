@@ -11,7 +11,7 @@
   <a href="docs/architecture.md">Architecture</a>
 </p>
 
-**Did your replicas land on three nodes or just one?** Clusterium turns Kubernetes topology into a live, read-only map. Group Pods by node and each node becomes an island, each Pod a building. Pick a namespace to see where its workloads run.
+**Did your replicas land on three nodes or just one?** Clusterium turns Kubernetes topology into a live, read-only map. Group Pods by node and each node becomes an island, each Pod a building. Kubernetes-identified control-plane nodes carry a **Control plane** badge. Pick a namespace to see where its workloads run.
 
 [![Clusterium showing Pods grouped by node on a sample Kubernetes cluster](docs/images/clusterium-v1.png)](docs/images/clusterium-v1-demo.gif)
 
@@ -23,24 +23,25 @@
 
 - **Recognize workloads.** Look for the PostgreSQL warehouse, the RabbitMQ sorting depot or the globe on the CoreDNS directory. Switch between **Simple** and **Detailed** in **Settings**, or [customize the mapping](docs/asset-catalog.md#map-display-preferences-and-service-visuals) in your browser.
 - **Find a stuck Pod.** A yellow clock marks a Pending Pod. A red exclamation point marks a failure such as CrashLoopBackOff. Select either to inspect the Pod.
+- **Watch live rollout changes.** As a visible Pod terminates or disappears, its building dismantles; a newly scheduled replacement rises with a crane. Motion follows Pod events, not an inferred rollout, and can be paused.
 - **Follow observed traffic.** With the optional eBPF Agent, vehicles show the direction of new traffic between visible Pods. If only the Service IP is known, Clusterium won’t guess the backend.
 
 ## Quick start
 
-Choose **one** method to install v1.0.0 without node agents. You need `kubectl`, Linux/amd64 nodes and permission to install workloads and [cluster-wide read-only RBAC](deploy/helm/clusterium/templates/rbac.yaml). Verify your target with `kubectl config current-context`.
+Choose **one** method to install v1.1.0 without node agents. You need `kubectl`, Linux/amd64 nodes and permission to install workloads and [cluster-wide read-only RBAC](deploy/helm/clusterium/templates/rbac.yaml). Verify your target with `kubectl config current-context`.
 
 ### Helm
 
 ```sh
 helm upgrade --install clusterium \
-  https://github.com/tnqbao/clusterium/releases/download/v1.0.0/clusterium-1.0.0.tgz \
+  https://github.com/tnqbao/clusterium/releases/download/v1.1.0/clusterium-1.1.0.tgz \
   --namespace clusterium --create-namespace --set agent.enabled=false --wait
 ```
 
 ### Plain YAML
 
 ```sh
-kubectl apply -f https://github.com/tnqbao/clusterium/releases/download/v1.0.0/install.yaml
+kubectl apply -f https://github.com/tnqbao/clusterium/releases/download/v1.1.0/install.yaml
 ```
 
 ### Argo CD
@@ -48,7 +49,7 @@ kubectl apply -f https://github.com/tnqbao/clusterium/releases/download/v1.0.0/i
 For an existing Argo CD installation in `argocd`, apply the [Application](deploy/argocd/application.yaml), then sync it in the UI or with the Argo CD CLI:
 
 ```sh
-kubectl apply -f https://github.com/tnqbao/clusterium/releases/download/v1.0.0/application.yaml
+kubectl apply -f https://github.com/tnqbao/clusterium/releases/download/v1.1.0/application.yaml
 argocd app sync clusterium
 ```
 
@@ -70,6 +71,12 @@ If you installed with Helm, rerun the command with `--set agent.enabled=true` in
 
 The Agent observes outbound TCP/UDP metadata, not packet payloads. A trip shows traffic direction, not a SQL query, message delivery or latency measurement. See [capture limits](docs/telemetry-limitations.md) and the [installation guide](docs/install.md) for details.
 
+## Optional operator console
+
+The Quick start is discovery-only. A separate, authenticated [operator console](deploy/private-console/README.md#option-b-browser-workspace) can be built from this checkout. Its terminal supports **Tab** completion for supported `kubectl` commands, **↑/↓** for history, **Ctrl+C** to cancel, **Ctrl+L** to clear, **Ctrl+A/E** to move to the start/end of the line, and **Ctrl+U** to delete before the cursor.
+
+The browser console is read-only by default, with scoped logs for authorized users. [Admin key setup](deploy/private-console/README.md#optional-admin-key-for-the-browser-workspace) and [scoped admin operations](deploy/private-console/SCOPED_OPS.md) are separate opt-ins. An admin key does not grant Kubernetes permissions by itself.
+
 ## Run locally
 
 From the repository root on Linux, with Go 1.26, Node.js 22, npm, Make and a trusted kubeconfig:
@@ -83,7 +90,7 @@ Open [localhost:8080](http://127.0.0.1:8080/). Core uses `get`, `list` and `watc
 
 ## Project resources
 
-- **Operate:** [Installation guide](docs/install.md) · [Chart values](deploy/helm/clusterium/values.yaml) · [Configuration](docs/configuration.md) · [Release files and checksums](https://github.com/tnqbao/clusterium/releases/tag/v1.0.0)
+- **Operate:** [Installation guide](docs/install.md) · [Chart values](deploy/helm/clusterium/values.yaml) · [Configuration](docs/configuration.md) · [Release files and checksums](https://github.com/tnqbao/clusterium/releases/tag/v1.1.0)
 - **Integrate:** [REST API](backend/api/openapi/clusterium.yaml) · [WebSocket stream](docs/stream.md) · [Agent protocol](backend/api/proto/v1/telemetry.proto)
 - **Contribute:** [Engineering rules](RULE_MUST_FOLLOW.md) · [Verification checklist](TODO.md) · [Local benchmarks](docs/performance.md)
 

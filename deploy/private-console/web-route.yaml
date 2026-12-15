@@ -1,3 +1,4 @@
+# Template only. Render with: python3 deploy/render-ingress.py console --host "$INGRESS_HOST"
 # Apply only after the browser-password gate has been verified at the origin.
 apiVersion: v1
 kind: Service
@@ -23,10 +24,10 @@ metadata:
 spec:
   ingressClassName: traefik
   tls:
-    - hosts: [clusterium.example.com]
-      secretName: clusterium-console-tls
+    - hosts: ["INGRESS_HOST_PLACEHOLDER"]
+      secretName: "INGRESS_TLS_SECRET_PLACEHOLDER"
   rules:
-    - host: clusterium.example.com
+    - host: "INGRESS_HOST_PLACEHOLDER"
       http:
         paths:
           - path: /

@@ -1,3 +1,4 @@
+# Template only. Render with: python3 deploy/render-ingress.py console --host "$INGRESS_HOST"
 # Private implementation route for the public 3D map inside the root workspace.
 # web-route.yaml serves the framework assets, models and map data.
 apiVersion: traefik.io/v1alpha1
@@ -21,10 +22,10 @@ metadata:
 spec:
   ingressClassName: traefik
   tls:
-    - hosts: [clusterium.example.com]
-      secretName: clusterium-console-tls
+    - hosts: ["INGRESS_HOST_PLACEHOLDER"]
+      secretName: "INGRESS_TLS_SECRET_PLACEHOLDER"
   rules:
-    - host: clusterium.example.com
+    - host: "INGRESS_HOST_PLACEHOLDER"
       http:
         paths:
           - path: /__map
