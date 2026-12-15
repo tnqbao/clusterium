@@ -5,6 +5,7 @@ import { runInNewContext } from "node:vm";
 
 // Run the shipped shell and submit handler, not a second command parser. The
 // only network responses are the fixture Viewer session and one Pod.
+type ClickEvent = {target: Element; button: number; detail: number; ctrlKey?: boolean};
 type KeyModifiers = { shiftKey?: boolean; isComposing?: boolean; ctrlKey?: boolean; metaKey?: boolean };
 type KeyEvent = KeyModifiers & { target: Element; key: string; preventDefault(): void };
 
@@ -23,13 +24,22 @@ class Element {
   dataset = {};
   lastElementChild = { textContent: "" };
   hidden = true;
+  inert = false;
+  offsetHeight = 0;
+  scrollTop = 0;
+  scrollHeight = 0;
   open = false;
+  attrs = new Map<string, string>();
+  classList = { toggle() {} };
   focus() {}
+  contains(other: Element | null): boolean { return other === this || this.children.some(child => child.contains(other)); }
   showModal() { this.open = true; }
   close() { this.open = false; }
-  onclick?: () => void;
+  interactive = false;
+  closest() { return this.interactive ? this : null; }
+  onclick?: (event?: ClickEvent) => void;
   onsubmit?: (event: { preventDefault(): void }) => Promise<void>;
-  setAttribute() {}
+  setAttribute(name: string, value: string) { this.attrs.set(name, value); }
   addEventListener() {}
   querySelectorAll() { return []; }
   querySelector() { return new Element(); }
@@ -43,24 +53,42 @@ class Element {
 }
 
 type FixtureCall = {url: string; body?: string; method: string; headers: Record<string,string>};
-type FixtureResponse = {status: number; data?: unknown};
+type FixtureResponse = {status: number; data?: unknown; actionError?: string};
 async function workspace(search: string, options: {admin?: boolean; reply?: (call: FixtureCall) => FixtureResponse | undefined} = {}) {
   const script = await readFile(new URL("../private-console/app.js", import.meta.url), "utf8");
   const elements = new Map<string, Element>();
+  let focused: Element;
+  function focusable() {
+    const element = new Element();
+    element.focus = () => { focused = element; };
+    return element;
+  }
   function get(id: string) {
-    if (!elements.has(id)) elements.set(id, new Element());
+    if (!elements.has(id)) elements.set(id, focusable());
     return elements.get(id)!;
   }
+  focused = get("query");
+  get("dock").append(get("query"), get("admin-key"), get("output"));
+  get("dock").inert = true;
+  get("terminal-dock").dataset = {mode: "closed"};
+  const viewport = {
+    matches: false,
+    change: () => {},
+    addEventListener(type: string, fn: () => void) { if (type === "change") this.change = fn; },
+  };
   const requests: string[] = [];
   const calls: FixtureCall[] = [];
   const navigations: string[] = [];
   let pageSelection = "";
   let holdInventory: ((signal: AbortSignal) => Promise<void>) | undefined;
   const publicQueries: number[] = [];
+  const dockMessages: {mode: string; inset: number}[] = [];
+  let syncInset = () => {};
   let onMessage: (event: object) => void;
   const mapWindow = {
-    postMessage(data: {type: string; id: number}) {
+    postMessage(data: {type: string; id: number; mode: string; inset: number}) {
       if (data.type === "clusterium:public-pods") publicQueries.push(data.id);
+      if (data.type === "clusterium:terminal-dock") dockMessages.push({mode: data.mode, inset: data.inset});
     },
   };
   Object.assign(get("map"), {contentWindow: mapWindow});
@@ -73,21 +101,28 @@ async function workspace(search: string, options: {admin?: boolean; reply?: (cal
       assign(url: string) { navigations.push(url); },
       replace(url: string) { navigations.push(url); },
     },
-    window: { getSelection: () => pageSelection,
+    window: { getSelection: () => pageSelection, matchMedia: () => viewport,
+      ResizeObserver: class {
+        constructor(fn: () => void) { syncInset = fn; }
+        observe() {}
+      },
       addEventListener(type: string, handler: (event: object) => void) {
         if (type === "message") onMessage = handler;
       },
     },
     document: {
-      activeElement: get("query"), documentElement: {}, getElementById: get, querySelectorAll: () => [], addEventListener() {},
-      createElement: () => new Element(), createTextNode: () => new Element(),
+      get activeElement() { return focused; }, documentElement: {},
+      getElementById: get, querySelector: get, querySelectorAll: () => [], addEventListener() {},
+      createElement: focusable, createTextNode: () => new Element(),
     },
     fetch: async (url: string, {signal, method, body, headers}: FixtureCall & {signal: AbortSignal}) => {
       requests.push(url);
       const call = {url, method, body, headers};
       calls.push(call);
       const custom = options.reply?.(call);
-      if (custom) return {status: custom.status, ok: custom.status < 300, json: async () => custom.data};
+      if (custom) return {status: custom.status, ok: custom.status < 300, json: async () => custom.data,
+        headers: {get(name: string) { return name === "X-Clusterium-Action-Error" ? custom.actionError ?? null : null; }},
+      };
       if (url.endsWith("/pods") && holdInventory) {
         const wait = holdInventory;
         holdInventory = undefined;
@@ -98,8 +133,14 @@ async function workspace(search: string, options: {admin?: boolean; reply?: (cal
   });
   await new Promise<void>(resolve => setImmediate(resolve));
   return {
-    get, requests, calls, navigations, publicQueries,
+    get, requests, calls, navigations, publicQueries, dockMessages,
+    focused: () => focused,
+    resizeInset(height: number) { get("terminal-inset").offsetHeight = height; syncInset(); },
+    setMobile(matches: boolean) { viewport.matches = matches; viewport.change(); },
     selectPage(text: string) { pageSelection = text; },
+    clickDock(target: Element, extra: Partial<ClickEvent> = {}) {
+      get("dock").onclick!({target, button: 0, detail: 1, ...extra});
+    },
     resolvePublic(id: number, name: string) {
       onMessage({origin: "https://console.example.org", source: mapWindow, data: {
         type: "clusterium:public-pods-result", id, ready: true,
@@ -149,6 +190,69 @@ test("a shared workspace does not request Viewer data or create log controls", a
   assert.match(await work.submit("kubectl logs api-0"), /not available in the shared view/);
   assert.equal(work.get("log-dock-slot").children.length, 0);
   assert.deepEqual(work.requests, []);
+});
+
+test("dock retargets rapidly, restores expanded mode and retains the transcript and draft", async () => {
+  const work = await workspace("");
+  const mode = () => (work.get("terminal-dock").dataset as {mode: string}).mode;
+  const toggle = work.get("toggle");
+  const dock = work.get("dock");
+  const query = work.get("query");
+  assert.equal(mode(), "closed");
+  assert.equal(dock.inert, true);
+  toggle.onclick!();
+  assert.equal(mode(), "compact");
+  assert.equal(toggle.attrs.get("aria-expanded"), "true");
+  assert.equal(work.focused(), query);
+  assert.equal(dock.inert, false);
+  await work.submit("whoami");
+  work.type("kubectl get po");
+  work.get("terminal-expand").onclick!();
+  assert.equal(mode(), "expanded");
+  assert.equal(work.get("terminal-expand").attrs.get("aria-pressed"), "true");
+  assert.equal(work.key("Escape"), true);
+  assert.equal(mode(), "closed");
+  assert.equal(toggle.attrs.get("aria-expanded"), "false");
+  assert.equal(dock.attrs.get("aria-hidden"), "true");
+  assert.equal(dock.inert, true);
+  assert.equal(work.focused(), toggle);
+  toggle.onclick!();
+  toggle.onclick!();
+  toggle.onclick!();
+  assert.equal(mode(), "expanded");
+  assert.equal(work.focused(), query);
+  assert.equal(dock.attrs.get("aria-hidden"), "false");
+  assert.equal(query.value, "kubectl get po");
+  assert.match(work.get("output").content(), /guest/);
+  assert.deepEqual(work.dockMessages.map(message => message.mode), ["compact", "expanded", "closed", "expanded", "closed", "expanded"]);
+  work.resizeInset(320);
+  work.resizeInset(320);
+  assert.equal(work.dockMessages.length, 7);
+  assert.deepEqual(work.dockMessages.at(-1), {mode: "expanded", inset: 320});
+});
+
+test("closing the tray clears masked credentials and mobile logs do not steal focus", async () => {
+  const work = await workspace("?mode=private");
+  const toggle = work.get("toggle");
+  const sideButton = work.get("log-dock-slot").children[0];
+  toggle.onclick!();
+  await work.submit("clusterium login");
+  const key = work.get("admin-key");
+  assert.equal(work.focused(), key);
+  key.value = "masked fixture";
+  const mode = work.get("terminal-dock").dataset as {mode: string};
+  work.setMobile(true);
+  sideButton.focus();
+  sideButton.onclick!();
+  assert.equal(mode.mode, "closed");
+  assert.equal(work.get("side").hidden, false);
+  assert.equal(work.focused(), sideButton);
+  assert.equal(key.value, "");
+  assert.equal(work.get("admin-auth").hidden, true);
+  toggle.onclick!();
+  assert.equal(mode.mode, "compact");
+  assert.equal(work.get("side").hidden, true);
+  assert.equal(work.focused(), work.get("query"));
 });
 
 test("Tab accepts only an active kubectl completion and never submits it", async () => {
@@ -299,6 +403,7 @@ test("guest, share and Viewer cannot open privileged resources or prepare writes
     const requests = work.requests.length;
     assert.match(await work.submit("kubectl get events -n storefront"), /Admin access required/);
     assert.match(await work.submit("kubectl rollout restart deployment api -n storefront"), /Admin access required/);
+    assert.match(await work.submit("kubectl rollout restart statefulset/postgresql-test -n storefront"), /Admin access required/);
     assert.match(await work.submit("kubectl scale deployment api --replicas=3 -n storefront"), /Admin access required/);
     assert.equal(work.requests.length, requests);
     if (search.includes("share")) {
@@ -344,6 +449,61 @@ test("admin scale preview shows target and current→desired and makes one confi
   assert.doesNotMatch(work.get("output").content(), /f{64}/);
 });
 
+const statefulRestart = "kubectl rollout restart statefulset/postgresql-test -n storefront";
+function statefulFixture(call: FixtureCall, overrides = {}): FixtureResponse | undefined {
+  if (call.url.endsWith("/prepare")) return {status: 200, data: {
+    ...JSON.parse(call.body!), confirmation: "f".repeat(64), currentReplicas: 2, replicas: 2,
+    expiresAt: new Date(Date.now() + 30000).toISOString(), ...overrides,
+  }};
+  if (call.url.endsWith("/confirm")) return {status: 200, data: {
+    accepted: true, kind: "statefulset", action: "restart", namespace: "storefront", name: "postgresql-test", replicas: 2,
+  }};
+}
+
+test("StatefulSet restart submits a typed named target and waits for explicit confirmation", async () => {
+  const work = await workspace("?mode=private", {admin: true, reply: statefulFixture});
+  const waiting = work.submit(statefulRestart);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  const prepare = work.calls.filter(call => call.url.endsWith("/prepare"));
+  assert.deepEqual(prepare.map(call => JSON.parse(call.body!)), [
+    {kind:"statefulset", action:"restart", namespace:"storefront", name:"postgresql-test"},
+  ]);
+  assert.equal(work.get("admin-confirm").open, true);
+  assert.equal(work.get("admin-confirm-target").textContent, "StatefulSet storefront/postgresql-test");
+  assert.match(work.get("admin-confirm-impact").textContent, /replicas remain 2/i);
+  assert.equal(work.calls.filter(call => call.url.endsWith("/confirm")).length, 0);
+  await work.get("admin-confirm-form").onsubmit!({preventDefault() {}});
+  assert.match(await waiting, /Watch the StatefulSet rollout/);
+  assert.deepEqual(work.calls.filter(call => call.url.endsWith("/confirm")).map(call => JSON.parse(call.body!)),
+    [{confirmation: "f".repeat(64)}]);
+});
+
+test("StatefulSet restart rejects the wrong preview kind, malformed command and unauthorized namespace", async () => {
+  const work = await workspace("?mode=private", {admin: true, reply: call => statefulFixture(call, {kind: "deployment"})});
+  const requests = work.calls.length;
+  assert.match(await work.submit("kubectl rollout restart statefulset postgresql-test -n storefront"), /statefulset\/NAME -n NAMESPACE/);
+  assert.match(await work.submit("kubectl rollout restart statefulset/postgresql-test -n other"), /authorized namespace/);
+  assert.match(await work.submit("kubectl scale statefulset/postgresql-test --replicas=3 -n storefront"), /Unsupported command/);
+  assert.equal(work.calls.length, requests);
+  assert.match(await work.submit(statefulRestart), /Could not read/);
+  assert.equal(work.get("admin-confirm").open, false);
+  assert.equal(work.calls.filter(call => call.url.endsWith("/confirm")).length, 0);
+});
+
+test("action failures distinguish missing grant, Kubernetes RBAC and unsupported rollout strategy", async () => {
+  for (const [status, actionError, message] of [
+    [403, "grant-required", /not enabled for the named target/],
+    [403, "rbac-denied", /ServiceAccount permissions/],
+    [409, "restart-strategy", /unpartitioned RollingUpdate/],
+  ] as const) {
+    const work = await workspace("?mode=private", {admin: true, reply: call =>
+      call.url.endsWith("/prepare") ? {status, actionError} : undefined});
+    assert.match(await work.submit(statefulRestart), message);
+    assert.equal(work.get("admin-confirm").open, false);
+    assert.equal(work.calls.filter(call => call.url.endsWith("/confirm")).length, 0);
+  }
+});
+
 test("malformed, mismatched or expired previews cannot be confirmed", async () => {
   for (const patch of [{name: "different"}, {replicas: 4}, {expiresAt: "2000-01-01T00:00:00Z"}]) {
     const work = await workspace("?mode=private", {admin: true, reply: call => scaleFixture(call, patch)});
@@ -380,4 +540,85 @@ test("Admin asks for operator CLI rotation and logout uses an exact endpoint", a
   assert.equal(work.calls.at(-1)?.method, "DELETE");
   assert.equal(work.calls.at(-1)?.url, "/ops/auth/key");
   assert.deepEqual(work.navigations, ["/"]);
+});
+
+
+test("clicking terminal output focuses the active input without stealing selection or control clicks", async () => {
+  const work = await workspace("");
+  const output = work.get("output");
+  const line = new Element();
+  output.append(line);
+  const query = work.get("query");
+  work.clickDock(line);
+  work.get("toggle").onclick!();
+  work.type("kubectl g");
+  const dock = work.get("dock");
+  dock.scrollHeight = 1200;
+  dock.scrollTop = 30;
+  output.focus();
+  work.clickDock(line);
+  assert.equal(work.focused(), query);
+  assert.equal(query.value, "kubectl g");
+  assert.equal(dock.scrollTop, 30);
+  work.clickDock(dock);
+  assert.equal(dock.scrollTop, 1200);
+
+  output.focus();
+  work.selectPage("copied text");
+  work.clickDock(line);
+  assert.equal(work.focused(), output);
+  work.selectPage("");
+  work.clickDock(line, {detail: 2});
+  work.clickDock(line, {ctrlKey: true});
+  work.clickDock(line, {button: 2});
+  const control = new Element();
+  control.interactive = true;
+  work.clickDock(control);
+  assert.equal(work.focused(), output);
+
+  await work.submit("clusterium login");
+  output.focus();
+  work.clickDock(line);
+  assert.equal(work.focused(), work.get("admin-key"));
+  work.get("toggle").onclick!();
+  work.clickDock(line);
+  assert.equal(work.focused(), work.get("toggle"));
+});
+
+test("the command guide and typed help share the same role-scoped commands", async () => {
+  for (const [search, options, expected] of [
+    ["", {}, "guest"],
+    ["?share=view&mode=private", {}, "shared"],
+    ["?mode=private", {}, "viewer"],
+    ["?mode=private", {admin: true}, "admin"],
+  ] as const) {
+    const work = await workspace(search, options);
+    work.get("toggle").onclick!();
+    const requestCount = work.requests.length;
+    const draft = "kubectl get po";
+    work.type(draft);
+    const toggle = work.get("open-command-guide");
+    toggle.onclick!();
+    const guide = work.get("terminal-command-list").textContent;
+    assert.equal(work.get("terminal-command-guide").open, true);
+    assert.equal(work.get("query").value, draft, "opening the guide preserves the draft");
+    assert.equal(work.get("output").children.length, 0, "the guide does not change the transcript");
+    assert.match(guide, /kubectl get pods/);
+    assert.match(guide, /Ctrl\+L: Clear screen/);
+    assert.equal(guide.includes("kubectl logs"), expected === "viewer" || expected === "admin");
+    assert.equal(guide.includes("clusterium login"), expected === "guest" || expected === "viewer");
+    assert.equal(guide.includes("clusterium update-key"), expected === "admin");
+    assert.equal(guide.includes("kubectl scale deployment"), expected === "admin");
+    assert.equal(guide.includes("kubectl rollout restart statefulset/NAME -n NAMESPACE"), expected === "admin");
+    assert.equal(guide.includes("StatefulSet restart requires an exact per-object grant"), expected === "admin");
+    if (expected === "admin") assert.match(guide, /Optional: the server must allow the target and you must confirm/);
+    work.get("close-command-guide").onclick!();
+    assert.equal(work.get("terminal-command-guide").open, false);
+    const output = await work.submit("help");
+    assert.ok(output.includes(guide.replace(/\s+/g, " ")), "typed help prints the same guide");
+    assert.equal(work.requests.length, requestCount, "help does not fetch cluster data");
+    assert.equal(work.get("terminal-clear").onclick, undefined, "the toolbar no longer duplicates clear");
+    assert.equal(work.key("l", {ctrlKey: true}), true);
+    assert.equal(work.get("output").children.length, 0, "Ctrl+L still clears the terminal");
+  }
 });

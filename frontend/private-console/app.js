@@ -33,7 +33,18 @@ const copyVI = {
   "The Kubernetes controller applies this change asynchronously.": "Kubernetes controller thực hiện thay đổi sau khi chấp nhận yêu cầu.",
   "Confirm change": "Xác nhận thay đổi",
   "Read-only terminal": "Terminal chỉ đọc",
-  "Clear output": "Xóa kết quả",
+  "Viewer menu": "Menu Viewer",
+  "Terminal commands": "Lệnh terminal",
+  "Kubernetes commands": "Lệnh Kubernetes",
+  "Clusterium commands": "Lệnh Clusterium",
+  "Keyboard shortcuts": "Phím tắt",
+  "Scoped admin commands": "Lệnh admin theo phạm vi",
+  "Namespace and Kubernetes permissions still apply.": "Vẫn áp dụng phạm vi namespace và quyền Kubernetes.",
+  "Optional: the server must allow the target and you must confirm.": "Tùy chọn: máy chủ phải cho phép tài nguyên đích và bạn phải xác nhận.",
+  "StatefulSet restart requires an exact per-object grant.": "Khởi động lại StatefulSet cần quyền cấp riêng cho đúng tài nguyên.",
+  "update-key shows how to rotate the key on the trusted console host.": "update-key hướng dẫn xoay khóa trên máy chủ console tin cậy.",
+  "Tab: Complete · ↑/↓: History · Ctrl+C: Cancel · Ctrl+L: Clear screen": "Tab: Điền lệnh · ↑/↓: Lịch sử · Ctrl+C: Hủy · Ctrl+L: Xóa màn hình",
+  "Ctrl+A/E: Start/end of line · Ctrl+U: Delete before cursor": "Ctrl+A/E: Đầu/cuối dòng · Ctrl+U: Xóa trước con trỏ",
   "Expand": "Mở rộng",
   "Restore": "Thu gọn",
   "Help": "Trợ giúp",
@@ -158,6 +169,7 @@ function updatePreferences() {
   for (const [node, key] of staticCopy) node.textContent = tr(key);
   for (const node of document.querySelectorAll("[data-label]")) node.setAttribute("aria-label", tr(node.dataset.label));
   el("open-settings").title = tr("Settings");
+  el("open-command-guide").title = tr("Terminal commands");
   el("show-traffic").setAttribute("aria-checked", String(prefs.traffic));
   el("traffic-state").textContent = tr(prefs.traffic ? "On" : "Off");
   try { localStorage.setItem("clusterium.display.v1", JSON.stringify(prefs)); } catch {}
@@ -354,6 +366,7 @@ async function consoleFetch(url, signal, method, body) {
   if (!response.ok) {
     const error = new Error("Request failed");
     error.status = response.status;
+    error.actionError = response.headers?.get("X-Clusterium-Action-Error");
     throw error;
   }
   return response;
@@ -494,11 +507,7 @@ function installLogControls(granted) {
     root.append(control);
     return control;
   };
-  const dock = button("dock", "log-dock-slot", "toggle-side", "Logs", () => {
-    const open = el("side").hidden;
-    if (open && smallViewport() && !el("dock").hidden) setConsole(false);
-    setInspector(open);
-  });
+  const dock = button("dock", "log-dock-slot", "toggle-side", "Logs", () => setInspector(el("side").hidden));
   if (dock) {
     dock.className = "dock-tab";
     dock.setAttribute("aria-controls", "side");
@@ -518,6 +527,7 @@ function installLogControls(granted) {
 }
 function setInspector(open) {
   open = open && viewer;
+  if (open && smallViewport()) setDock("closed", false);
   if (!open) clearLog();
   el("side").hidden = !open;
   document.querySelector("main").classList.toggle("collapsed", !open);
@@ -526,7 +536,8 @@ function setInspector(open) {
 }
 el("close-side").onclick = () => { setInspector(false); (el("toggle-side") || el("toggle")).focus(); };
 el("side").onkeydown = event => { if (event.key === "Escape") el("close-side").click(); };
-const smallViewport = () => window.matchMedia("(max-width:720px)").matches;
+const mobileViewport = window.matchMedia("(max-width:720px)");
+const smallViewport = () => mobileViewport.matches;
 
 function showLogs(logs) {
   logs = logs && Boolean(logAccess);
@@ -569,10 +580,7 @@ function choose(pod, manual = true) {
   }
   if (!containers(pod).length) el("containers").textContent = tr("No container details available.");
   if (el("show-logs")) el("show-logs").disabled = !containers(pod).length;
-  if (manual) {
-    if (smallViewport() && !el("dock").hidden) setConsole(false);
-    setInspector(true);
-  }
+  if (manual) setInspector(true);
 }
 
 function renderNamespaceOptions() {
@@ -592,7 +600,7 @@ function syncMapNamespace(podsOnly = false) {
 }
 window.addEventListener("message", event => {
   if (event.origin !== location.origin || event.source !== el("map").contentWindow) return;
-  if (event.data?.type === "clusterium:map-ready") { syncMapNamespace(); syncMapPreferences(); }
+  if (event.data?.type === "clusterium:map-ready") { syncMapNamespace(); syncMapPreferences(); syncMapDock(true); }
   if (event.data?.type === "clusterium:map-settings-result") { receiveMapSetting(event.data); return; }
   if (event.data?.type === "clusterium:map-namespaces" && Array.isArray(event.data.namespaces)) {
     const names = event.data.namespaces.slice(0, 512).filter(ns => typeof ns === "string" && namespaceName.test(ns));
@@ -754,7 +762,9 @@ function parseNamespaceFlags(input) {
 }
 const logCommand = /^logs +([a-z0-9][a-z0-9.-]{0,252})(?: +-c +([a-z0-9][a-z0-9-]{0,62}))?(?: +(--previous|-p))?$/;
 const commandHistory = [];
-let historyIndex = 0, historyDraft = "", expanded = false, activeCommand;
+let historyIndex = 0, historyDraft = "", activeCommand;
+let dockMode = "closed", lastDockMode = "compact";
+const dockOpen = () => dockMode !== "closed";
 function terminalIdentity() { return admin ? "admin" : viewer ? "viewer" : "guest"; }
 function drawPrompt(target) {
   const user = node("span", terminalIdentity() + "@clusterium");
@@ -772,11 +782,13 @@ function syncPrompt() {
   role.textContent = tr(admin ? "Admin" : "Read-only");
   role.dataset.admin = String(admin);
   el("dock").setAttribute("aria-label", tr(admin ? "Terminal with admin access" : "Read-only terminal"));
+  if (el("terminal-command-guide").open) el("terminal-command-list").textContent = terminalHelpText();
   syncCompletion();
 }
 function syncComposer() {
   syncCompletion();
   el("query-form").setAttribute("aria-busy", String(Boolean(activeCommand)));
+  const expanded = dockMode === "expanded";
   el("terminal-expand").setAttribute("aria-pressed", String(expanded));
   el("terminal-expand").lastElementChild.textContent = tr(expanded ? "Restore" : "Expand");
 }
@@ -838,37 +850,74 @@ function clearTerminal() {
   historyDraft = "";
   syncComposer();
 }
-function setConsole(open) {
-  el("dock").hidden = !open;
-  el("terminal-scope").hidden = !open;
-  el("terminal-tools").hidden = !open;
-  el("toggle").setAttribute("aria-expanded", String(open));
-  if (!open) closeAdminAuth(false);
+let publishedDockMode, publishedDockInset;
+function syncMapDock(force = false) {
+  // Read the unanimated target in outer viewport pixels, not iframe dvh or
+  // the tray's interpolated height. Only target changes cross the frame.
+  const inset = el("terminal-inset").offsetHeight;
+  if (!force && dockMode === publishedDockMode && inset === publishedDockInset) return;
+  publishedDockMode = dockMode;
+  publishedDockInset = inset;
+  el("map").contentWindow?.postMessage({type: "clusterium:terminal-dock", mode: dockMode, inset}, location.origin);
+}
+// One target state drives both the accessible controls and the CSS transition.
+function setDock(mode, focusToggle = true) {
+  if (mode === dockMode) return;
+  const wasOpen = dockOpen();
+  dockMode = mode;
+  const open = dockOpen();
+  const dock = el("dock");
+  const tools = el("terminal-tools");
+  const toggle = el("toggle");
+
   if (open) {
-    syncPrompt();
-    syncComposer();
-    el("query").focus();
-    scrollToPrompt();
+    lastDockMode = mode;
+    if (!wasOpen && smallViewport()) setInspector(false);
   } else {
-    el("toggle").focus();
+    if (focusToggle || dock.contains(document.activeElement) || tools.contains(document.activeElement)) {
+      toggle.focus({preventScroll: true});
+    }
+    closeAdminAuth(false);
+  }
+
+  el("terminal-dock").dataset.mode = mode;
+  syncMapDock();
+  dock.inert = !open;
+  dock.setAttribute("aria-hidden", String(!open));
+  el("terminal-scope").hidden = !open;
+  tools.hidden = !open;
+  toggle.setAttribute("aria-expanded", String(open));
+  syncComposer();
+  if (open && !wasOpen) {
+    syncPrompt();
+    el("query").focus({preventScroll: true});
+    scrollToPrompt();
   }
 }
-el("toggle").onclick = () => {
-  const open = el("dock").hidden;
-  if (open && smallViewport()) setInspector(false);
-  setConsole(open);
+el("toggle").onclick = () => setDock(dockOpen() ? "closed" : lastDockMode);
+el("close-terminal").onclick = () => setDock("closed");
+el("open-command-guide").onclick = () => {
+  el("terminal-command-list").textContent = terminalHelpText();
+  el("terminal-command-guide").showModal();
 };
-el("close-terminal").onclick = () => setConsole(false);
-el("terminal-clear").onclick = () => {
-  el("output").replaceChildren();
-  el("query").focus();
-};
-el("terminal-expand").onclick = () => {
-  expanded = !expanded;
-  el("dock").classList.toggle("terminal-expanded", expanded);
-  scrollToPrompt();
-  syncComposer();
-};
+el("close-command-guide").onclick = () => el("terminal-command-guide").close();
+el("terminal-expand").onclick = () => setDock(dockMode === "expanded" ? "compact" : "expanded");
+el("terminal-tray").addEventListener("transitionend", event => {
+  if (event.target === el("terminal-tray") && event.propertyName === "height" && dockOpen() &&
+      (document.activeElement === el("query") || document.activeElement === el("admin-key"))) {
+    scrollToPrompt();
+  }
+});
+if (window.ResizeObserver) {
+  new window.ResizeObserver(() => syncMapDock()).observe(el("terminal-inset"));
+} else {
+  window.addEventListener("resize", () => syncMapDock());
+}
+mobileViewport.addEventListener("change", () => {
+  if (!smallViewport() || !dockOpen() || el("side").hidden) return;
+  if (el("side").contains(document.activeElement)) setDock("closed", false);
+  else setInspector(false);
+});
 const cmdInput = el("query");
 function rememberCommand(command) {
   if (commandHistory.at(-1) !== command) {
@@ -952,7 +1001,16 @@ document.addEventListener("selectionchange", () => {
   if (document.activeElement === cmdInput) syncCompletion();
 });
 el("dock").onclick = event => {
-  if (event.target === el("dock") && !window.getSelection()?.toString()) cmdInput.focus();
+  if (!dockOpen() || event.button !== 0 || event.detail > 1 ||
+      event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
+      event.target.closest?.("a, button, input, select, textarea, label, [contenteditable], [role='button']") ||
+      window.getSelection()?.toString()) return;
+  // A plain click in the transcript or prompt refocuses the active composer.
+  // Native text selection and the masked login input remain independent.
+  const input = el("admin-auth").hidden ? cmdInput : el("admin-key");
+  input.focus({preventScroll: true});
+  // Don't move old output away from the pointer between native double-clicks.
+  if (!el("output").contains(event.target)) scrollToPrompt();
 };
 el("dock").onkeydown = event => {
   if (event.isComposing || composing) return;
@@ -967,7 +1025,7 @@ el("dock").onkeydown = event => {
     scrollToPrompt();
     return;
   }
-  if (event.key === "Escape") { setConsole(false); return; }
+  if (event.key === "Escape") { event.preventDefault(); setDock("closed"); return; }
   if (event.target !== cmdInput) return;
   if (event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) {
     if (terminalControlKey(event.key.toLowerCase())) event.preventDefault();
@@ -1065,6 +1123,33 @@ async function queryPublic(match, logs, command, signal) {
     ["NAMESPACE", "NAME", "STATUS", "NODE"],
     items.map(p => [p.namespace, p.name, p.status, p.node || "—"]), command);
 }
+function terminalHelpText() {
+  const commands = [
+    tr("Kubernetes commands"),
+    "  kubectl get pods [-A | -n NAMESPACE]",
+    "  kubectl describe pod NAME [-n NAMESPACE]",
+  ];
+  if (viewer && logAccess) commands.push("  kubectl logs NAME [-n NAMESPACE] [-c CONTAINER] [--previous]");
+  if (!urlParams.has("share")) {
+    commands.push("", tr("Clusterium commands"));
+    if (admin) commands.push("  clusterium logout · clusterium update-key",
+      tr("update-key shows how to rotate the key on the trusted console host."));
+    else commands.push("  clusterium login");
+  }
+  if (admin) commands.push("", tr("Scoped admin commands"),
+    "  kubectl get deployments|services|events -n NAMESPACE",
+    tr("Namespace and Kubernetes permissions still apply."),
+    tr("Optional: the server must allow the target and you must confirm."),
+    "  kubectl rollout restart deployment/NAME -n NAMESPACE",
+    "  kubectl rollout restart statefulset/NAME -n NAMESPACE",
+    tr("StatefulSet restart requires an exact per-object grant."),
+    "  kubectl scale deployment NAME --replicas=N -n NAMESPACE (1–10)",
+  );
+  commands.push("", "  whoami · clear · help", "", tr("Keyboard shortcuts"),
+    tr("Tab: Complete · ↑/↓: History · Ctrl+C: Cancel · Ctrl+L: Clear screen"),
+    tr("Ctrl+A/E: Start/end of line · Ctrl+U: Delete before cursor"));
+  return commands.join("\n");
+}
 async function query(line, signal) {
   const entered = line.trim();
   if (!entered) return;
@@ -1081,23 +1166,17 @@ async function query(line, signal) {
   if (input === "clear") { rememberCommand("clear"); el("output").replaceChildren(); return; }
   if (input === "help") {
     rememberCommand("help");
-    const commands = [admin ? "Available commands (changes require confirmation):" : "Available commands (read-only):", "  kubectl get pods [-A | -n NAMESPACE]", "  kubectl describe pod NAME [-n NAMESPACE]"];
-    if (logAccess) commands.push("  kubectl logs NAME [-n NAMESPACE] [-c CONTAINER] [--previous]");
-    if (!urlParams.has("share")) commands.push("  clusterium login · clusterium logout · clusterium update-key");
-    if (admin) commands.push(
-      "  kubectl get deployments|services|events -n NAMESPACE",
-      "  kubectl rollout restart deployment NAME -n NAMESPACE",
-      "  kubectl scale deployment NAME --replicas=N -n NAMESPACE (1–10)",
-    );
-    commands.push("  whoami · clear · help", "",
-      "Tab: Complete · ↑/↓: History · Ctrl+C: Cancel · Ctrl+L: Clear screen",
-      "Ctrl+A/E: Start/end of line · Ctrl+U: Delete before cursor");
-    printTerminal(commands.join("\n"), "help");
+    printTerminal(terminalHelpText(), "help");
     return;
   }
   if (input === "whoami") { rememberCommand("whoami"); printTerminal(terminalIdentity(), "whoami"); return; }
   const scoped = entered.startsWith("kubectl ") && (writeAdminCommand(input) || readAdminCommand(input));
   if (scoped) { await runAdminKubeCommand(scoped, entered, signal); return; }
+  if (/^kubectl +rollout +restart(?: |$)/.test(entered)) {
+    el("query").value = entered;
+    printTerminal("Use kubectl rollout restart deployment/NAME -n NAMESPACE or kubectl rollout restart statefulset/NAME -n NAMESPACE.");
+    return;
+  }
   const parsed = parseNamespaceFlags(input);
   const logs = parsed && logCommand.exec(parsed.input);
   const match = parsed && readCommand.exec(parsed.input);
@@ -1190,7 +1269,7 @@ function closeAdminAuth(focus = true) {
   el("admin-key").readOnly = false;
   el("admin-auth").hidden = true;
   el("query-form").hidden = false;
-  if (focus && wasOpen && !el("dock").hidden) cmdInput.focus();
+  if (focus && wasOpen && dockOpen()) cmdInput.focus();
 }
 el("admin-auth").onkeydown = event => {
   if (event.isComposing) return;
@@ -1231,7 +1310,7 @@ el("admin-auth").onsubmit = async event => {
     if (keyExchange === attempt) {
       keyExchange = undefined;
       field.readOnly = false;
-      if (!el("dock").hidden && !el("admin-auth").hidden) field.focus();
+      if (dockOpen() && !el("admin-auth").hidden) field.focus();
     }
   }
 };
@@ -1264,6 +1343,9 @@ const adminResources = new Map([
 ]);
 const objectName = "[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?";
 const restartCommand = new RegExp("^rollout +restart +deployment(?: +|/)(" + objectName + ") +-n +([^ ]+)$");
+const statefulRestartCommand = new RegExp("^rollout +restart +statefulset/(" + objectName + ") +-n +([^ ]+)$");
+const workloadKind = target => target.kind ?? "deployment";
+const workloadLabel = target => workloadKind(target) === "statefulset" ? "StatefulSet" : "Deployment";
 const scaleCommand = new RegExp("^scale +deployment(?: +|/)(" + objectName + ") +--replicas=(10|[1-9]) +-n +([^ ]+)$");
 function readAdminCommand(input) {
   const parsed = parseNamespaceFlags(input);
@@ -1274,6 +1356,8 @@ function readAdminCommand(input) {
 function writeAdminCommand(input) {
   const restart = restartCommand.exec(input);
   if (restart) return {action: "restart", name: restart[1], namespace: restart[2]};
+  const statefulRestart = statefulRestartCommand.exec(input);
+  if (statefulRestart) return {kind: "statefulset", action: "restart", name: statefulRestart[1], namespace: statefulRestart[2]};
   const scale = scaleCommand.exec(input);
   if (scale) return {action: "scale", name: scale[1], namespace: scale[3], replicas: Number(scale[2])};
 }
@@ -1326,12 +1410,25 @@ async function runAdminKubeCommand(scoped, command, signal) {
         loseViewer();
         printTerminal("Admin session expired. Type clusterium login.");
         break;
-      case 403: printTerminal("This operation is not allowed for the session or target.", command); break;
-      case 409: printTerminal("The cluster state changed. Run the command again to review a fresh confirmation.", command); break;
+      case 400: printTerminal("Invalid or unsupported workload action. Check the command and console version.", command); break;
+      case 403:
+        if (error.actionError === "grant-required") {
+          printTerminal("This workload action is not enabled for the named target. Ask the console administrator to configure its exact grant.", command);
+        } else if (error.actionError === "rbac-denied") {
+          printTerminal("Kubernetes denied the operation. Check the console ServiceAccount permissions in this namespace.", command);
+        } else {
+          printTerminal("This operation is not allowed for the session or target.", command);
+        }
+        break;
+      case 409:
+        printTerminal(error.actionError === "restart-strategy" ?
+          "This StatefulSet does not use an unpartitioned RollingUpdate. No restart was sent." :
+          "The cluster state changed. Run the command again to review a fresh confirmation.", command);
+        break;
       case 429: printTerminal("Too many requests. Try again later.", command); break;
       default:
         printTerminal(activeCommand?.committing ?
-          "Change outcome is unknown. Check the deployment before trying again." : "Could not read the requested cluster state.", command);
+          "Change outcome is unknown. Check the " + workloadLabel(scoped) + " before trying again." : "Could not read the requested cluster state.", command);
     }
   }
 }
@@ -1347,12 +1444,13 @@ function confirmAdminChange(target, preview, signal) {
   const count = value => Number.isSafeInteger(value) && value >= 0 && value <= 2147483647;
   if (typeof preview.confirmation !== "string" || !/^[0-9a-f]{64}$/.test(preview.confirmation) ||
       !(expiry > 0 && expiry <= 60000) ||
-      preview.action !== target.action || preview.namespace !== target.namespace || preview.name !== target.name ||
+      workloadKind(preview) !== workloadKind(target) || preview.action !== target.action ||
+      preview.namespace !== target.namespace || preview.name !== target.name ||
       !count(preview.currentReplicas) || preview.replicas !== (target.replicas ?? preview.currentReplicas)) {
     throw new Error("Invalid preview");
   }
   const dialog = el("admin-confirm");
-  el("admin-confirm-target").textContent = "Deployment " + target.namespace + "/" + target.name;
+  el("admin-confirm-target").textContent = workloadLabel(target) + " " + target.namespace + "/" + target.name;
   el("admin-confirm-impact").textContent = target.action === "scale" ?
     "Scale replica count: " + preview.currentReplicas + " → " + preview.replicas :
     "Restart rollout. Desired replicas remain " + preview.currentReplicas + ". Running Pods may be replaced.";
@@ -1362,7 +1460,7 @@ function confirmAdminChange(target, preview, signal) {
       clearTimeout(timer);
       signal.removeEventListener("abort", cancel);
       dialog.close();
-      if (!el("dock").hidden) cmdInput.focus();
+      if (dockOpen()) cmdInput.focus();
       resolve(accepted);
     }};
     const timer = setTimeout(cancel, expiry);
@@ -1395,10 +1493,10 @@ async function requestAdminChange(target, command, signal) {
   const result = await (await request("/actions/confirm", signal, "POST",
     JSON.stringify({confirmation: preview.confirmation}))).json();
   if (signal.aborted) return;
-  if (result.accepted !== true || result.action !== target.action || result.namespace !== target.namespace ||
-      result.name !== target.name || result.replicas !== preview.replicas) throw new Error("Unexpected action response");
+  if (result.accepted !== true || workloadKind(result) !== workloadKind(target) || result.action !== target.action ||
+      result.namespace !== target.namespace || result.name !== target.name || result.replicas !== preview.replicas) throw new Error("Unexpected action response");
   printTerminal(target.action === "scale" ? "Scale accepted. Watch the deployment for changes." :
-    "Restart accepted. Watch the deployment rollout.", command);
+    "Restart accepted. Watch the " + (workloadKind(target) === "statefulset" ? "StatefulSet" : "deployment") + " rollout.", command);
 }
 
 el("query-form").onsubmit = async event => {
@@ -1416,7 +1514,7 @@ el("query-form").onsubmit = async event => {
     if (activeCommand === command) {
       activeCommand = undefined;
       syncComposer();
-      if (!el("dock").hidden && document.activeElement === document.body) cmdInput.focus();
+      if (dockOpen() && document.activeElement === document.body) cmdInput.focus();
     }
   }
 };

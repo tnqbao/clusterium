@@ -2,7 +2,7 @@
 
 **The Core and Agent do not gain any new permissions.** The ordinary console
 manifest does not grant writes. Only the HTTPS browser console supports admin
-sessions. The local administrator opts in to each Deployment action separately.
+sessions. The local administrator opts in to each named workload action separately.
 The console does not run kubectl, a shell or user-supplied patches.
 
 ## Read resources
@@ -54,10 +54,14 @@ subjects:
 
 ## Enable one named action, only when needed
 
-Leave `CONSOLE_WRITE_DEPLOYMENTS` unset to disable **all** writes. To opt in,
-configure a comma-separated list of exact `namespace/name:action` grants (64
-maximum, no wildcards). Each namespace must also be listed in
-`CONSOLE_NAMESPACES`. Do not grant control of the console itself, privileged
+Leave both `CONSOLE_WRITE_DEPLOYMENTS` and `CONSOLE_WRITE_WORKLOADS` unset to
+disable **all** writes. Only names listed in `CONSOLE_NAMESPACES` can be granted.
+There are at most 64 distinct grants across the two variables, with no wildcards.
+
+### Deployment restart or scale
+
+`CONSOLE_WRITE_DEPLOYMENTS` accepts a comma-separated list of exact
+`namespace/name:action` grants. Do not grant control of the console itself, privileged
 workloads or system namespaces. The server rejects `kube-*` and the sample
 `clusterium-private-console` name.
 
@@ -108,17 +112,59 @@ kubectl scale deployment api --replicas=3 -n shop
 kubectl rollout restart deployment/api -n shop
 ```
 
-Review namespace, target and count before approving. A preview is not a
-mutation. It is bound to the current admin session, Deployment UID, resource
+### StatefulSet restart only
+
+Both a console grant **and** Kubernetes RBAC must be configured. An admin key
+does not enable this command by itself. As an example, set
+`CONSOLE_WRITE_WORKLOADS=shop/statefulset/db:restart` in the **private Console**
+Deployment environment; include `shop` in `CONSOLE_NAMESPACES`. This does not
+affect the separate Deployment grants. Review application readiness, storage
+and the replacement order before opting in. Use an individual namespaced Role
+and RoleBinding for each explicitly approved target, for example:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: clusterium-console-db-restart, namespace: shop}
+rules:
+  - apiGroups: ["apps"]
+    resources: ["statefulsets"]
+    resourceNames: ["db"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: clusterium-console-db-restart, namespace: shop}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: clusterium-console-db-restart}
+subjects:
+  - {kind: ServiceAccount, name: clusterium-private-console, namespace: clusterium}
+```
+
+The normal install provides no StatefulSet patch grant. Restrict the named
+target with admission policy before enabling this operation, since Kubernetes
+RBAC cannot grant just one patch field. The console writes only the restart
+annotation and checks identity and resource version. It rejects `OnDelete`
+and partitioned `RollingUpdate` rather than implying the whole StatefulSet
+will restart. StatefulSet scale, deletion and arbitrary patches are unsupported.
+
+```text
+kubectl rollout restart statefulset/db -n shop
+```
+
+### Confirm a change
+
+Review kind, namespace, target and count before approving. A preview is not a
+mutation. It is bound to the current admin session, workload kind, UID, resource
 version and desired replica count. Confirm within 30 seconds. Only the
 single-use confirmation, never a client patch, is accepted. Maximum 32 pending
 confirmations. Changed objects, expired sessions and expired confirmations
 require a fresh preview. The typed scale update and restart patch include
 identity and revision preconditions. An accepted request is **not** proof
-of a completed rollout. If interrupted or timed out, check actual Deployment
+of a completed rollout. If interrupted or timed out, check actual workload
 state before retrying; cancellation cannot reverse a request already accepted
 by Kubernetes.
 
 To disable actions, revoke the specific control RoleBinding and remove
-`CONSOLE_WRITE_DEPLOYMENTS` from the console deployment. No Kubernetes
+the exact grant from `CONSOLE_WRITE_DEPLOYMENTS` or `CONSOLE_WRITE_WORKLOADS`
+in the Console Deployment. No Kubernetes
 changes are performed by the default quick start for this feature.

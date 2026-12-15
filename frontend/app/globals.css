@@ -908,6 +908,16 @@ select:focus-visible {
   background: var(--signal);
 }
 [data-pod-alert="crash"] { --signal: #da233f; color: #fff; }
+[data-pod-lamp="ready"]:not([data-constructing]) > span::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: #61f0af;
+  vertical-align: 0.12em;
+}
 .pod-status { margin-left: 6px; border-radius: 4px; padding: 2px 4px; }
 .pod-pin {
   position: absolute;
@@ -955,6 +965,15 @@ select:focus-visible {
 .ops-embedded .toolbar .search-input { flex: 2 1 140px; min-width: 0; }
 .ops-embedded .workspace { flex-direction: row; overflow: hidden; }
 .ops-embedded .map { flex: 1 1 auto; height: auto; min-height: 0; }
+/* The parent supplies the outer viewport inset. Only scrolling lists, not
+   the WebGL canvas, need room to reveal their last row or pager. */
+.ops-embedded .list-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: calc(20px + var(--terminal-inset, 0px));
+  scroll-padding-bottom: var(--terminal-inset, 0px);
+}
 
 .map-json-button { white-space: nowrap; cursor: pointer; }
 .map-json-notice { font-size: .8rem; }

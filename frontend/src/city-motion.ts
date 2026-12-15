@@ -2,14 +2,6 @@ import type * as THREE from 'three';
 
 export type Motion = (seconds: number) => void;
 
-export const CONSTRUCTION_DURATION_MS = 2400;
-export const MAX_CONCURRENT_CONSTRUCTIONS = 12;
-
-export function constructionHeight(elapsedMs: number): number {
-  const t = Math.max(0, Math.min(1, elapsedMs / CONSTRUCTION_DURATION_MS));
-  return 0.12 + 0.88 * (t * t * (3 - 2 * t));
-}
-
 // Moving parcel IDs stay separate during mesh batching. Each object moves on
 // the conveyor authored for it in message-broker.glb, not along a global axis.
 export function movingPart(asset: string, name: string) {
