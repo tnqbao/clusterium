@@ -5,6 +5,7 @@ import { runInNewContext } from "node:vm";
 
 // Run the shipped shell and submit handler, not a second command parser. The
 // only network responses are the fixture Viewer session and one Pod.
+type ClickEvent = {target: Element; button: number; detail: number; ctrlKey?: boolean};
 type KeyModifiers = { shiftKey?: boolean; isComposing?: boolean; ctrlKey?: boolean; metaKey?: boolean };
 type KeyEvent = KeyModifiers & { target: Element; key: string; preventDefault(): void };
 
@@ -32,7 +33,9 @@ class Element {
   contains(other: Element | null): boolean { return other === this || this.children.some(child => child.contains(other)); }
   showModal() { this.open = true; }
   close() { this.open = false; }
-  onclick?: () => void;
+  interactive = false;
+  closest() { return this.interactive ? this : null; }
+  onclick?: (event?: ClickEvent) => void;
   onsubmit?: (event: { preventDefault(): void }) => Promise<void>;
   setAttribute(name: string, value: string) { this.attrs.set(name, value); }
   addEventListener() {}
@@ -131,6 +134,9 @@ async function workspace(search: string, options: {admin?: boolean; reply?: (cal
     resizeInset(height: number) { get("terminal-inset").offsetHeight = height; syncInset(); },
     setMobile(matches: boolean) { viewport.matches = matches; viewport.change(); },
     selectPage(text: string) { pageSelection = text; },
+    clickDock(target: Element, extra: Partial<ClickEvent> = {}) {
+      get("dock").onclick!({target, button: 0, detail: 1, ...extra});
+    },
     resolvePublic(id: number, name: string) {
       onMessage({origin: "https://console.example.org", source: mapWindow, data: {
         type: "clusterium:public-pods-result", id, ready: true,
@@ -474,4 +480,41 @@ test("Admin asks for operator CLI rotation and logout uses an exact endpoint", a
   assert.equal(work.calls.at(-1)?.method, "DELETE");
   assert.equal(work.calls.at(-1)?.url, "/ops/auth/key");
   assert.deepEqual(work.navigations, ["/"]);
+});
+
+
+test("clicking terminal output focuses the active input without stealing selection or control clicks", async () => {
+  const work = await workspace("");
+  const output = work.get("output");
+  const line = new Element();
+  output.append(line);
+  const query = work.get("query");
+  work.clickDock(line);
+  work.get("toggle").onclick!();
+  work.type("kubectl g");
+  output.focus();
+  work.clickDock(line);
+  assert.equal(work.focused(), query);
+  assert.equal(query.value, "kubectl g");
+
+  output.focus();
+  work.selectPage("copied text");
+  work.clickDock(line);
+  assert.equal(work.focused(), output);
+  work.selectPage("");
+  work.clickDock(line, {detail: 2});
+  work.clickDock(line, {ctrlKey: true});
+  work.clickDock(line, {button: 2});
+  const control = new Element();
+  control.interactive = true;
+  work.clickDock(control);
+  assert.equal(work.focused(), output);
+
+  await work.submit("clusterium login");
+  output.focus();
+  work.clickDock(line);
+  assert.equal(work.focused(), work.get("admin-key"));
+  work.get("toggle").onclick!();
+  work.clickDock(line);
+  assert.equal(work.focused(), work.get("toggle"));
 });
