@@ -28,17 +28,12 @@ const copyVI = {
   "Clear output": "Xóa kết quả",
   "Expand": "Mở rộng",
   "Restore": "Thu gọn",
-  "Suggested commands": "Lệnh gợi ý",
-  "List Pods": "Xem Pod",
-  "Inspect Pod": "Chi tiết Pod",
-  "History": "Lịch sử",
   "Help": "Trợ giúp",
-  "Run": "Chạy",
-  "Running…": "Đang chạy…",
+  "Tab completes kubectl, Enter runs, ↑ and ↓ browse history. Type help for commands.": "Tab điền lệnh kubectl, Enter chạy, ↑ và ↓ xem lịch sử. Gõ help để xem lệnh.",
+  "Tab to complete: ": "Nhấn Tab để điền: ",
   "Command output": "Kết quả lệnh",
-  "Start with List Pods, or type a command below.": "Chọn Xem Pod hoặc nhập lệnh ở dưới.",
   "Replace POD with a Pod name, or select one on the map.": "Thay POD bằng tên Pod, hoặc chọn một Pod trên bản đồ.",
-  "That command is not supported here. Try a suggested command above, or run help.": "Terminal không hỗ trợ lệnh này. Chọn lệnh gợi ý ở trên hoặc chạy help.",
+  "Unsupported command. Type help for available commands.": "Lệnh không được hỗ trợ. Gõ help để xem các lệnh có sẵn.",
   "Could not run this command. Try again.": "Không chạy được lệnh. Thử lại nhé.",
   "Sharing and access": "Chia sẻ và truy cập",
   "Access mode": "Chế độ truy cập",
@@ -48,8 +43,6 @@ const copyVI = {
   "Editor needs a separate write policy. Sharing never grants access.": "Editor cần quyền ghi riêng. Link chia sẻ không cấp quyền.",
   "Open mode": "Mở chế độ",
   "Sign in with an approved Viewer account to read Pod logs. This link does not grant permission.": "Đăng nhập bằng tài khoản Viewer được cấp quyền để đọc log Pod. Link này không cấp quyền.",
-  "Suggestions": "Gợi ý",
-  "↑ ↓ History": "↑ ↓ Lịch sử",
   "Share": "Chia sẻ",
   "Share read-only map": "Chia sẻ bản đồ chỉ xem",
   "Anyone with this link can view the public map. No logs or control.": "Ai có link đều xem được bản đồ công khai, không có log hay Control.",
@@ -144,7 +137,7 @@ const prefs = (() => {
 })();
 const tr = text => prefs.language === "vi" && Object.hasOwn(copyVI, text) ? copyVI[text] : text;
 const staticCopy = [...document.querySelectorAll("button, strong, span, h2, h3, p, [data-copy]")].flatMap(node => {
-  if (node.matches("#mode,#control") || node.children.length > 0 || node.closest("#output") && !node.classList.contains("terminal-hint")) return [];
+  if (node.matches("#mode,#control") || node.children.length > 0 || node.closest("#output")) return [];
   const key = node.dataset.copy || node.textContent.trim();
   return Object.hasOwn(copyVI, key) ? [[node, key]] : [];
 });
@@ -508,7 +501,6 @@ function installLogControls(granted) {
     load.className = "primary";
     load.disabled = Boolean(logRequest) || !current || !el("container").value;
   }
-  button("quick", "log-quick-slot", "suggest-logs", "logs", () => fillCommand("kubectl logs POD"));
 }
 function setInspector(open) {
   open = open && viewer;
@@ -741,37 +733,43 @@ function parseNamespaceFlags(input) {
 const logCommand = /^logs +([a-z0-9][a-z0-9.-]{0,252})(?: +-c +([a-z0-9][a-z0-9-]{0,62}))?(?: +(--previous|-p))?$/;
 const commandHistory = [];
 let historyIndex = 0, historyDraft = "", running = false, submitting = false, expanded = false;
-function prompt() {
-  return (viewer ? "viewer@clusterium:" + (scope() || "all") : "guest@clusterium:~") + "$";
+function drawPrompt(target) {
+  const user = node("span", (viewer ? "viewer" : "guest") + "@clusterium");
+  user.className = "terminal-user";
+  const colon = node("span", ":");
+  colon.className = "terminal-colon";
+  const dir = node("span", "~");
+  dir.className = "terminal-dir";
+  target.replaceChildren(user, colon, dir, node("span", "$"));
 }
 function syncPrompt() {
-  el("prompt").textContent = prompt();
+  drawPrompt(el("prompt"));
   el("terminal-scope").textContent = scope() || tr("All namespaces");
+  syncCompletion();
 }
 function syncComposer() {
-  el("query-run").disabled = submitting || !el("query").value.trim();
-  el("terminal-run-label").textContent = tr(submitting ? "Running…" : "Run");
+  syncCompletion();
   el("query-form").setAttribute("aria-busy", String(submitting));
   el("terminal-expand").setAttribute("aria-pressed", String(expanded));
   el("terminal-expand").lastElementChild.textContent = tr(expanded ? "Restore" : "Expand");
 }
 function appendTerminal(command, content) {
   const output = el("output");
-  output.querySelector(".terminal-hint")?.remove();
   const entry = document.createElement("div");
   entry.className = "terminal-entry";
   if (command) {
     const commandLine = node("div", "");
     commandLine.className = "terminal-command-line";
-    const prefix = node("span", prompt() + " ");
+    const prefix = node("span", "");
+    drawPrompt(prefix);
     prefix.className = "terminal-prompt";
-    commandLine.append(prefix, document.createTextNode(command));
+    commandLine.append(prefix, document.createTextNode(" " + command));
     entry.append(commandLine);
   }
   entry.append(content);
   output.append(entry);
   while (output.childElementCount > 20) output.firstElementChild.remove();
-  output.scrollTop = output.scrollHeight;
+  scrollToPrompt();
 }
 function printTerminal(text, command) {
   appendTerminal(command, node("pre", text || ""));
@@ -795,7 +793,13 @@ function printPodTable(summary, headings, rows, command) {
   item.append(caption, table);
   appendTerminal(command, item);
 }
+function scrollToPrompt() {
+  const dock = el("dock");
+  dock.scrollTop = dock.scrollHeight;
+}
 function clearTerminal() {
+  cmdInput.value = "";
+  syncCompletion();
   el("output").replaceChildren();
   commandHistory.length = 0;
   historyIndex = 0;
@@ -803,12 +807,15 @@ function clearTerminal() {
 }
 function setConsole(open) {
   el("dock").hidden = !open;
+  el("terminal-scope").hidden = !open;
+  el("terminal-tools").hidden = !open;
   el("toggle").setAttribute("aria-expanded", String(open));
   el("caret").textContent = open ? "⌄" : "⌃";
   if (open) {
     syncPrompt();
     syncComposer();
     el("query").focus();
+    scrollToPrompt();
   } else {
     el("toggle").focus();
   }
@@ -826,6 +833,7 @@ el("terminal-clear").onclick = () => {
 el("terminal-expand").onclick = () => {
   expanded = !expanded;
   el("dock").classList.toggle("terminal-expanded", expanded);
+  scrollToPrompt();
   syncComposer();
 };
 const cmdInput = el("query");
@@ -837,27 +845,76 @@ function rememberCommand(command) {
   historyIndex = commandHistory.length;
   historyDraft = "";
 }
-function fillCommand(template) {
-  const offset = template.indexOf("POD");
-  cmdInput.value = offset >= 0 && current ? template.replace("POD", current.name) : template;
-  cmdInput.focus();
-  if (offset >= 0 && !current) cmdInput.setSelectionRange(offset, offset + 3);
-  else cmdInput.setSelectionRange(cmdInput.value.length, cmdInput.value.length);
-  historyIndex = commandHistory.length;
-  syncComposer();
+// Complete only supported commands, using data already authorized and displayed.
+// Never ask the cluster for suggestions or treat typed input as shell syntax.
+function kubectlCompletion(value) {
+  if (!/^kubectl(?: |$)/.test(value) || value.length >= 384) return "";
+  const choices = ["kubectl get pods", "kubectl describe pod "];
+  if (logAccess && viewer) choices.push("kubectl logs ");
+  // A complete command is a stopping point. Offer flags after a space.
+  if (value.startsWith("kubectl get pods ")) choices.push("kubectl get pods -A", "kubectl get pods -n ");
+  let result = choices.find(choice => choice.startsWith(value) && choice !== value);
+  if (result) return result;
+  const ns = /^(kubectl (?:get pods|describe pod [a-z0-9.-]+|logs [a-z0-9.-]+) (?:-n |--namespace[ =]))([a-z0-9-]*)$/.exec(value);
+  if (ns && (!value.startsWith("kubectl logs ") || (viewer && logAccess))) {
+    const list = viewer ? viewerNamespaces : publicNamespaces;
+    const match = list.find(name => name.startsWith(ns[2]));
+    if (match) result = ns[1] + match;
+  }
+  const pod = /^(kubectl (?:describe pod|logs) )([a-z0-9.-]*)$/.exec(value);
+  if (pod && viewer && (logAccess || !value.startsWith("kubectl logs "))) {
+    const eligible = item => (!scope() || scope() === item.namespace) && item.name.startsWith(pod[2]);
+    const match = current && eligible(current) ? current : items.find(eligible);
+    if (match) result = pod[1] + match.name;
+  }
+  return result && result !== value && result.length <= 384 ? result : "";
 }
-for (const button of el("dock").querySelectorAll("[data-command]")) {
-  button.onclick = () => fillCommand(button.dataset.command);
+let composing = false;
+function activeCompletion() {
+  if (composing || submitting || document.activeElement !== cmdInput ||
+      cmdInput.selectionStart !== cmdInput.value.length || cmdInput.selectionEnd !== cmdInput.value.length) return "";
+  return kubectlCompletion(cmdInput.value);
 }
-cmdInput.oninput = () => { historyIndex = commandHistory.length; syncComposer(); };
+function syncCompletion() {
+  const match = activeCompletion();
+  el("query-prefix").textContent = match ? cmdInput.value : "";
+  el("query-ghost").textContent = match.slice(cmdInput.value.length);
+  el("query-mirror").scrollLeft = cmdInput.scrollLeft;
+  const status = el("query-completion");
+  const label = match ? tr("Tab to complete: ") + match : "";
+  if (status.textContent !== label) status.textContent = label;
+}
+cmdInput.oninput = () => { historyIndex = commandHistory.length; syncCompletion(); scrollToPrompt(); };
+cmdInput.oncompositionstart = () => { composing = true; syncCompletion(); };
+cmdInput.oncompositionend = () => { composing = false; syncCompletion(); };
+cmdInput.onfocus = cmdInput.onblur = cmdInput.onclick = cmdInput.onkeyup = syncCompletion;
+cmdInput.onscroll = () => { el("query-mirror").scrollLeft = cmdInput.scrollLeft; };
+document.addEventListener("selectionchange", () => {
+  if (document.activeElement === cmdInput) syncCompletion();
+});
+el("dock").onclick = event => {
+  if (event.target === el("dock") && !window.getSelection()?.toString()) cmdInput.focus();
+};
 el("dock").onkeydown = event => {
+  if (event.isComposing || composing) return;
+  if (event.target === cmdInput && event.key === "Tab" && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+    const match = activeCompletion();
+    if (!match) return;
+    event.preventDefault();
+    cmdInput.value = match;
+    cmdInput.setSelectionRange(match.length, match.length);
+    historyIndex = commandHistory.length;
+    syncCompletion();
+    scrollToPrompt();
+    return;
+  }
   if (event.key === "Escape") { setConsole(false); return; }
   if (event.target !== cmdInput) return;
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "l") {
     event.preventDefault();
     el("output").replaceChildren();
   } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
-    if (!commandHistory.length) return;
+    if (!commandHistory.length || (event.key === "ArrowDown" && historyIndex === commandHistory.length)) return;
     event.preventDefault();
     if (historyIndex === commandHistory.length && event.key === "ArrowUp") historyDraft = cmdInput.value;
     historyIndex = Math.max(0, Math.min(commandHistory.length, historyIndex + (event.key === "ArrowUp" ? -1 : 1)));
@@ -928,7 +985,7 @@ async function query(line) {
   const match = parsed && readCommand.exec(parsed.input);
   if (!logs && (!match || (match[1] === "describe" && !match[3]))) {
     el("query").value = entered;
-    printTerminal(tr("That command is not supported here. Try a suggested command above, or run help."));
+    printTerminal(tr("Unsupported command. Type help for available commands."));
     return;
   }
   const command = "kubectl " + input;
@@ -993,7 +1050,7 @@ async function query(line) {
 }
 el("query-form").onsubmit = async event => {
   event.preventDefault();
-  if (submitting || !cmdInput.value.trim()) return;
+  if (submitting || composing || !cmdInput.value.trim()) return;
   submitting = true;
   syncComposer();
   try { await query(cmdInput.value); }
@@ -1001,7 +1058,7 @@ el("query-form").onsubmit = async event => {
   finally {
     submitting = false;
     syncComposer();
-    if (!el("dock").hidden && (document.activeElement === document.body || document.activeElement === el("query-run"))) cmdInput.focus();
+    if (!el("dock").hidden && document.activeElement === document.body) cmdInput.focus();
   }
 };
 window.addEventListener("pagehide", () => {
@@ -1009,6 +1066,7 @@ window.addEventListener("pagehide", () => {
   clearLog();
   el("control-password").value = "";
   el("query").value = "";
+  syncCompletion();
 });
 window.addEventListener("pageshow", e => { if (e.persisted && privateView) refresh(true); });
 el("viewer-logout").onclick = async () => {
