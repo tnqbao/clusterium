@@ -27,6 +27,7 @@ type console struct {
 	step       stepUp
 	now        func() time.Time
 	requests   chan struct{}
+	scoped     *scopedOps
 }
 
 func problem(w http.ResponseWriter, message string, code int) { http.Error(w, message, code) }
@@ -130,6 +131,9 @@ func (c *console) servePrivate(w http.ResponseWriter, r *http.Request) {
 	case "/private-console/v1/control":
 		c.control(w, r)
 	default:
+		if c.scoped != nil && c.scoped.serve(w, r, c, adminCookie) {
+			return
+		}
 		c.inventory(w, r)
 	}
 }

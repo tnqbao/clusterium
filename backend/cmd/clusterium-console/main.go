@@ -98,6 +98,12 @@ func run(ctx context.Context) error {
 		}
 	}
 	ops := &console{web: web, origin: origin, login: login, access: access, namespaces: namespaces, src: kubePods{k}, ui: ui, now: time.Now, requests: make(chan struct{}, 8)}
+	if web != nil {
+		ops.scoped, err = newScopedOps(cfg, k, namespaces, os.Getenv("CONSOLE_WRITE_DEPLOYMENTS"), ops.now)
+		if err != nil {
+			return err
+		}
+	}
 	var view net.Listener
 	if web != nil {
 		view, err = net.Listen("tcp", ":8080")
