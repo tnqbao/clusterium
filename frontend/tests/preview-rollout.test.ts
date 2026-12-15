@@ -12,12 +12,8 @@ test("the bounded sample uses live deltas for CrashLoop, dismantle and replaceme
   assert.equal(entity(crash.state, "sample-api-v1")?.pod_failure, "CrashLoopBackOff");
   assert.equal(crash.state.podEnds, undefined);
 
-  const retiring = sample.advance()!;
-  assert.equal(entity(retiring.state, "sample-api-v1")?.terminating, true);
-  assert.deepEqual(retiring.state.podEnds, ["sample-api-v1"]);
-
   const pending = sample.advance()!;
-  assert.equal(entity(pending.state, "sample-api-v1"), undefined);
+  assert.equal(entity(pending.state, "sample-api-v1")?.terminating, false);
   assert.equal(entity(pending.state, "sample-api-v2")?.node_name, "");
   assert.equal(pending.state.podStarts, undefined);
 
@@ -28,6 +24,14 @@ test("the bounded sample uses live deltas for CrashLoop, dismantle and replaceme
   const ready = sample.advance()!;
   assert.equal(entity(ready.state, "sample-api-v2")?.ready, true);
   assert.equal(ready.state.podStarts, undefined);
+  assert.equal(entity(ready.state, "sample-api-v1")?.terminating, false);
+  const retiring = sample.advance()!;
+  assert.equal(entity(retiring.state, "sample-api-v1")?.terminating, true);
+  assert.deepEqual(retiring.state.podEnds, ["sample-api-v1"]);
+  assert.equal(entity(retiring.state, "sample-api-v2")?.ready, true);
+  const completed = sample.advance()!;
+  assert.equal(entity(completed.state, "sample-api-v1"), undefined);
+  assert.equal(entity(completed.state, "sample-api-v2")?.ready, true);
   assert.equal(sample.nextDelay(), undefined);
   assert.equal(sample.advance(), null);
 

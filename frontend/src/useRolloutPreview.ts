@@ -34,10 +34,11 @@ const events: ReadonlyArray<{
   changes: ReadonlyArray<{ uid: string; entity?: Entity }>;
 }> = [
   {delay: 850, label: "Old Pod: CrashLoopBackOff", changes: [{uid: OLD, entity: failure}]},
-  {delay: 1450, label: "Rollout: old Pod dismantling", changes: [{uid: OLD, entity: {...failure, terminating: true}}]},
-  {delay: 1500, label: "Replacement Pending", changes: [{uid: OLD}, {uid: NEXT, entity: pending}]},
-  {delay: 900, label: "Replacement scheduled and building", changes: [{uid: NEXT, entity: {...pending, node_name: NODE}}]},
-  {delay: 2700, label: "Replacement Ready", changes: [{uid: NEXT, entity: pod(NEXT, NODE)}]},
+  {delay: 1250, label: "Replacement Pending · awaiting node", changes: [{uid: NEXT, entity: pending}]},
+  {delay: 950, label: "Replacement scheduled · assembling", changes: [{uid: NEXT, entity: {...pending, node_name: NODE}}]},
+  {delay: 1450, label: "Replacement Ready · both Pods present", changes: [{uid: NEXT, entity: pod(NEXT, NODE)}]},
+  {delay: 1200, label: "Old Pod Terminating · roof first", changes: [{uid: OLD, entity: {...failure, terminating: true}}]},
+  {delay: 1050, label: "Rollout complete · replacement Ready", changes: [{uid: OLD}]},
 ];
 
 export function createRolloutSample(baseline = 0) {
@@ -48,7 +49,9 @@ export function createRolloutSample(baseline = 0) {
   ];
   if (!store.replaceSnapshot({
     epoch: EPOCH, sequence: 0,
-    entities: [...nodes, oldPod, pod("sample-worker-app", NODE)],
+    // Seed both columns so the replacement occupies a vacant, in-frame
+    // lot without moving the original Pod or changing the camera.
+    entities: [...nodes, oldPod, pod("sample-worker-app", NODE), pod("sample-worker-queue", NODE)],
     edges: [], agents: [], flows: [],
   })) throw new Error("Invalid rollout preview snapshot");
   let sequence = 0;

@@ -38,17 +38,20 @@ test("Pod failures are validated and clear on the first healthy upsert", () => {
   assert.equal(podAlert(store.getSnapshot()!.entities[0]), undefined);
 });
 
-test("unassigned alerts use a separate group and move on assignment without inventing node placement", () => {
+test("unscheduled Pending has no lot; assignment places it without changing the existing island", () => {
   const memory = new LayoutMemory();
   const real = pod("a");
   const pending = pod("b", { node_name: undefined, phase: "Pending" });
   const unscheduled = computeResourceMap([real, pending], null, "node", memory);
-  assert.equal(unscheduled.buildingByUid.get("b")?.islandKey, "virtual:unscheduled");
-  assert.equal(unscheduled.buildingByUid.get("b")?.entity.node_name, undefined);
+  assert.equal(unscheduled.buildingByUid.has("b"), false);
+  assert.equal(podAlert(pending), "pending");
+  assert.deepEqual(unscheduled.islands.map(i => i.key), ["node:alpha"]);
   const scheduled = computeResourceMap([real, pod("b")], null, "node", memory);
   assert.deepEqual(scheduled.islands.map(i => i.key), ["node:alpha"]);
   assert.equal(scheduled.buildingByUid.get("b")?.islandKey, "node:alpha");
-  assert.equal(computeResourceMap([pending], null, "namespace", memory).buildings[0].islandKey, "ns:prod");
+  assert.equal(computeResourceMap([pending], null, "namespace", memory).buildings.length, 0);
+  const failed = pod("c", {node_name: undefined, pod_failure: "OOMKilled"});
+  assert.equal(computeResourceMap([failed], null, "node", memory).buildings[0].islandKey, "virtual:unscheduled");
 });
 
 test("an alert outranks ordinary Pods under the render cap, not the selected Pod", () => {

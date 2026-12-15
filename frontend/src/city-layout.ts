@@ -387,7 +387,10 @@ export function computeResourceMap(
   assetStyle: AssetStyle = 'detailed',
 ): CityLayoutResult {
   return computeCityLayout(
-    entities.filter((entity) => normalizeKind(entity) === kind && isRenderableEntity(entity, null)),
+    // Keep unscheduled Pending Pods in inventory, not on a provisional
+    // island. Assignment places the foundation without re-fitting the camera.
+    entities.filter((entity) => normalizeKind(entity) === kind && isRenderableEntity(entity, null)
+      && !(kind === 'pod' && !entity.node_name?.trim() && podAlert(entity) === 'pending')),
     [], selected, groupModeForResource(kind, mode), memory, false, [], assetStyle,
   );
 }
