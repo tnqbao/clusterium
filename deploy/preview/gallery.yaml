@@ -1,3 +1,4 @@
+# Template only. Render with: python3 deploy/render-ingress.py preview --host "$INGRESS_HOST"
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -85,7 +86,7 @@ metadata:
 spec:
   ingressClassName: traefik
   rules:
-    - host: clusterium.example.com
+    - host: "INGRESS_HOST_PLACEHOLDER"
       http:
         paths:
           - path: /test

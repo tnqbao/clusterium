@@ -61,6 +61,7 @@ jobs:
           make images ARCH=amd64 IMAGE_TAG="$tag"
           /usr/bin/python3 -c 'import yaml' || (sudo apt-get update && sudo apt-get install -y python3-yaml)
           PYTHON=/usr/bin/python3 bash deploy/release/package.sh "$tag"
+          /usr/bin/python3 deploy/test_ingress.py
 
       - name: Verify embedded webui Go packages
         run: |

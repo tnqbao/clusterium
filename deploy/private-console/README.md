@@ -87,16 +87,35 @@ and the internal HTTP hop private, restrict upstream access to the trusted
 gateway, disable proxy caching and request-body logging, and preserve Host,
 Origin and WebSocket upgrades. Do not serve this host over plain HTTP.
 
-1. Set `CONSOLE_AUTH=browser-password`, `CONSOLE_LOGIN=viewer`,
-   `CONSOLE_ORIGIN=https://clusterium.example.com` (replace the host), and
-   leave Access variables unset. Apply the configured manifest. Confirm the
-   console starts. Before exposing a route, verify an unauthenticated
+1. Choose the host once. For standard HTTPS, derive the exact origin for
+   your local copy of [manifest.yaml](manifest.yaml) from that same value:
+
+   ```sh
+   INGRESS_HOST=clusterium.example.com  # replace with your DNS name
+   CONSOLE_ORIGIN="https://$INGRESS_HOST"
+   ```
+
+   Set `CONSOLE_AUTH=browser-password`, `CONSOLE_LOGIN=viewer` and the computed
+   `CONSOLE_ORIGIN` in that copy. Shell variables are **not** substituted by
+   kubectl. Leave Access variables unset. Apply the configured manifest and
+   confirm the console starts. Before exposing a route, verify an unauthenticated
    `GET /ops/private-console/v1/session` with the configured Host returns 401.
 2. The examples assume the standard Core Service in namespace `clusterium`,
    Traefik with its Middleware CRD, HTTPS entrypoint `websecure` and an
-   existing TLS Secret named `clusterium-console-tls`. Substitute the real
-   hostname and TLS Secret in **both** [web-route.yaml](web-route.yaml) and
-   [root-map-route.yaml](root-map-route.yaml), then apply the reviewed copies.
+   existing TLS Secret covering the host. From the repo root render both
+   [web-route.yaml](web-route.yaml) and [root-map-route.yaml](root-map-route.yaml)
+   together. Do **not** apply these templates directly.
+
+   ```sh
+   python3 deploy/render-ingress.py console --host "$INGRESS_HOST" \
+     --tls-secret clusterium-console-tls > console-routes.yaml
+   kubectl diff -f console-routes.yaml
+   # Only after reviewing the diff, target context and access restrictions:
+   kubectl apply -f console-routes.yaml
+   ```
+
+   The renderer is offline and does not create DNS records, certificates or
+   a console Deployment. When changing hosts update the console origin too.
    Do not overlap existing host routes. Exact `/` and prefix `/ops` go to the
    console. Exact `/__map` rewrites to Core `/`; static assets, models and
    topology/stream requests go directly to Core. Keep access restrictions

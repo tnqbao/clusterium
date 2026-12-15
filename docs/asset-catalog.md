@@ -45,6 +45,12 @@ Product colors reuse the base mesh with a bounded cache of material overrides. T
 
 The public `/test` route is a separate, token-free asset gallery with labeled sample resources, no Kubernetes client, and no production API calls. Its deployment lives under `deploy/preview`. Builds set `NEXT_PUBLIC_CLUSTERIUM_PREVIEW=1`, generate the preview catalog via `frontend/scripts/stage-catalog.mjs`, then embed the export in `clusterium-preview`. Root builds must leave this flag unset. The preview route has no control or log APIs.
 
+The preview is opt-in. From the repository root, render its Deployment,
+Service, Middleware and Ingress with an explicit DNS name, e.g.
+`python3 deploy/render-ingress.py preview --host gallery.example.org > preview.yaml`.
+Do not apply the raw template. Review the local image, host and edge TLS
+configuration before applying the output; this preview does not configure TLS.
+
 The map still limits visible models to 120; 500 and 1,000 are input counts. The expanded catalog is not a claim that thousands of buildings can be rendered concurrently. New models are single-mesh, use at most six materials, and have no cosmetic animation or external texture dependencies. Product variants are visual classifications and not certification or endorsement.
 
 ## Final pre-promotion render benchmark

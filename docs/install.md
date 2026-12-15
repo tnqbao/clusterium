@@ -4,6 +4,8 @@ Choose **one** installer for a given cluster and namespace. The examples below a
 
 Check your Kubernetes context first. Read-only discovery can still reveal workload and network metadata. The HTTP API and UI are not an authentication boundary. Keep the Service private and use port-forwarding or your own authenticated proxy.
 
+The default installers create **no Ingress**. The optional [browser console](../deploy/private-console/README.md#option-b-browser-workspace) and [asset preview](asset-catalog.md) have separate Traefik templates. Each requires an explicit hostname; neither is part of the discovery-only install.
+
 ## Helm
 
 ```sh
