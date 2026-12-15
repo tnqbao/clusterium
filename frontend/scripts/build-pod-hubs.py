@@ -259,5 +259,5 @@ def render():
 
 if model=='redis': memory()
 else: postal()
-if "--render-only" not in args: emit()
+emit()
 if options.render: render()
