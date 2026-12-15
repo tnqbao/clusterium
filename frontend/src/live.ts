@@ -40,6 +40,7 @@ export interface Entity {
   node_name?: string;
   owner_uid?: string;
   phase?: string;
+  pod_failure?: "CrashLoopBackOff" | "OOMKilled" | "ContainerError";
   service_name?: string;
   service_type?: string;
   external_name?: string;
@@ -293,6 +294,8 @@ function isEntity(value: unknown): value is Entity {
     && optional(value.containers, (item) => rows(item, isContainer)) && optional(value.endpoints, (item) => rows(item, isEndpoint))
     && optional(value.ports, (item) => rows(item, isPort)) && optional(value.ready, isBoolean)
     && optional(value.control_plane, isBoolean)
+    && optional(value.pod_failure, (reason) =>
+      reason === "CrashLoopBackOff" || reason === "OOMKilled" || reason === "ContainerError")
     && [value.replicas, value.desired, value.updated].every((item) => optional(item, isInteger))
     && optional(value.asset, isAsset);
 }

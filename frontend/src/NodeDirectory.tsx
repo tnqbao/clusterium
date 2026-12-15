@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import type { Entity } from "./live";
+import { podAlert } from "./city-layout";
 import { paginate } from "./dashboard-state";
 
 interface NodeGroup {
@@ -50,7 +51,7 @@ export function NodeDirectory({records, onSelect}: {records: readonly Entity[]; 
           onClick={() => setOpen(expanded ? null : {name, page: 0})}>{expanded ? "Hide Pods" : "Show Pods"}</button>}
         {podPage && <>
           {podPage.items.map(pod => <button type="button" className="pod-entry" key={pod.uid} onClick={() => onSelect(pod.uid)}>
-            <span>{pod.name}</span><small>{pod.namespace} / {pod.phase || "Unknown"}</small>
+            <span>{pod.name}</span><small data-pod-state={podAlert(pod)}>{pod.namespace} / {pod.pod_failure || pod.phase || "Unknown"}</small>
           </button>)}
           {podPage.totalPages > 1 && <nav className="pager" aria-label={`${label} Pods pagination`}>
             <button type="button" disabled={podPage.page === 0} onClick={() => setOpen({name,page:podPage.page - 1})}>Previous</button>

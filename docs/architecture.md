@@ -37,7 +37,8 @@ Clusterium (`github.com/tnqbao/clusterium`) is a Kubernetes topology discovery a
 - **In-Memory Graph**: Maintains a bounded, indexed in-memory graph supporting incremental updates, IP-to-workload history, and TTL-based eviction.
 - **Provenance & Confidence**: Declared and observed edges and aggregate flows carry explicit evidence, confidence, and provenance where applicable. Entities do not have a general confidence field; classification has its own confidence.
 - **Lifecycle Replay**: Supports deterministic state reconstruction and lifecycle replay within bounded history limits.
-- **Asset Classification**: Embeds the unmodified 59-entry `assets/manifest.json` and runs deterministic classification to map workloads to visual asset entries.
+- **Asset Classification**: Embeds the asset catalog `backend/assets/manifest.json` and runs deterministic classification to map workloads to visual asset entries.
+- **Pod model families**: Application buildings are shared by generic workloads; databases use the warehouse, RabbitMQ uses the conveyor post office, Kafka uses the partition-mail hub, and Redis/Valkey/Memcached share a RAM bank. These visuals are illustrative and do not describe the workload’s physical architecture or message contents.
 
 ## 4. Passive eBPF Observation (`clusterium-agent`)
 - **eBPF Program**: Uses Linux `cilium/ebpf` with passive `cgroup/skb` hooks to observe socket/cgroup-level traffic metadata without inspecting packet payloads.

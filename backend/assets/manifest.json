@@ -23,11 +23,11 @@
       5.48,
       4.14
     ],
-    "base_triangles": 1212,
+    "base_triangles": 3698,
     "pivot": "bottom-center",
-    "exported_nodes": 94,
-    "bytes": 171584,
-    "exported_triangles": 1212
+    "exported_nodes": 11,
+    "bytes": 217364,
+    "exported_triangles": 3698
   },
   {
     "id": "message-broker",
@@ -43,6 +43,21 @@
     "exported_nodes": 109,
     "bytes": 194100,
     "exported_triangles": 1296
+  },
+  {
+    "id": "kafka",
+    "file": "kafka.glb",
+    "sheet": "01 Buildings",
+    "bounds_m": [
+      9.35,
+      6,
+      4.748
+    ],
+    "base_triangles": 1548,
+    "pivot": "bottom-center",
+    "exported_nodes": 14,
+    "bytes": 92012,
+    "exported_triangles": 1548
   },
   {
     "id": "control-plane",
@@ -79,15 +94,15 @@
     "file": "redis.glb",
     "sheet": "01 Buildings",
     "bounds_m": [
-      8.3,
-      5.36,
-      2.7
+      8.5,
+      5.75,
+      3.974
     ],
-    "base_triangles": 120,
+    "base_triangles": 1916,
     "pivot": "bottom-center",
-    "exported_nodes": 11,
-    "bytes": 16628,
-    "exported_triangles": 120
+    "exported_nodes": 13,
+    "bytes": 109432,
+    "exported_triangles": 1916
   },
   {
     "id": "vehicle-box",
@@ -875,9 +890,9 @@
       4.425
     ],
     "pivot": "bottom-center",
-    "exported_nodes": 8,
-    "exported_triangles": 304,
-    "bytes": 22232
+    "exported_nodes": 1,
+    "exported_triangles": 2116,
+    "bytes": 114780
   },
   {
     "id": "object-storage-animated",

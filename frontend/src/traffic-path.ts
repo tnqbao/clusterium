@@ -37,5 +37,13 @@ export function journey(layout:CityLayoutResult,a:BuildingPlacement,b:BuildingPl
     ...bridge,
     ...approachPod(b,dest,bridge.at(-1)?.z??b.streetZ).reverse(),
   ];
-  return { path: new THREE.CatmullRomCurve3(points.filter((v,i)=>!i||!v.equals(points[i-1])),false,'catmullrom',0.04), bridge };
+  const controls = points.filter((v, i) => !i || !v.equals(points[i - 1]));
+  const path = new THREE.CatmullRomCurve3(controls, false, 'catmullrom', 0.04);
+  // Sample the same curve the vehicle follows, not the straight port chords.
+  const start = bridge.length ? controls.findIndex((v) => v.equals(bridge[0])) : -1;
+  const end = bridge.length ? controls.findIndex((v) => v.equals(bridge[bridge.length - 1])) : -1;
+  const deckSamples = Math.min(64, Math.max(8, Math.ceil(path.getLength() / 2)));
+  const deck = start >= 0 && end > start ? Array.from({ length: deckSamples + 1 }, (_, i) =>
+    path.getPoint((start + (end - start) * i / deckSamples) / (controls.length - 1))) : [];
+  return { path, bridge: deck };
 }

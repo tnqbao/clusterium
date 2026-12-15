@@ -1,39 +1,44 @@
 'use client';
 
+import { AVENUE_HALF_WIDTH, STREET_HALF_WIDTH, streetSurfaces } from './city-streets';
+
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { Aggregate, Edge, Entity, FlowActivity } from './live';
+import type { Entity, FlowActivity } from './live';
 import { ObservedTrips } from './ObservedTrips';
-import { animateModel, CONSTRUCTION_DURATION_MS, constructionHeight, MAX_CONCURRENT_CONSTRUCTIONS, movingPart, type Motion } from './city-motion';
+import { animateModel, WarehouseMotionBudget, MAX_WAREHOUSE_MOTION_SCENE_MODELS, CONSTRUCTION_DURATION_MS, constructionHeight, MAX_CONCURRENT_CONSTRUCTIONS, movingPart, type Motion } from './city-motion';
 import {
   ALLOWLISTED_ASSET_IDS,
-  computeCityLayout,
-  isControlPlaneNode,
+  computeResourceMap,
+  groupModeForResource,
   nodeComponentHints,
-  defaultGroupMode,
+  podAlert,
+  isControlPlaneNode,
   LayoutMemory,
-  MAX_VISIBLE_LINES,
   type BuildingPlacement,
   type CityLayoutResult,
   type GroupMode,
   type IslandLayout,
 } from './city-layout';
 
+import { mapText, type MapLanguage } from './map-copy';
+
 export interface CityProps {
   entities: readonly Entity[];
-  edges: readonly Edge[];
   selected: string | null;
   onSelect: (uid: string) => void;
   filterKey?: string;
-  initialGroupMode?: GroupMode;
+  preferredMode: GroupMode;
+  resourceKind?: string;
   systemPods?: readonly Entity[];
   observations?: readonly FlowActivity[];
   podStarts?: readonly string[];
-  flowEvidence?: readonly Aggregate[];
   telemetryLive?: boolean;
+  showTraffic?: boolean;
+  language?: MapLanguage;
   baseline?: number;
 }
 
@@ -237,7 +242,6 @@ interface SceneEngine {
   buildingsGroup: THREE.Group;
   islandsGroup: THREE.Group;
   propsGroup: THREE.Group;
-  linksGroup: THREE.Group;
   buildings: Map<string, MountedBuilding>;
   getTemplate: (assetId: string) => Template;
   trips: ObservedTrips;
@@ -245,7 +249,6 @@ interface SceneEngine {
   sharedMats: Set<THREE.Material>;
   unitBox: THREE.BoxGeometry;
   ringGeo: THREE.RingGeometry;
-  coneGeo: THREE.ConeGeometry;
   treeFallbackTrunkMat: THREE.MeshStandardMaterial;
   treeFallbackLeafMat: THREE.MeshStandardMaterial;
   treeFallbackGeo: THREE.IcosahedronGeometry;
@@ -261,13 +264,14 @@ interface SceneEngine {
   padTerminatingMat: THREE.MeshBasicMaterial;
   constructionMat: THREE.MeshStandardMaterial;
   islandSignature: string;
-  linkSignature: string;
+  hasUnscheduled: boolean;
   bounds: { west: number; east: number; north: number; south: number };
   islands: Array<{ xMin: number; xMax: number; zMin: number; zMax: number }>;
   initialFitDone: boolean;
   fitZoom: number;
   manuallyZoomed: boolean;
   lastFitWidth: number;
+  lastFitHeight: number;
   lastGroupMode: GroupMode | null;
   lastFilterKey: string | undefined;
   lastBuildingCount: number;
@@ -279,22 +283,14 @@ interface SceneEngine {
 }
 
 const EMPTY_SYSTEM_PODS: readonly Entity[] = [];
-const componentEvidence = {
-  role: 'Expected from node role; runtime health is not measured',
-  'observed-pod': 'Pod discovered on this node; not a health check',
-  unverified: 'Not verified; may be disabled or use an alternative',
-} as const;
 const componentAssets: Readonly<Record<string, string>> = {
-  kubelet: 'kubelet-depot',
-  'kube-proxy': 'kube-proxy-utility',
-  'kube-apiserver': 'kube-apiserver',
-  etcd: 'etcd-vault',
+  kubelet: 'kubelet-depot', 'kube-proxy': 'kube-proxy-utility',
+  'kube-apiserver': 'kube-apiserver', etcd: 'etcd-vault',
 };
 
-export default function City({ entities, edges, selected, onSelect, filterKey, initialGroupMode, observations, podStarts, flowEvidence, telemetryLive = false, baseline = 0, systemPods = EMPTY_SYSTEM_PODS }: CityProps): React.ReactElement {
-  const autoMode = useMemo(() => defaultGroupMode(entities), [entities]);
-  const [manualMode, setManualMode] = useState<GroupMode | null>(initialGroupMode ?? null);
-  const groupMode: GroupMode = manualMode ?? autoMode;
+export default function City({ entities, selected, onSelect, filterKey, preferredMode, resourceKind = "pod", systemPods = EMPTY_SYSTEM_PODS, observations, podStarts, telemetryLive = false, showTraffic = true, language = "en", baseline = 0 }: CityProps): React.ReactElement {
+  const t = (label: string) => mapText(language, label);
+  const groupMode = groupModeForResource(resourceKind, preferredMode);
 
   const [webglUnavailable, setWebglUnavailable] = useState(false);
   const [assetError, setAssetError] = useState<string | null>(null);
@@ -307,19 +303,19 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
   if (!memoryRef.current) memoryRef.current = new LayoutMemory();
 
   const layout: CityLayoutResult = useMemo(
-    () => computeCityLayout(entities, edges, selected, groupMode, memoryRef.current!, true, flowEvidence),
-    [entities, edges, selected, groupMode, flowEvidence],
+    () => computeResourceMap(entities, selected, preferredMode, memoryRef.current!, resourceKind),
+    [entities, selected, preferredMode, resourceKind],
   );
 
-  const nodeHints = useMemo(() => new Map(layout.islands.map((island) => {
-    const node = island.key.startsWith('node:') ? island.buildings.find((building) => building.kindNorm === 'node') : undefined;
-    return [island.key, node ? nodeComponentHints(node.entity, systemPods) : []] as const;
-  })), [layout, systemPods]);
+  const controlPlaneIslands = useMemo(() => new Set(
+    entities.filter(isControlPlaneNode).map((node) => 'node:' + node.name),
+  ), [entities]);
 
   const hostRef = useRef<HTMLDivElement | null>(null);
   const labelsContainerRef = useRef<HTMLDivElement | null>(null);
   const islandLabelElsRef = useRef<Map<string, HTMLDivElement>>(new Map());
   const buildingLabelElsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const alertElsRef = useRef(new Map<string, HTMLButtonElement>());
   const engineRef = useRef<SceneEngine | null>(null);
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
@@ -328,6 +324,8 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
   const selectedRef = useRef(selected);
   const telemetryLiveRef = useRef(telemetryLive);
   telemetryLiveRef.current = telemetryLive;
+  const showTrafficRef = useRef(showTraffic);
+  showTrafficRef.current = showTraffic;
   const consumedObservations = useRef(observations);
   const trafficScope = useRef('');
   const constructionScope = useRef('');
@@ -374,6 +372,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
       estW: number,
       estH: number,
       force: boolean,
+      lift = 0,
     ) => {
       if (!el) return;
       vec.set(wx, wy, wz).project(engine.camera);
@@ -385,7 +384,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
       const boxW = el.offsetWidth || Math.min(maxLabelW, estW);
       const boxH = el.offsetHeight || estH;
       let px = (vec.x * 0.5 + 0.5) * w;
-      let py = (-vec.y * 0.5 + 0.5) * h;
+      let py = (-vec.y * 0.5 + 0.5) * h - lift;
 
       if (force) {
         px = THREE.MathUtils.clamp(px, boxW / 2 + padX, Math.max(boxW / 2 + padX, w - boxW / 2 - padX));
@@ -407,13 +406,23 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
       el.style.visibility = 'visible';
     };
 
+    // Health pins stay on the roof even when all normal labels are culled.
+    // Reserve their screen space before placing names, banners and other text.
+    for (const [uid, el] of alertElsRef.current) {
+      const b = curLayout.buildingByUid.get(uid);
+      if (!b) continue;
+      const y = GROUND_Y + (engine.buildings.get(uid)?.height ?? 4.2) + 0.55;
+      place(el, b.x, y, b.z, 26, 26, true);
+    }
+    const liftForAlert = (uid: string) => alertElsRef.current.has(uid) ? 32 : 0;
+
     // 1. Selected building label always gets highest priority.
     if (curSelected) {
       const b = curLayout.buildingByUid.get(curSelected);
       if (b) {
         const mounted = engine.buildings.get(b.uid);
         const y = GROUND_Y + (mounted?.height ?? 4.5) + 0.75;
-        place(buildingLabelElsRef.current.get(b.uid), b.x, y, b.z, Math.min(maxLabelW, b.entity.name.length * 7 + 28), 32, true);
+        place(buildingLabelElsRef.current.get(b.uid), b.x, y, b.z, Math.min(maxLabelW, b.entity.name.length * 7 + 28), 32, true, liftForAlert(b.uid));
       }
     }
 
@@ -450,7 +459,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
       const el = buildingLabelElsRef.current.get(b.uid);
       const mounted = engine.buildings.get(b.uid);
       const y = GROUND_Y + (mounted?.height ?? 4.2) + 0.55;
-      place(el, b.x, y, b.z, Math.min(maxLabelW, b.entity.name.length * 6.6 + 22), 28, false);
+      place(el, b.x, y, b.z, Math.min(maxLabelW, b.entity.name.length * 6.6 + 22), 28, false, liftForAlert(b.uid));
     };
 
     // Prioritize non-pod buildings first, then pods when zoomed deep enough or small cluster.
@@ -521,9 +530,8 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
     const islandsGroup = new THREE.Group();
     const propsGroup = new THREE.Group();
     const buildingsGroup = new THREE.Group();
-    const linksGroup = new THREE.Group();
     const trafficGroup = new THREE.Group();
-    scene.add(islandsGroup, propsGroup, buildingsGroup, linksGroup, trafficGroup);
+    scene.add(islandsGroup, propsGroup, buildingsGroup, trafficGroup);
 
     const sharedGeos = new Set<THREE.BufferGeometry>([waterGeo]);
     const sharedMats = new Set<THREE.Material>([waterMat]);
@@ -535,12 +543,9 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
 
     const unitBox = new THREE.BoxGeometry(1, 1, 1);
     const ringGeo = new THREE.RingGeometry(3.4, 4.15, 40);
-    const coneGeo = new THREE.ConeGeometry(0.42, 1.15, 10);
-    coneGeo.rotateX(Math.PI / 2);
     const treeFallbackGeo = new THREE.IcosahedronGeometry(0.78, 0);
     sharedGeos.add(unitBox);
     sharedGeos.add(ringGeo);
-    sharedGeos.add(coneGeo);
     sharedGeos.add(treeFallbackGeo);
 
     const ringSelectedMat = new THREE.MeshBasicMaterial({
@@ -614,7 +619,6 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
       buildingsGroup,
       islandsGroup,
       propsGroup,
-      linksGroup,
       buildings: new Map(),
       getTemplate,
       trips: new ObservedTrips(trafficGroup, getTemplate),
@@ -622,7 +626,6 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
       sharedMats,
       unitBox,
       ringGeo,
-      coneGeo,
       treeFallbackTrunkMat: makeStdMat(0x7d654e),
       treeFallbackLeafMat: makeStdMat(0x5f884b),
       treeFallbackGeo,
@@ -638,13 +641,14 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
       padTerminatingMat,
       constructionMat: makeStdMat(0xf6ad28),
       islandSignature: '',
-      linkSignature: '',
+      hasUnscheduled: false,
       bounds: { west: -40, east: 40, north: -35, south: 35 },
       islands: [],
       initialFitDone: false,
       fitZoom: 1,
       manuallyZoomed: false,
       lastFitWidth: 0,
+      lastFitHeight: 0,
       lastGroupMode: null,
       lastFilterKey: undefined,
       lastBuildingCount: 0,
@@ -716,7 +720,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
           const halfSpanX = Math.max(0.05, (maxX - minX) / 2);
           const halfSpanY = Math.max(0.05, (maxY - minY) / 2);
           const extent = Math.max(halfSpanX, halfSpanY);
-          camera.zoom = THREE.MathUtils.clamp(0.86 / extent, controls.minZoom, 1.85);
+          camera.zoom = THREE.MathUtils.clamp(0.86 / extent, controls.minZoom, controls.maxZoom);
         } else {
           camera.zoom = 1;
         }
@@ -726,6 +730,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
         engine.fitZoom = camera.zoom;
         engine.manuallyZoomed = false;
         engine.lastFitWidth = w;
+        engine.lastFitHeight = h;
         engine.requestFrame();
         return true;
       },
@@ -767,7 +772,9 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
         } else if (
           !engine.manuallyZoomed &&
           engine.lastFitWidth > 0 &&
-          Math.abs(w - engine.lastFitWidth) / engine.lastFitWidth > 0.15
+          engine.lastFitHeight > 0 &&
+          (Math.abs(w - engine.lastFitWidth) / engine.lastFitWidth > 0.1 ||
+           Math.abs(h - engine.lastFitHeight) / engine.lastFitHeight > 0.1)
         ) {
           engine.fitCamera();
         }
@@ -778,7 +785,30 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
     let lastSelected: string | null = null;
     let pulseUntil = 0;
     let motionTime = 0;
+    let lastDrawAt = -Infinity;
     let previousMotionFrame: number | null = null;
+    const warehouseBudget = new WarehouseMotionBudget<MountedBuilding>();
+    let lastMotionFilter: string | undefined;
+    let lastMotionBuildingCount = 0;
+    let warehouseSlowFrames = 0;
+    let warehouseOnlyFrame = false;
+    const viewFrustum = new THREE.Frustum();
+    const viewProjection = new THREE.Matrix4();
+    const warehouseSphere = new THREE.Sphere();
+    const parkWarehouse = (building: MountedBuilding) => building.animate?.(0);
+    const isAnimating = (building: MountedBuilding) =>
+      !!building.animate && !building.placement.entity.terminating && !podAlert(building.placement.entity);
+    const admitWarehouse = (building: MountedBuilding, elapsed: number) => {
+      if (warehouseBudget.full || !isAnimating(building)) return false;
+      warehouseSphere.center.copy(building.root.position);
+      warehouseSphere.center.y += building.height * .5;
+      warehouseSphere.radius = 5.6 * (building.instance?.scale.x ?? 1);
+      if (!viewFrustum.intersectsSphere(warehouseSphere)) return false;
+      const time = warehouseBudget.admit(building, elapsed);
+      if (time === undefined) return false;
+      building.animate?.(time);
+      return true;
+    };
     const tick = (now: number) => {
       rafId = 0;
       if (engine.disposed) return;
@@ -808,20 +838,49 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
         }
       }
 
+      if (lastMotionFilter !== engine.lastFilterKey || lastMotionBuildingCount !== engine.buildings.size) {
+        lastMotionFilter = engine.lastFilterKey;
+        lastMotionBuildingCount = engine.buildings.size;
+        warehouseSlowFrames = 0;
+      } else if (warehouseOnlyFrame && previousMotionFrame !== null && warehouseSlowFrames < 4) {
+        // Don't let illustrative motion keep a slower renderer saturated.
+        warehouseSlowFrames = Math.max(0, warehouseSlowFrames + (now - previousMotionFrame > 75 ? 2 : -.25));
+      }
+      const animateWarehouse = engine.buildings.size <= MAX_WAREHOUSE_MOTION_SCENE_MODELS && warehouseSlowFrames < 4;
       let hasMotion = false;
+      let activeWarehouses = 0;
       if (!reducedMotionRef.current && !document.hidden) {
         const elapsed = motionTime + (previousMotionFrame === null ? 0 : Math.min(0.05, (now - previousMotionFrame) / 1000));
+        if (animateWarehouse) {
+          camera.updateMatrixWorld();
+          viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+          viewFrustum.setFromProjectionMatrix(viewProjection);
+        }
+        warehouseBudget.beginFrame();
+        const selectedBuilding = selectedRef.current ? engine.buildings.get(selectedRef.current) : undefined;
+        if (animateWarehouse && selectedBuilding?.assetId === "database") hasMotion = admitWarehouse(selectedBuilding, elapsed);
         for (const building of engine.buildings.values()) {
-          if (!building.placement.entity.terminating && building.animate) {
-            building.animate(elapsed);
+          if (building.assetId === "database") {
+            if (animateWarehouse && building !== selectedBuilding && admitWarehouse(building, elapsed)) hasMotion = true;
+          } else if (isAnimating(building)) {
+            building.animate?.(elapsed);
             hasMotion = true;
           }
         }
+        activeWarehouses = warehouseBudget.finishFrame(parkWarehouse);
+        const warehouseCount = String(activeWarehouses);
+        if (renderer.domElement.dataset.warehouseAnimations !== warehouseCount) {
+          renderer.domElement.dataset.warehouseAnimations = warehouseCount;
+        }
         if (hasMotion) motionTime = elapsed;
+      } else if (renderer.domElement.dataset.warehouseAnimations !== "0") {
+        renderer.domElement.dataset.warehouseAnimations = "0";
       }
       previousMotionFrame = hasMotion ? now : null;
-      const canShowTraffic = telemetryLiveRef.current && !document.hidden && !reducedMotionRef.current;
+      const canShowTraffic = showTrafficRef.current && telemetryLiveRef.current && !document.hidden && !reducedMotionRef.current;
       const trafficMoving = canShowTraffic ? engine.trips.tick(now) : (engine.trips.clear(), false);
+      const activeTraffic = String(engine.trips.activeCount);
+      if (renderer.domElement.dataset.activeTraffic !== activeTraffic) renderer.domElement.dataset.activeTraffic = activeTraffic;
       controls.enableDamping = !reducedMotionRef.current;
       const dampingMoved = runControlsUpdate();
 
@@ -839,9 +898,18 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
         engine.ringSelectedMat.opacity = 0.92;
       }
 
-      renderer.render(scene, camera);
-      projectOverlayLabels();
-      engine.needsRender = false;
+      // Idle warehouse motion is illustrative; it never needs a 60 Hz scene
+      // draw. Camera input, state changes, observed traffic and construction
+      // retain their original cadence.
+      const idleWarehouseFrame = activeWarehouses > 0 &&
+        !engine.needsRender && !dampingMoved && !pulsing && !trafficMoving && !constructing;
+      warehouseOnlyFrame = idleWarehouseFrame;
+      if (!idleWarehouseFrame || now - lastDrawAt >= 32) {
+        renderer.render(scene, camera);
+        projectOverlayLabels();
+        lastDrawAt = now;
+        engine.needsRender = false;
+      }
 
       if ((dampingMoved || pulsing || hasMotion || trafficMoving || constructing) && !rafId && !engine.disposed) {
         rafId = window.requestAnimationFrame(tick);
@@ -907,7 +975,6 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
       disposeObjectTree(islandsGroup, sharedGeos, sharedMats);
       disposeObjectTree(propsGroup, sharedGeos, sharedMats);
       disposeObjectTree(buildingsGroup, sharedGeos, sharedMats);
-      disposeObjectTree(linksGroup, sharedGeos, sharedMats);
 
       const textures = new Set<THREE.Texture>();
       for (const g of sharedGeos) g.dispose();
@@ -927,7 +994,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
     engineRef.current?.requestFrame();
   }, [reducedMotion, paused]);
 
-  // Reconcile islands, town roads/trees, buildings, and observed/inferred/declared links on telemetry updates.
+  // Reconcile land, decorative streets, and Pod buildings.
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine || engine.disposed) return;
@@ -952,6 +1019,13 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
       buildingLabelElsRef.current.get(building.uid)?.removeAttribute('data-constructing');
     }
 
+    // A previously absent holding area may appear outside the fitted camera.
+    // Don't move the camera if the user has already panned or zoomed.
+    const hasUnscheduled = layout.islands.some((island) => island.key === 'virtual:unscheduled');
+    if (!engine.manuallyZoomed && hasUnscheduled !== engine.hasUnscheduled) {
+      engine.initialFitDone = false;
+    }
+    engine.hasUnscheduled = hasUnscheduled;
     engine.bounds = layout.bounds;
     engine.islands = layout.islands.map((isl) => ({
       xMin: isl.xMin,
@@ -1014,16 +1088,12 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
       };
 
       const dashes: Array<[number, number, number]> = [];
-      const addRoad = (x1: number, z1: number, x2: number, z2: number, width = 3.5) => {
+      const addDashes = (x1: number, z1: number, x2: number, z2: number) => {
         const dx = x2 - x1;
         const dz = z2 - z1;
         const len = Math.hypot(dx, dz);
         if (len < 0.05) return;
-        const cx = (x1 + x2) / 2;
-        const cz = (z1 + z2) / 2;
         const angle = Math.atan2(dx, dz);
-        addBox(engine.islandsGroup, engine.curbMat, cx, ROAD_Y - 0.14, cz, width + 0.65, 0.16, len + 0.2, angle);
-        addBox(engine.islandsGroup, engine.roadMat, cx, ROAD_Y - 0.045, cz, width, 0.09, len, angle);
         for (let d = 1.3; d < len - 0.6 && dashes.length < MAX_ROAD_DASHES; d += 3.0) {
           dashes.push([x1 + (dx * d) / len, z1 + (dz * d) / len, angle]);
         }
@@ -1037,20 +1107,22 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
         const terrainMesh = new THREE.Mesh(terrainGeo, engine.islandMats);
         engine.islandsGroup.add(terrainMesh);
 
-        for (const st of isl.streets) {
-          addRoad(st.xMin, st.z, st.xMax, st.z, 3.5);
-          const span = st.xMax - st.xMin;
-          const midX = (st.xMin + st.xMax) / 2;
-          addBox(engine.islandsGroup, engine.plazaMat, midX, GROUND_Y + 0.04, st.z - 2.45, span, 0.07, 0.78);
-          addBox(engine.islandsGroup, engine.plazaMat, midX, GROUND_Y + 0.04, st.z + 2.45, span, 0.07, 0.78);
-          if (lampSpots.length < MAX_LAMPS) lampSpots.push([st.xMin + 1.2, st.z - 2.5]);
-          if (treeSpots.length < MAX_TREES) treeSpots.push([st.xMax + 1.1, st.z - 2.6, isl.seed % 3]);
+        const hasAvenue = isl.hasCrossAvenue && isl.streets.length > 1;
+        for (const curb of [true, false]) {
+          for (const { xMin, xMax, zMin, zMax } of streetSurfaces(isl, curb)) {
+            addBox(engine.islandsGroup, curb ? engine.curbMat : engine.roadMat,
+              (xMin + xMax) / 2, ROAD_Y - (curb ? 0.07 : 0.045), (zMin + zMax) / 2,
+              xMax - xMin, curb ? 0.075 : 0.09, zMax - zMin);
+          }
         }
-
-        if (isl.hasCrossAvenue && isl.streets.length >= 2) {
-          const zStart = isl.streets[0].z;
-          const zEnd = isl.streets[isl.streets.length - 1].z;
-          addRoad(isl.avenueX, zStart, isl.avenueX, zEnd, 3.7);
+        for (const [i, st] of isl.streets.entries()) {
+          addDashes(hasAvenue ? isl.avenueX + AVENUE_HALF_WIDTH : st.xMin, st.z, st.xMax, st.z);
+          const prev = isl.streets[i - 1];
+          if (hasAvenue && prev) {
+            addDashes(isl.avenueX, prev.z + STREET_HALF_WIDTH, isl.avenueX, st.z - STREET_HALF_WIDTH);
+          }
+          if (lampSpots.length < MAX_LAMPS) lampSpots.push([st.xMin + (hasAvenue ? 3.6 : 1.2), st.z - 2.5]);
+          if (treeSpots.length < MAX_TREES) treeSpots.push([st.xMax + 1.1, st.z - 2.6, isl.seed % 3]);
         }
 
         for (const b of isl.buildings) {
@@ -1058,8 +1130,8 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
           addBox(engine.islandsGroup, engine.plazaMat, b.x, GROUND_Y + 0.038, b.z, 9.5, 0.07, 8.3);
 
           const dir = b.z < b.streetZ ? 1 : -1;
-          const apronStart = b.z + dir * 4.15;
-          const apronEnd = b.streetZ - dir * 2.05;
+          const apronStart = b.z + dir * 4.04;
+          const apronEnd = b.streetZ - dir * (STREET_HALF_WIDTH - 0.06);
           const apronLen = Math.abs(apronEnd - apronStart);
           if (apronLen > 0.2) {
             addBox(
@@ -1068,9 +1140,9 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
               b.x,
               GROUND_Y + 0.055,
               (apronStart + apronEnd) / 2,
-              2.5,
+              2.05,
               0.055,
-              apronLen + 0.15,
+              apronLen,
             );
           }
 
@@ -1207,7 +1279,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
       }
 
       const mounted = engine.buildings.get(b.uid)!;
-      const hints = b.kindNorm === 'node' ? nodeHints.get(b.islandKey) ?? [] : [];
+      const hints = b.kindNorm === 'node' ? nodeComponentHints(b.entity, systemPods) : [];
       const template = engine.getTemplate(b.assetId);
       if (template.state === 'failed') failedAsset ??= b.assetId;
       if (template.state === 'ready') {
@@ -1303,118 +1375,8 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
       }
     }
 
-    // 4. Rebuild observed / inferred / declared links with distinct geometry and styling.
-    const nextLinkSig = `${selected || ''}|${layout.links
-      .map((l) => {
-        const a = layout.buildingByUid.get(l.fromUid)!;
-        const b = layout.buildingByUid.get(l.toUid)!;
-        const ha = (engine.buildings.get(l.fromUid)?.height ?? 4.2).toFixed(1);
-        const hb = (engine.buildings.get(l.toUid)?.height ?? 4.2).toFixed(1);
-        return `${l.id}:${l.tier}:${a.x.toFixed(1)},${a.z.toFixed(1)},${ha}->${b.x.toFixed(1)},${b.z.toFixed(1)},${hb}:${l.lateralOffset}`;
-      })
-      .join(';')}`;
-
-    if (nextLinkSig !== engine.linkSignature) {
-      engine.linkSignature = nextLinkSig;
-      disposeObjectTree(engine.linksGroup, engine.sharedGeos, engine.sharedMats);
-      engine.linksGroup.clear();
-
-      const hasActiveSelection = Boolean(selected && layout.buildingByUid.has(selected));
-
-      for (const link of layout.links) {
-        const fromB = layout.buildingByUid.get(link.fromUid);
-        const toB = layout.buildingByUid.get(link.toUid);
-        if (!fromB || !toB) continue;
-
-        const hA = engine.buildings.get(link.fromUid)?.height ?? 4.0;
-        const hB = engine.buildings.get(link.toUid)?.height ?? 4.0;
-        const start = new THREE.Vector3(fromB.x, GROUND_Y + Math.min(6.5, hA * 0.85) + 0.5, fromB.z);
-        const end = new THREE.Vector3(toB.x, GROUND_Y + Math.min(6.5, hB * 0.85) + 0.5, toB.z);
-        const dist = start.distanceTo(end);
-        if (dist < 0.2) continue;
-
-        const mid = start.clone().lerp(end, 0.5);
-        const dirXZ = new THREE.Vector2(end.x - start.x, end.z - start.z);
-        if (dirXZ.lengthSq() > 0.001 && link.lateralOffset !== 0) {
-          dirXZ.normalize();
-          mid.x += -dirXZ.y * link.lateralOffset;
-          mid.z += dirXZ.x * link.lateralOffset;
-        }
-
-        const tierLift = link.tier === 'observed' ? 0.24 : link.tier === 'inferred' ? 0.17 : 0.11;
-        mid.y = Math.max(start.y, end.y) + Math.min(18, Math.max(2.4, dist * tierLift));
-
-        const curve = new THREE.QuadraticBezierCurve3(start, mid, end);
-        const dimmed = hasActiveSelection && !link.highlighted;
-
-        if (link.tier === 'observed') {
-          const radius = link.highlighted ? 0.23 : 0.15;
-          const color = link.highlighted ? 0x06b6d4 : 0x0d9488;
-          const opacity = dimmed ? 0.28 : 0.94;
-          const tubeGeo = new THREE.TubeGeometry(curve, 28, radius, 6, false);
-          const tubeMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity });
-          engine.linksGroup.add(new THREE.Mesh(tubeGeo, tubeMat));
-
-          const arrowMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity });
-          const cone = new THREE.Mesh(engine.coneGeo, arrowMat);
-          const pt = curve.getPoint(0.76);
-          const tan = curve.getTangent(0.76);
-          cone.position.copy(pt);
-          cone.lookAt(pt.clone().add(tan));
-          cone.scale.setScalar(link.highlighted ? 1.25 : 0.95);
-          engine.linksGroup.add(cone);
-        } else if (link.tier === 'inferred') {
-          const color = link.highlighted ? 0xf59e0b : 0xd97706;
-          const opacity = dimmed ? 0.24 : link.highlighted ? 0.95 : 0.82;
-          const pts = curve.getPoints(32);
-          const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
-          const lineMat = new THREE.LineDashedMaterial({
-            color,
-            dashSize: 1.85,
-            gapSize: 1.0,
-            transparent: true,
-            opacity,
-          });
-          const line = new THREE.Line(lineGeo, lineMat);
-          line.computeLineDistances();
-          engine.linksGroup.add(line);
-
-          const cone = new THREE.Mesh(engine.coneGeo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity }));
-          const pt = curve.getPoint(0.74);
-          const tan = curve.getTangent(0.74);
-          cone.position.copy(pt);
-          cone.lookAt(pt.clone().add(tan));
-          cone.scale.setScalar(0.82);
-          engine.linksGroup.add(cone);
-        } else {
-          const color = link.highlighted ? 0x3b82f6 : 0x52657a;
-          const opacity = dimmed ? 0.16 : link.highlighted ? 0.88 : 0.5;
-          const pts = curve.getPoints(26);
-          const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
-          const lineMat = new THREE.LineDashedMaterial({
-            color,
-            dashSize: 0.65,
-            gapSize: 0.78,
-            transparent: true,
-            opacity,
-          });
-          const line = new THREE.Line(lineGeo, lineMat);
-          line.computeLineDistances();
-          engine.linksGroup.add(line);
-
-          const cone = new THREE.Mesh(engine.coneGeo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity }));
-          const pt = curve.getPoint(0.72);
-          const tan = curve.getTangent(0.72);
-          cone.position.copy(pt);
-          cone.lookAt(pt.clone().add(tan));
-          cone.scale.setScalar(0.66);
-          engine.linksGroup.add(cone);
-        }
-      }
-    }
-
     engine.requestFrame();
-  }, [layout, selected, groupMode, filterKey, assetRevision, nodeHints, baseline, podStarts, telemetryLive, reducedMotion, paused]);
+  }, [layout, selected, groupMode, filterKey, assetRevision, baseline, podStarts, telemetryLive, reducedMotion, paused, systemPods]);
 
   useEffect(() => {
     const engine = engineRef.current;
@@ -1429,7 +1391,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
     // Geometry can legitimately change in the same batch as a brand-new
     // observation. Only a change of view or baseline invalidates that batch.
     const scope = JSON.stringify([baseline, groupMode, filterKey]);
-    if (scope !== trafficScope.current || !telemetryLive || reducedMotion || paused || document.hidden) {
+    if (scope !== trafficScope.current || !showTraffic || !telemetryLive || reducedMotion || paused || document.hidden) {
       trafficScope.current = scope;
       engine.trips.clear();
       engine.requestFrame();
@@ -1439,15 +1401,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
       engine.trips.enqueue(layout, observations, performance.now());
       engine.requestFrame();
     }
-  }, [layout, observations, telemetryLive, baseline, groupMode, filterKey, reducedMotion, paused]);
-
-  const handleToggleGroupMode = () => {
-    const next: GroupMode = groupMode === 'node' ? 'namespace' : 'node';
-    setManualMode(next);
-    if (engineRef.current) {
-      engineRef.current.initialFitDone = false;
-    }
-  };
+  }, [layout, observations, telemetryLive, showTraffic, baseline, groupMode, filterKey, reducedMotion, paused]);
 
   const handleResetView = () => {
     engineRef.current?.fitCamera();
@@ -1457,10 +1411,6 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
   if (layout.modelsCapped) {
     disclosureParts.push(`showing ${layout.buildings.length} of ${layout.totalEligibleModels} buildings`);
   }
-  if (layout.linesCapped) {
-    disclosureParts.push(`showing ${MAX_VISIBLE_LINES} of ${layout.totalEligibleLines} links`);
-  }
-
   if (webglUnavailable) {
     return (
       <div
@@ -1486,14 +1436,9 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
             marginBottom: 16,
           }}
         >
-          <strong>3D WebGL view unavailable</strong> — rendering accessible island topology directory ({layout.buildings.length}{' '}
-          buildings across {layout.islands.length} islands, {layout.links.length} links: {layout.tierCounts.observed} observed,{' '}
-          {layout.tierCounts.inferred} inferred, {layout.tierCounts.declared} declared).
+          <strong>{t("3D WebGL view unavailable.")}</strong> Showing {layout.buildings.length} resources across {layout.islands.length} islands.
           {disclosureParts.length > 0 ? ` Capped view: ${disclosureParts.join(' · ')}.` : ''}
         </div>
-        <button type="button" onClick={handleToggleGroupMode} style={{ marginBottom: 12 }}>
-          {groupMode === 'node' ? 'Group by namespace' : 'Group by node'}
-        </button>
         <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))' }}>
           {layout.islands.map((isl) => (
             <section
@@ -1508,15 +1453,11 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
             >
               <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 8 }}>
                 {isl.title} <span style={{ fontWeight: 500, color: '#5b6f75', fontSize: 11 }}>· {isl.subtitle}</span>
-                {nodeHints.get(isl.key)?.map(({ name, evidence }) => (
-                  <small key={name} title={componentEvidence[evidence]} style={{ display: 'block', fontWeight: 500 }}>
-                    {name} · {evidence === 'observed-pod' ? 'Pod discovered' : evidence === 'role' ? 'Expected' : 'Unverified'}
-                  </small>
-                ))}
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                 {isl.buildings.map((b) => {
                   const isSel = selected === b.uid;
+                  const alert = podAlert(b.entity);
                   return (
                     <button
                       key={b.uid}
@@ -1534,6 +1475,7 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
                       }}
                     >
                       {b.entity.name} <small style={{ color: '#5c7078' }}>({b.entity.kind})</small>
+                      {alert && <strong className="pod-status" data-pod-alert={alert}>{b.entity.pod_failure || b.entity.phase}</strong>}
                     </button>
                   );
                 })}
@@ -1600,17 +1542,44 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
               zIndex: 3,
             }}
           >
-            {isl.buildings.some((b) => isControlPlaneNode(b.entity)) && (
-              <span aria-label="Control plane" style={{ color: '#ffcf75', flexShrink: 0 }}>CP</span>
+            {controlPlaneIslands.has(isl.key) && (
+              <span aria-label={t("Control plane")} style={{ color: '#ffcf75', flexShrink: 0 }}>CP</span>
             )}
             <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{isl.title}</span>
             <span style={{ flexShrink: 0, fontWeight: 500, fontSize: isMobile ? 9 : 10, color: '#88e5cd' }}>
-              {isl.key.startsWith('node:')
+              {resourceKind === 'pod' && isl.key.startsWith('node:')
                 ? `${isl.buildings.filter((building) => building.kindNorm === 'pod').length} pods`
                 : `${isl.buildings.length} shown`}
             </span>
           </div>
         ))}
+
+        {layout.buildings.map(({ uid, entity }) => {
+          const alert = podAlert(entity);
+          if (!alert) return null;
+          const label = [entity.namespace, entity.name].filter(Boolean).join('/') + ': ' + (entity.pod_failure || entity.phase);
+          return (
+            <button
+              key={uid}
+              type="button"
+              className="pod-pin"
+              data-pod-alert={alert}
+              aria-label={label}
+              title={label}
+              onClick={() => onSelect(uid)}
+              ref={(el) => {
+                if (el) alertElsRef.current.set(uid, el);
+                else alertElsRef.current.delete(uid);
+              }}
+            >
+              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeLinecap="round">
+                {alert === 'crash'
+                  ? <path d="M10 4v7 M10 15.5v.1" strokeWidth="3.1" />
+                  : <g strokeWidth="1.9"><circle cx="10" cy="10" r="7.6" /><path d="M10 5.6v4.7l3 1.7" /></g>}
+              </svg>
+            </button>
+          );
+        })}
 
         {layout.buildings.map((b) => {
           const isSel = selected === b.uid;
@@ -1671,17 +1640,17 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
                 }}
               >
                 {b.entity.resource_kind || b.entity.kind}
-                {b.entity.terminating ? ' · Terminating' : b.entity.phase ? ` · ${b.entity.phase}` : ''}
+                {b.entity.terminating ? ' · ' + t('Terminating') : b.entity.pod_failure || b.entity.phase ? ` · ${b.entity.pod_failure || b.entity.phase}` : ''}
               </small>
             </button>
           );
         })}
       </div>
 
-      {/* Camera & Island Grouping Controls */}
+      {/* Camera controls */}
       <div
         role="toolbar"
-        aria-label="3D city camera and grouping controls"
+        aria-label={t("3D city camera controls")}
         style={{
           position: 'absolute',
           top: isMobile ? 8 : 12,
@@ -1696,25 +1665,15 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
         }}
       >
         <button type="button" style={btnStyle} disabled={reducedMotion} aria-pressed={paused}
-          title="Pause illustrative model motion; it does not represent network traffic"
+          title={t("Pause illustrative model motion; it does not represent network traffic")}
           onClick={() => setPaused((value) => !value)}>
-          {reducedMotion ? 'Reduced motion' : paused ? 'Resume motion' : 'Pause motion'}
-        </button>
-        <button
-          type="button"
-          onClick={handleToggleGroupMode}
-          title="Switch island grouping between Kubernetes Node and Namespace"
-          style={btnStyle}
-        >
-          {isMobile
-            ? `Islands: ${groupMode === 'node' ? 'Node' : 'NS'}`
-            : `Islands: ${groupMode === 'node' ? 'By Node' : 'By Namespace'}`}
+          {t(reducedMotion ? "Reduced motion" : paused ? "Resume motion" : "Pause motion")}
         </button>
         <button
           type="button"
           onClick={() => engineRef.current?.zoomBy(1.28)}
-          aria-label="Zoom in"
-          title="Zoom in"
+          aria-label={t("Zoom in")}
+          title={t("Zoom in")}
           style={btnStyle}
         >
           +
@@ -1722,8 +1681,8 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
         <button
           type="button"
           onClick={() => engineRef.current?.zoomBy(1 / 1.28)}
-          aria-label="Zoom out"
-          title="Zoom out"
+          aria-label={t("Zoom out")}
+          title={t("Zoom out")}
           style={btnStyle}
         >
           −
@@ -1731,10 +1690,10 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
         <button
           type="button"
           onClick={handleResetView}
-          title="Fit isometric camera to cluster islands"
+          title={t("Fit isometric camera to cluster islands")}
           style={btnStyle}
         >
-          {isMobile ? 'Reset' : 'Reset view'}
+          {t(isMobile ? "Reset" : "Reset view")}
         </button>
       </div>
 
@@ -1759,50 +1718,14 @@ export default function City({ entities, edges, selected, onSelect, filterKey, i
           }}
         >
           {layout.buildings.length === 0
-            ? 'No matching cluster entities in current view.'
+            ? t('No matching cluster entities in current view.')
             : disclosureParts.length > 0
-              ? `Capped view (${disclosureParts.join(', ')}; prioritizing selected and observed topology).`
+              ? `Capped view (${disclosureParts.join(', ')}; prioritizing the selected resource).`
               : null}
           {assetError ? <div style={{ color: '#9a3412', marginTop: 2 }}>{assetError}</div> : null}
         </div>
       )}
 
-      {/* Link Origin Legend */}
-      <div
-        aria-label="Topology link styling legend"
-        style={{
-          position: 'absolute',
-          bottom: isMobile ? 8 : 12,
-          left: isMobile ? 8 : 12,
-          maxWidth: isMobile ? 'calc(100% - 16px)' : undefined,
-          display: 'flex',
-          gap: isMobile ? 8 : 12,
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          padding: isMobile ? '4px 8px' : '6px 12px',
-          borderRadius: 8,
-          background: 'rgba(251, 247, 238, 0.92)',
-          border: '1px solid rgba(182, 166, 136, 0.75)',
-          color: '#253940',
-          fontSize: isMobile ? 10 : 11,
-          fontWeight: 600,
-          boxShadow: '0 2px 8px rgba(32, 56, 64, 0.12)',
-          zIndex: 6,
-        }}
-      >
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-          <i style={{ width: 16, height: 3, borderRadius: 2, background: '#0d9488', display: 'inline-block' }} />
-          Observed ({layout.tierCounts.observed})
-        </span>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-          <i style={{ width: 16, height: 0, borderTop: '2.5px dashed #d97706', display: 'inline-block' }} />
-          Inferred ({layout.tierCounts.inferred})
-        </span>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-          <i style={{ width: 16, height: 0, borderTop: '2px dotted #52657a', display: 'inline-block' }} />
-          Declared ({layout.tierCounts.declared})
-        </span>
-      </div>
     </div>
   );
 }
