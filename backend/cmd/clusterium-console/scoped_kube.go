@@ -37,30 +37,40 @@ func (k kubeScoped) getDeployment(ctx context.Context, ns, name string) (*appsv1
 	return k.apps.Deployments(ns).Get(ctx, name, meta.GetOptions{})
 }
 
+func (k kubeScoped) getStatefulSet(ctx context.Context, ns, name string) (*appsv1.StatefulSet, error) {
+	return k.apps.StatefulSets(ns).Get(ctx, name, meta.GetOptions{})
+}
+
 // The client never submits a Kubernetes patch. The server creates the only
 // permitted change and repeats the identity/revision preconditions at the API.
-func (k kubeScoped) mutate(ctx context.Context, p deployPlan, now time.Time) error {
-	d := k.apps.Deployments(p.Namespace)
-	m := meta.ObjectMeta{Name: p.Name, Namespace: p.Namespace, UID: types.UID(p.UID), ResourceVersion: p.Version}
-	switch p.Action {
-	case "scale":
-		_, err := d.UpdateScale(ctx, p.Name, &autoscaling.Scale{ObjectMeta: m, Spec: autoscaling.ScaleSpec{Replicas: p.Replicas}}, meta.UpdateOptions{FieldManager: "clusterium-console"})
+func (k kubeScoped) mutate(ctx context.Context, p workloadPlan, now time.Time) error {
+	if p.Kind == deploymentKind && p.Action == "scale" {
+		m := meta.ObjectMeta{Name: p.Name, Namespace: p.Namespace, UID: types.UID(p.UID), ResourceVersion: p.Version}
+		_, err := k.apps.Deployments(p.Namespace).UpdateScale(ctx, p.Name, &autoscaling.Scale{ObjectMeta: m, Spec: autoscaling.ScaleSpec{Replicas: p.Replicas}}, meta.UpdateOptions{FieldManager: "clusterium-console"})
 		return err
-	case "restart":
-		b, err := json.Marshal(map[string]any{
-			"metadata": map[string]string{"uid": p.UID, "resourceVersion": p.Version},
-			"spec": map[string]any{"template": map[string]any{"metadata": map[string]any{"annotations": map[string]string{
-				"kubectl.kubernetes.io/restartedAt": now.UTC().Format(time.RFC3339Nano),
-			}}}},
-		})
-		if err != nil {
-			return err
-		}
-		_, err = d.Patch(ctx, p.Name, types.MergePatchType, b, meta.PatchOptions{FieldManager: "clusterium-console"})
-		return err
-	default:
-		return errors.New("unsupported operation")
 	}
+	if p.Action != "restart" {
+		return errors.New("unsupported workload operation")
+	}
+	b, err := json.Marshal(map[string]any{
+		"metadata": map[string]string{"uid": p.UID, "resourceVersion": p.Version},
+		"spec": map[string]any{"template": map[string]any{"metadata": map[string]any{"annotations": map[string]string{
+			"kubectl.kubernetes.io/restartedAt": now.UTC().Format(time.RFC3339Nano),
+		}}}},
+	})
+	if err != nil {
+		return err
+	}
+	options := meta.PatchOptions{FieldManager: "clusterium-console"}
+	switch p.Kind {
+	case deploymentKind:
+		_, err = k.apps.Deployments(p.Namespace).Patch(ctx, p.Name, types.MergePatchType, b, options)
+	case statefulSetKind:
+		_, err = k.apps.StatefulSets(p.Namespace).Patch(ctx, p.Name, types.MergePatchType, b, options)
+	default:
+		return errors.New("unsupported workload kind")
+	}
+	return err
 }
 
 type deploymentRow struct {
@@ -130,7 +140,7 @@ func (g *scopedOps) deploymentRows(ctx context.Context, ns string) ([]deployment
 		}
 		valid := d.DeletionTimestamp == nil
 		out = append(out, deploymentRow{d.Name, ns, *d.Spec.Replicas, d.Status.ReadyReplicas, d.Status.AvailableReplicas,
-			valid && !d.Spec.Paused && g.allowed(ns, d.Name, "restart"), valid && g.allowed(ns, d.Name, "scale")})
+			valid && !d.Spec.Paused && g.allowed(deploymentKind, ns, d.Name, "restart"), valid && g.allowed(deploymentKind, ns, d.Name, "scale")})
 	}
 	return out, len(list.Items) > maxRows || list.Continue != "", nil
 }

@@ -41,6 +41,7 @@ const copyVI = {
   "Scoped admin commands": "Lệnh admin theo phạm vi",
   "Namespace and Kubernetes permissions still apply.": "Vẫn áp dụng phạm vi namespace và quyền Kubernetes.",
   "Optional: the server must allow the target and you must confirm.": "Tùy chọn: máy chủ phải cho phép tài nguyên đích và bạn phải xác nhận.",
+  "StatefulSet restart requires an exact per-object grant.": "Khởi động lại StatefulSet cần quyền cấp riêng cho đúng tài nguyên.",
   "update-key shows how to rotate the key on the trusted console host.": "update-key hướng dẫn xoay khóa trên máy chủ console tin cậy.",
   "Tab: Complete · ↑/↓: History · Ctrl+C: Cancel · Ctrl+L: Clear screen": "Tab: Điền lệnh · ↑/↓: Lịch sử · Ctrl+C: Hủy · Ctrl+L: Xóa màn hình",
   "Ctrl+A/E: Start/end of line · Ctrl+U: Delete before cursor": "Ctrl+A/E: Đầu/cuối dòng · Ctrl+U: Xóa trước con trỏ",
@@ -365,6 +366,7 @@ async function consoleFetch(url, signal, method, body) {
   if (!response.ok) {
     const error = new Error("Request failed");
     error.status = response.status;
+    error.actionError = response.headers?.get("X-Clusterium-Action-Error");
     throw error;
   }
   return response;
@@ -1138,7 +1140,9 @@ function terminalHelpText() {
     "  kubectl get deployments|services|events -n NAMESPACE",
     tr("Namespace and Kubernetes permissions still apply."),
     tr("Optional: the server must allow the target and you must confirm."),
-    "  kubectl rollout restart deployment NAME -n NAMESPACE",
+    "  kubectl rollout restart deployment/NAME -n NAMESPACE",
+    "  kubectl rollout restart statefulset/NAME -n NAMESPACE",
+    tr("StatefulSet restart requires an exact per-object grant."),
     "  kubectl scale deployment NAME --replicas=N -n NAMESPACE (1–10)",
   );
   commands.push("", "  whoami · clear · help", "", tr("Keyboard shortcuts"),
@@ -1168,6 +1172,11 @@ async function query(line, signal) {
   if (input === "whoami") { rememberCommand("whoami"); printTerminal(terminalIdentity(), "whoami"); return; }
   const scoped = entered.startsWith("kubectl ") && (writeAdminCommand(input) || readAdminCommand(input));
   if (scoped) { await runAdminKubeCommand(scoped, entered, signal); return; }
+  if (/^kubectl +rollout +restart(?: |$)/.test(entered)) {
+    el("query").value = entered;
+    printTerminal("Use kubectl rollout restart deployment/NAME -n NAMESPACE or kubectl rollout restart statefulset/NAME -n NAMESPACE.");
+    return;
+  }
   const parsed = parseNamespaceFlags(input);
   const logs = parsed && logCommand.exec(parsed.input);
   const match = parsed && readCommand.exec(parsed.input);
@@ -1334,6 +1343,9 @@ const adminResources = new Map([
 ]);
 const objectName = "[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?";
 const restartCommand = new RegExp("^rollout +restart +deployment(?: +|/)(" + objectName + ") +-n +([^ ]+)$");
+const statefulRestartCommand = new RegExp("^rollout +restart +statefulset/(" + objectName + ") +-n +([^ ]+)$");
+const workloadKind = target => target.kind ?? "deployment";
+const workloadLabel = target => workloadKind(target) === "statefulset" ? "StatefulSet" : "Deployment";
 const scaleCommand = new RegExp("^scale +deployment(?: +|/)(" + objectName + ") +--replicas=(10|[1-9]) +-n +([^ ]+)$");
 function readAdminCommand(input) {
   const parsed = parseNamespaceFlags(input);
@@ -1344,6 +1356,8 @@ function readAdminCommand(input) {
 function writeAdminCommand(input) {
   const restart = restartCommand.exec(input);
   if (restart) return {action: "restart", name: restart[1], namespace: restart[2]};
+  const statefulRestart = statefulRestartCommand.exec(input);
+  if (statefulRestart) return {kind: "statefulset", action: "restart", name: statefulRestart[1], namespace: statefulRestart[2]};
   const scale = scaleCommand.exec(input);
   if (scale) return {action: "scale", name: scale[1], namespace: scale[3], replicas: Number(scale[2])};
 }
@@ -1396,12 +1410,25 @@ async function runAdminKubeCommand(scoped, command, signal) {
         loseViewer();
         printTerminal("Admin session expired. Type clusterium login.");
         break;
-      case 403: printTerminal("This operation is not allowed for the session or target.", command); break;
-      case 409: printTerminal("The cluster state changed. Run the command again to review a fresh confirmation.", command); break;
+      case 400: printTerminal("Invalid or unsupported workload action. Check the command and console version.", command); break;
+      case 403:
+        if (error.actionError === "grant-required") {
+          printTerminal("This workload action is not enabled for the named target. Ask the console administrator to configure its exact grant.", command);
+        } else if (error.actionError === "rbac-denied") {
+          printTerminal("Kubernetes denied the operation. Check the console ServiceAccount permissions in this namespace.", command);
+        } else {
+          printTerminal("This operation is not allowed for the session or target.", command);
+        }
+        break;
+      case 409:
+        printTerminal(error.actionError === "restart-strategy" ?
+          "This StatefulSet does not use an unpartitioned RollingUpdate. No restart was sent." :
+          "The cluster state changed. Run the command again to review a fresh confirmation.", command);
+        break;
       case 429: printTerminal("Too many requests. Try again later.", command); break;
       default:
         printTerminal(activeCommand?.committing ?
-          "Change outcome is unknown. Check the deployment before trying again." : "Could not read the requested cluster state.", command);
+          "Change outcome is unknown. Check the " + workloadLabel(scoped) + " before trying again." : "Could not read the requested cluster state.", command);
     }
   }
 }
@@ -1417,12 +1444,13 @@ function confirmAdminChange(target, preview, signal) {
   const count = value => Number.isSafeInteger(value) && value >= 0 && value <= 2147483647;
   if (typeof preview.confirmation !== "string" || !/^[0-9a-f]{64}$/.test(preview.confirmation) ||
       !(expiry > 0 && expiry <= 60000) ||
-      preview.action !== target.action || preview.namespace !== target.namespace || preview.name !== target.name ||
+      workloadKind(preview) !== workloadKind(target) || preview.action !== target.action ||
+      preview.namespace !== target.namespace || preview.name !== target.name ||
       !count(preview.currentReplicas) || preview.replicas !== (target.replicas ?? preview.currentReplicas)) {
     throw new Error("Invalid preview");
   }
   const dialog = el("admin-confirm");
-  el("admin-confirm-target").textContent = "Deployment " + target.namespace + "/" + target.name;
+  el("admin-confirm-target").textContent = workloadLabel(target) + " " + target.namespace + "/" + target.name;
   el("admin-confirm-impact").textContent = target.action === "scale" ?
     "Scale replica count: " + preview.currentReplicas + " → " + preview.replicas :
     "Restart rollout. Desired replicas remain " + preview.currentReplicas + ". Running Pods may be replaced.";
@@ -1465,10 +1493,10 @@ async function requestAdminChange(target, command, signal) {
   const result = await (await request("/actions/confirm", signal, "POST",
     JSON.stringify({confirmation: preview.confirmation}))).json();
   if (signal.aborted) return;
-  if (result.accepted !== true || result.action !== target.action || result.namespace !== target.namespace ||
-      result.name !== target.name || result.replicas !== preview.replicas) throw new Error("Unexpected action response");
+  if (result.accepted !== true || workloadKind(result) !== workloadKind(target) || result.action !== target.action ||
+      result.namespace !== target.namespace || result.name !== target.name || result.replicas !== preview.replicas) throw new Error("Unexpected action response");
   printTerminal(target.action === "scale" ? "Scale accepted. Watch the deployment for changes." :
-    "Restart accepted. Watch the deployment rollout.", command);
+    "Restart accepted. Watch the " + (workloadKind(target) === "statefulset" ? "StatefulSet" : "deployment") + " rollout.", command);
 }
 
 el("query-form").onsubmit = async event => {
