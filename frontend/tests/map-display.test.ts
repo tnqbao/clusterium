@@ -61,6 +61,7 @@ test("Service models require uniform ready EndpointSlice Pod targets, not select
   assert.equal(index.get("svc")?.asset_id, "database");
   assert.equal(index.get("svc")?.product, undefined);
   assert.equal(index.has("lb"), false);
+  assert.equal(readyBackendAssets([svc, { ...p, ready: undefined }, slice], [edge("svc","slice")]).size, 0);
   assert.equal(readyBackendAssets([svc, p], [edge("svc","db","SELECTS","spec.selector")]).size, 0);
   const mixed = { ...slice, endpoints: [...(slice.endpoints ?? []), {ip: "10.0.0.3", target_uid: "rb", ready: true}] };
   assert.equal(readyBackendAssets([svc, p, q, mixed], [edge("svc","slice")]).size, 0);
@@ -87,4 +88,21 @@ test("opening JSON shows existing mappings without pinning product assets on unc
   assert.equal(changed.objects[pod.uid].asset, "cache-express");
   const older = parseDisplayConfig('{"version":1,"typeAssets":{"database":"database-generic"}}');
   assert.deepEqual(parseDisplayConfig(displayConfigDraft(older, [pod], "detailed")), older);
+});
+
+test("Simple mapping export matches the Service and node models on the map", () => {
+  const dns = entity("dns", { kind: "Service", namespace: "kube-system", name: "kube-dns" });
+  const lb = entity("lb", { kind: "Service", service_type: "LoadBalancer" });
+  const node = entity("node", { kind: "Node", control_plane: true });
+  const config = parseDisplayConfig('{"version":1,"typeAssets":{"unknown":"cache-express"}}');
+  const entries = JSON.parse(displayConfigDraft(config, [dns, lb, node], "simple")).objects;
+  for (const [item, kind, expected] of [
+    [dns, "service", "coredns-directory"], [lb, "service", "external-lb-terminal"],
+    [node, "node", "control-plane-dome"],
+  ] as const) {
+    const projected = applyDisplayConfig([item], config);
+    const map = computeResourceMap(projected, null, "node", new LayoutMemory(), kind, "simple");
+    assert.equal(map.buildingByUid.get(item.uid)?.assetId, expected);
+    assert.equal(entries[item.uid].autoAsset, expected);
+  }
 });

@@ -18,6 +18,10 @@ import type { CityProps } from "../src/City";
 import { collectRelated, MAX_ROWS, namespaceScope, paginate, resourceViewTab, type PageSlice } from "../src/dashboard-state";
 import { groupModeForResource, type GroupMode, isRenderableEntity, nodeComponentHints, normalizeKind, podAlert, PRIMARY_RESOURCE_KINDS, scopeCityEntities } from "../src/city-layout";
 
+const preferenceSuffix = publicPath ? ":preview" : "";
+const mapConfigStorageKey = DISPLAY_CONFIG_KEY + preferenceSuffix;
+const assetStyleStorageKey = ASSET_STYLE_KEY + preferenceSuffix;
+
 const City = dynamic<CityProps>(() => import("../src/City"), { ssr: false });
 
 type TabKey = "topology" | "inventory" | "flows" | "agents";
@@ -304,20 +308,20 @@ export default function HomePage() {
   const commitMapConfig = useCallback((next: ReturnType<typeof defaultDisplayConfig>) => {
     mapSettingsRef.current.config = next;
     setDisplayConfig(next);
-    try { localStorage.setItem(DISPLAY_CONFIG_KEY, JSON.stringify(next)); }
+    try { localStorage.setItem(mapConfigStorageKey, JSON.stringify(next)); }
     catch { return false; }
     return true;
   }, []);
   const commitAssetStyle = useCallback((next: AssetStyle) => {
     mapSettingsRef.current.style = next;
     setAssetStyle(next);
-    try { localStorage.setItem(ASSET_STYLE_KEY, next); } catch { /* session-only preference */ }
+    try { localStorage.setItem(assetStyleStorageKey, next); } catch { /* session-only preference */ }
   }, []);
   useEffect(() => {
     try {
-      const stored = localStorage.getItem(DISPLAY_CONFIG_KEY);
+      const stored = localStorage.getItem(mapConfigStorageKey);
       if (stored) setDisplayConfig(parseDisplayConfig(stored));
-      if (localStorage.getItem(ASSET_STYLE_KEY) === "simple") setAssetStyle("simple");
+      if (localStorage.getItem(assetStyleStorageKey) === "simple") setAssetStyle("simple");
     } catch { /* Invalid or unavailable preferences never block the map. */ }
   }, []);
   const [entityPage, setEntityPage] = useState(0);

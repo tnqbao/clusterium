@@ -1,7 +1,7 @@
 import manifest from "../../backend/assets/manifest.json";
-import { ALLOWLISTED_ASSET_IDS, normalizeKind, resolveAssetId } from "./city-layout";
+import { ALLOWLISTED_ASSET_IDS, normalizeKind, resolveAssetId, resolveStyledAssetId, visualComponentType } from "./city-layout";
 import type { Entity } from "./live";
-import { assetForStyle, type AssetStyle } from "./asset-style";
+import type { AssetStyle } from "./asset-style";
 
 export const DISPLAY_CONFIG_KEY = "clusterium:map-display:v1";
 export const MAX_DISPLAY_CONFIG_CHARS = 48_000;
@@ -97,9 +97,7 @@ export function applyDisplayConfig(entities: readonly Entity[], config: DisplayC
   const visible: Entity[] = [];
   for (const entity of entities) {
     const kind = normalizeKind(entity);
-    const inferredType = entity.asset?.component_type || types.get(entity.asset?.asset_id || "") ||
-      ((hidden.size || hasTypeOverrides) ? types.get(resolveAssetId(entity)) : undefined) ||
-      (kind === "pod" ? "unknown" : "");
+    const inferredType = (hidden.size || hasTypeOverrides) ? visualComponentType(entity) || "" : "";
     const rule = Object.hasOwn(config.objects, entity.uid) ? config.objects[entity.uid] : undefined;
     if (rule?.hidden || kinds.has(kind) || hidden.has(inferredType)) continue;
     if (assets.size && (assets.has(entity.asset?.asset_id || "") || assets.has(resolveAssetId(entity)))) continue;
@@ -135,9 +133,9 @@ export function displayConfigDraft(config: DisplayConfig, inventory: readonly En
     if (!/^[a-zA-Z0-9._:/-]{1,160}$/.test(uid) || Object.hasOwn(Object.prototype, uid)) continue;
     const saved = Object.hasOwn(objects, uid) ? objects[uid] : undefined;
     if (!saved && count >= Math.min(MAX_RULES, 96)) continue;
-    const type = entity.asset?.component_type || types.get(entity.asset?.asset_id || "") || "unknown";
+    const type = visualComponentType(entity) ?? "";
     const configured = Object.hasOwn(config.typeAssets, type) ? config.typeAssets[type] : undefined;
-    const autoAsset = configured || assetForStyle(resolveAssetId(entity), type, style);
+    const autoAsset = configured || resolveStyledAssetId(entity, style);
     if (!isAsset(autoAsset)) continue;
     const row = { name: [entity.namespace, entity.name].filter(Boolean).join("/").slice(0, 256),
       autoAsset, asset: saved?.asset || autoAsset, ...(saved?.hidden ? { hidden: true } : {}) };

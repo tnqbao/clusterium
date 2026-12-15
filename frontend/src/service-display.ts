@@ -27,7 +27,7 @@ export function readyBackendAssets(inventory: readonly Entity[], edges: readonly
       const pod = endpoint.target_uid ? entities.get(endpoint.target_uid) : undefined;
       const asset = pod?.asset;
       if (!asset || pod.kind !== "Pod" || pod.namespace !== service.namespace || pod.terminating ||
-        pod.ready === false || !asset.component_type || asset.component_type === "unknown" ||
+        pod.ready !== true || !asset.component_type || asset.component_type === "unknown" ||
         (result.asset && (asset.asset_id !== result.asset.asset_id || asset.component_type !== result.asset.component_type))) {
         result.invalid = true;
         break;

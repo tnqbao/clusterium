@@ -253,6 +253,21 @@ export function resolveAssetId(entity: Entity): string {
   return 'application';
 }
 
+const manifestTypes = new Map<string, string>(manifest.flatMap((asset) =>
+  asset.component_type ? [[asset.id, asset.component_type]] : [],
+));
+
+export function visualComponentType(entity: Entity, baseAsset = resolveAssetId(entity)): string | undefined {
+  return entity.asset?.component_type || manifestTypes.get(entity.asset?.asset_id || '') ||
+    manifestTypes.get(baseAsset) || (normalizeKind(entity) === 'pod' ? 'unknown' : undefined);
+}
+
+export function resolveStyledAssetId(entity: Entity, style: AssetStyle): string {
+  const asset = resolveAssetId(entity);
+  return entity.asset?.classification_source === "view_override"
+    ? asset : assetForStyle(asset, visualComponentType(entity, asset), style);
+}
+
 function buildingScale(kindNorm: string, assetId: string): number {
   if (assetId === 'control-plane-dome' || assetId === 'control-plane-civic' || assetId === 'control-plane') {
     return 0.72;
@@ -647,9 +662,7 @@ export function computeCityLayout(
     const islandBuildings: BuildingPlacement[] = [];
     for (const entry of raw.entries) {
       const kindNorm = normalizeKind(entry.entity);
-      const assetId = entry.entity.asset?.classification_source === "view_override"
-        ? resolveAssetId(entry.entity)
-        : assetForStyle(resolveAssetId(entry.entity), entry.entity.asset?.component_type, assetStyle);
+      const assetId = resolveStyledAssetId(entry.entity, assetStyle);
       const placement: BuildingPlacement = {
         uid: entry.entity.uid,
         entity: entry.entity,
