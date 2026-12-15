@@ -141,7 +141,7 @@
   </main>
   <footer class="bottom-dock">
     <div class="dock-bar">
-      <button class="dock-tab" id="toggle" type="button" aria-controls="dock" aria-expanded="false"><b aria-hidden="true">&gt;_</b> <span>Terminal</span> <span id="caret" aria-hidden="true">⌃</span></button>
+      <button class="dock-tab" id="toggle" type="button" aria-controls="dock" aria-expanded="false"><b aria-hidden="true">&gt;_</b> <span>Terminal</span> <svg class="terminal-chevron" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m4 10 4-4 4 4"/></svg></button>
       <span id="log-dock-slot"></span>
       <span id="terminal-scope" class="terminal-scope" title="Map namespace" hidden></span>
       <span class="dock-note">Read-only</span>
@@ -161,7 +161,7 @@
           <div id="query-mirror" aria-hidden="true"><span id="query-prefix"></span><span id="query-ghost"></span></div>
           <input type="text" id="query" aria-label="Terminal command" data-label="Terminal command" aria-autocomplete="inline" aria-describedby="terminal-help" maxlength="384" autocorrect="off" spellcheck="false" autocapitalize="off" enterkeyhint="go">
         </div>
-        <span id="terminal-help" class="sr-only" data-copy="Tab completes kubectl, Enter runs, ↑ and ↓ browse history. Type help for commands.">Tab completes kubectl, Enter runs, ↑ and ↓ browse history. Type help for commands.</span>
+        <span id="terminal-help" class="sr-only" data-copy="Tab completes kubectl. Enter runs. Up and Down browse history. Control+C cancels. Control+L clears. Type help for more.">Tab completes kubectl. Enter runs. Up and Down browse history. Control+C cancels. Control+L clears. Type help for more.</span>
         <span id="query-completion" class="sr-only" role="status"></span>
       </form>
     </section>

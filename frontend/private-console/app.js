@@ -29,7 +29,7 @@ const copyVI = {
   "Expand": "Mở rộng",
   "Restore": "Thu gọn",
   "Help": "Trợ giúp",
-  "Tab completes kubectl, Enter runs, ↑ and ↓ browse history. Type help for commands.": "Tab điền lệnh kubectl, Enter chạy, ↑ và ↓ xem lịch sử. Gõ help để xem lệnh.",
+  "Tab completes kubectl. Enter runs. Up and Down browse history. Control+C cancels. Control+L clears. Type help for more.": "Tab điền lệnh kubectl. Enter chạy. ↑ và ↓ xem lịch sử. Ctrl+C hủy. Ctrl+L xóa màn hình. Gõ help để xem thêm.",
   "Tab to complete: ": "Nhấn Tab để điền: ",
   "Command output": "Kết quả lệnh",
   "Replace POD with a Pod name, or select one on the map.": "Thay POD bằng tên Pod, hoặc chọn một Pod trên bản đồ.",
@@ -423,7 +423,7 @@ function clearLog() {
 el("previous").onchange = clearLog;
 el("container").onchange = () => { el("previous").checked = false; clearLog(); };
 el("clear-log").onclick = clearLog;
-async function loadPodLogs() {
+async function loadPodLogs(stopSignal) {
   const load = el("load");
   if (!load || !logAccess) return;
   clearLog();
@@ -432,13 +432,14 @@ async function loadPodLogs() {
   if (!pod || !container || !containers(pod).some(c => c.name === container)) return;
   const active = new AbortController();
   logRequest = active;
+  const signal = stopSignal ? AbortSignal.any([active.signal, stopSignal]) : active.signal;
   const previous = el("previous").checked;
   const params = new URLSearchParams({ uid: pod.uid, container, previous: String(previous) });
   const url = podPath(pod.namespace) + "/" + segment(pod.name) + "/logs?" + params;
   load.disabled = true;
   el("log-note").textContent = tr("Loading…");
   try {
-    const response = await request(url, active.signal);
+    const response = await request(url, signal);
     if (!/^text\/plain(?:;|$)/i.test(response.headers.get("Content-Type") || "")) throw new Error("Expected plain text");
     if (Number(response.headers.get("Content-Length")) > 65536 || !response.body) throw new Error("Invalid response");
     const reader = response.body.getReader();
@@ -454,17 +455,20 @@ async function loadPodLogs() {
       bytes.set(chunk.value, size);
       size += chunk.value.length;
     }
-    if (active.signal.aborted || current !== pod) return;
+    if (signal.aborted || current !== pod) return;
     el("lines").textContent = new TextDecoder().decode(bytes.subarray(0, size));
     el("lines").hidden = size === 0;
     el("lines").scrollTop = el("lines").scrollHeight;
     const cut = response.headers.get("X-Clusterium-Truncated") === "true";
     el("log-note").textContent = (size ? (previous ? tr("Previous") : tr("Current")) + " · " + fmtTime(Date.now()) : tr("No log lines returned.")) + (cut ? " · truncated" : "");
   } catch (error) {
-    if (!active.signal.aborted && (error.status === 401 || error.status === 403)) loseViewer();
-    else if (!active.signal.aborted) el("log-note").textContent = errorMessage(error);
+    if (!signal.aborted && (error.status === 401 || error.status === 403)) loseViewer();
+    else if (!signal.aborted) el("log-note").textContent = errorMessage(error);
   } finally {
-    if (logRequest === active) { logRequest = undefined; load.disabled = false; }
+    if (logRequest === active) {
+      if (stopSignal?.aborted) clearLog();
+      else { logRequest = undefined; load.disabled = false; }
+    }
   }
 };
 function installLogControls(granted) {
@@ -496,7 +500,7 @@ function installLogControls(granted) {
     tab.disabled = !current || !containers(current).length;
     tab.setAttribute("aria-pressed", String(!el("logs").hidden));
   }
-  const load = button("load", "log-load-slot", "load", "Load logs", loadPodLogs);
+  const load = button("load", "log-load-slot", "load", "Load logs", () => loadPodLogs());
   if (load) {
     load.className = "primary";
     load.disabled = Boolean(logRequest) || !current || !el("container").value;
@@ -633,18 +637,19 @@ function loseViewer() {
   busy(false);
   setNotice("");
 }
-async function refresh(session = false, inventory = true) {
+async function refresh(session = false, inventory = true, stopSignal) {
   inventoryRequest?.abort();
   const active = new AbortController();
   inventoryRequest = active;
+  const signal = stopSignal ? AbortSignal.any([active.signal, stopSignal]) : active.signal;
   const selected = current?.uid;
   busy(true);
   resetInventory();
   setNotice(tr("Loading…"));
   try {
     if (session || !viewer) {
-      const identity = await (await request("/session", active.signal)).json();
-      if (active.signal.aborted) return;
+      const identity = await (await request("/session", signal)).json();
+      if (signal.aborted) return;
       if (!identity.login || !Array.isArray(identity.namespaces) || identity.namespaces.length === 0) throw new Error("No namespace");
       viewer = true;
       installLogControls(identity.logControls);
@@ -665,24 +670,23 @@ async function refresh(session = false, inventory = true) {
     const namespaces = ns ? viewerNamespaces.filter(candidate => candidate === ns) : viewerNamespaces;
     const next = [];
     let partial = false;
-    const signal = AbortSignal.any([active.signal, AbortSignal.timeout(12000)]);
+    const readSignal = AbortSignal.any([signal, AbortSignal.timeout(12000)]);
     if (inventory) for (const name of namespaces) {
-      const data = await (await request(podPath(name), signal)).json();
+      const data = await (await request(podPath(name), readSignal)).json();
       if (!Array.isArray(data.items) || data.items.some(p => !p.uid || !p.name || (p.namespace && p.namespace !== name))) throw new Error("Unexpected inventory");
       next.push(...data.items.map(p => ({ ...p, namespace: name })));
       partial ||= Boolean(data.truncated);
     }
-    if (active.signal.aborted || scope() !== ns) return;
+    if (signal.aborted || scope() !== ns) return;
     items = next;
     truncated = partial;
     if (selected) choose(items.find(p => p.uid === selected), false);
     syncPrompt();
     setNotice(!inventory || !namespaces.length || items.length ? "" : tr("No Pods in this namespace."));
     el("stamp").textContent = tr("Updated ") + fmtTime(Date.now());
-    busy(false);
     return true;
   } catch (error) {
-    if (active.signal.aborted) return;
+    if (signal.aborted) return;
     if (error.status === 401 || error.status === 403) {
       loseViewer();
       return false;
@@ -693,8 +697,14 @@ async function refresh(session = false, inventory = true) {
       updateMode();
     }
     setNotice(errorMessage(error), true);
-    el("refresh").disabled = false;
     return false;
+  } finally {
+    // A canceled terminal read must not alter a newer refresh.
+    if (inventoryRequest === active) {
+      inventoryRequest = undefined;
+      busy(false);
+      if (stopSignal?.aborted) setNotice("");
+    }
   }
 }
 el("refresh").onclick = () => { el("account").open = false; refresh(); };
@@ -732,7 +742,7 @@ function parseNamespaceFlags(input) {
 }
 const logCommand = /^logs +([a-z0-9][a-z0-9.-]{0,252})(?: +-c +([a-z0-9][a-z0-9-]{0,62}))?(?: +(--previous|-p))?$/;
 const commandHistory = [];
-let historyIndex = 0, historyDraft = "", running = false, submitting = false, expanded = false;
+let historyIndex = 0, historyDraft = "", expanded = false, activeCommand;
 function drawPrompt(target) {
   const user = node("span", (viewer ? "viewer" : "guest") + "@clusterium");
   user.className = "terminal-user";
@@ -749,7 +759,7 @@ function syncPrompt() {
 }
 function syncComposer() {
   syncCompletion();
-  el("query-form").setAttribute("aria-busy", String(submitting));
+  el("query-form").setAttribute("aria-busy", String(Boolean(activeCommand)));
   el("terminal-expand").setAttribute("aria-pressed", String(expanded));
   el("terminal-expand").lastElementChild.textContent = tr(expanded ? "Restore" : "Expand");
 }
@@ -797,20 +807,25 @@ function scrollToPrompt() {
   const dock = el("dock");
   dock.scrollTop = dock.scrollHeight;
 }
+function interruptCommand() {
+  const command = activeCommand;
+  activeCommand = undefined;
+  command?.controller.abort();
+}
 function clearTerminal() {
+  interruptCommand();
   cmdInput.value = "";
-  syncCompletion();
   el("output").replaceChildren();
   commandHistory.length = 0;
   historyIndex = 0;
   historyDraft = "";
+  syncComposer();
 }
 function setConsole(open) {
   el("dock").hidden = !open;
   el("terminal-scope").hidden = !open;
   el("terminal-tools").hidden = !open;
   el("toggle").setAttribute("aria-expanded", String(open));
-  el("caret").textContent = open ? "⌄" : "⌃";
   if (open) {
     syncPrompt();
     syncComposer();
@@ -871,7 +886,7 @@ function kubectlCompletion(value) {
 }
 let composing = false;
 function activeCompletion() {
-  if (composing || submitting || document.activeElement !== cmdInput ||
+  if (composing || activeCommand || document.activeElement !== cmdInput ||
       cmdInput.selectionStart !== cmdInput.value.length || cmdInput.selectionEnd !== cmdInput.value.length) return "";
   return kubectlCompletion(cmdInput.value);
 }
@@ -910,10 +925,12 @@ el("dock").onkeydown = event => {
   }
   if (event.key === "Escape") { setConsole(false); return; }
   if (event.target !== cmdInput) return;
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "l") {
-    event.preventDefault();
-    el("output").replaceChildren();
-  } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+  if (event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) {
+    if (terminalControlKey(event.key.toLowerCase())) event.preventDefault();
+    return;
+  }
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+  if (event.key === "ArrowUp" || event.key === "ArrowDown") {
     if (!commandHistory.length || (event.key === "ArrowDown" && historyIndex === commandHistory.length)) return;
     event.preventDefault();
     if (historyIndex === commandHistory.length && event.key === "ArrowUp") historyDraft = cmdInput.value;
@@ -923,45 +940,84 @@ el("dock").onkeydown = event => {
     syncComposer();
   }
 };
+function terminalControlKey(key) {
+  const start = cmdInput.selectionStart;
+  const end = cmdInput.selectionEnd;
+  switch (key) {
+    case "c": {
+      // Leave Ctrl+C to the browser if input or page text is selected.
+      if (start !== end || window.getSelection()?.toString()) return false;
+      interruptCommand();
+      cmdInput.value = "";
+      historyIndex = commandHistory.length;
+      historyDraft = "";
+      printTerminal("^C");
+      syncComposer();
+      return true;
+    }
+    case "l":
+      el("output").replaceChildren();
+      return true;
+    case "a":
+      cmdInput.setSelectionRange(0, 0);
+      break;
+    case "e":
+      cmdInput.setSelectionRange(cmdInput.value.length, cmdInput.value.length);
+      break;
+    case "u":
+      cmdInput.value = cmdInput.value.slice(start);
+      cmdInput.setSelectionRange(0, end - start);
+      historyIndex = commandHistory.length;
+      break;
+    default:
+      return false;
+  }
+  syncCompletion();
+  return true;
+}
 let publicReq = 0, pendingPublic;
-function publicInventory(name) {
+function publicInventory(name, signal) {
   const id = ++publicReq;
   return new Promise(resolve => {
-    const finish = value => { clearTimeout(timer); pendingPublic = undefined; resolve(value); };
+    const abort = () => finish(null);
+    const finish = value => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", abort);
+      if (pendingPublic?.id === id) pendingPublic = undefined;
+      resolve(value);
+    };
     const timer = setTimeout(() => finish(null), 2200);
     pendingPublic = {id, finish};
+    signal.addEventListener("abort", abort, {once: true});
     el("map").contentWindow?.postMessage({
       type: "clusterium:public-pods", id, namespace: scope(), name: name || "",
     }, location.origin);
   });
 }
-async function queryPublic(match, logs, command) {
+async function queryPublic(match, logs, command, signal) {
   if (logs) {
     printTerminal(tr("Pod logs are not available in the shared view."), command);
     return;
   }
-  running = true;
-  try {
-    const data = await publicInventory(match[3]);
-    if (!data || !data.ready || !Array.isArray(data.items)) {
-      printTerminal(tr("Waiting for the public inventory. Try again shortly."), command);
-      return;
-    }
-    const items = data.items.slice(0, 200);
-    if (!items.length) { printTerminal(tr("No matching Pods."), command); return; }
-    if (match[1] === "describe") {
-      if (items.length > 1) { printTerminal(tr("Pod name is ambiguous. Add -n NAMESPACE."), command); return; }
-      const p = items[0];
-      printTerminal([p.namespace + "/" + p.name, tr("Status") + ": " + p.status, "Node: " + (p.node || "—")].join("\n"), command);
-      return;
-    }
-    printPodTable(tr("Public inventory") + " · " + items.length + (data.truncated ? " (partial)" : ""),
-      ["NAMESPACE", "NAME", "STATUS", "NODE"],
-      items.map(p => [p.namespace, p.name, p.status, p.node || "—"]), command);
-  } finally { running = false; }
+  const data = await publicInventory(match[3], signal);
+  if (signal.aborted) return;
+  if (!data || !data.ready || !Array.isArray(data.items)) {
+    printTerminal(tr("Waiting for the public inventory. Try again shortly."), command);
+    return;
+  }
+  const items = data.items.slice(0, 200);
+  if (!items.length) { printTerminal(tr("No matching Pods."), command); return; }
+  if (match[1] === "describe") {
+    if (items.length > 1) { printTerminal(tr("Pod name is ambiguous. Add -n NAMESPACE."), command); return; }
+    const p = items[0];
+    printTerminal([p.namespace + "/" + p.name, tr("Status") + ": " + p.status, "Node: " + (p.node || "—")].join("\n"), command);
+    return;
+  }
+  printPodTable(tr("Public inventory") + " · " + items.length + (data.truncated ? " (partial)" : ""),
+    ["NAMESPACE", "NAME", "STATUS", "NODE"],
+    items.map(p => [p.namespace, p.name, p.status, p.node || "—"]), command);
 }
-async function query(line) {
-  if (running) return;
+async function query(line, signal) {
   const entered = line.trim();
   if (!entered) return;
   if (/\bPOD\b/.test(entered)) {
@@ -975,7 +1031,9 @@ async function query(line) {
     rememberCommand("help");
     const commands = ["Available commands (read-only):", "  kubectl get pods [-A | -n NAMESPACE]", "  kubectl describe pod NAME [-n NAMESPACE]"];
     if (logAccess) commands.push("  kubectl logs NAME [-n NAMESPACE] [-c CONTAINER] [--previous]");
-    commands.push("  whoami · clear · help");
+    commands.push("  whoami · clear · help", "",
+      "Tab: Complete · ↑/↓: History · Ctrl+C: Cancel · Ctrl+L: Clear screen",
+      "Ctrl+A/E: Start/end of line · Ctrl+U: Delete before cursor");
     printTerminal(commands.join("\n"), "help");
     return;
   }
@@ -992,7 +1050,7 @@ async function query(line) {
   if (parsed.target !== undefined) setMapNamespace(parsed.target, true);
   rememberCommand(command);
   if (!privateView || !viewer || (logs && !logAccess)) {
-    await queryPublic(match, logs, command);
+    await queryPublic(match, logs, command, signal);
     return;
   }
   if (scope() && !viewerNamespaces.includes(scope())) {
@@ -1000,68 +1058,71 @@ async function query(line) {
     printTerminal("Access denied: the map is public, but Viewer cannot query Pods in " + scope() + ".", command);
     return;
   }
-  running = true;
-  try {
-    if (!await refresh()) {
-      printTerminal("Could not refresh private Pods. Reopen Viewer mode if the session expired.", command);
+  const refreshed = await refresh(false, true, signal);
+  if (signal.aborted) return;
+  if (!refreshed) {
+    printTerminal("Could not refresh private Pods. Reopen Viewer mode if the session expired.", command);
+    return;
+  }
+  if (logs) {
+    const matching = items.filter(p => p.name === logs[1]);
+    if (matching.length > 1) {
+      printTerminal(tr("Pod name is ambiguous. Add -n NAMESPACE."), command);
       return;
     }
-    if (logs) {
-      const matching = items.filter(p => p.name === logs[1]);
-      if (matching.length > 1) {
-        printTerminal(tr("Pod name is ambiguous. Add -n NAMESPACE."), command);
-        return;
-      }
-      const pod = matching[0];
-      if (!pod || (logs[2] && !containers(pod).some(c => c.name === logs[2]))) {
-        printTerminal("pod or container not found in this namespace.", command);
-        return;
-      }
-      choose(pod);
-      if (logs[2]) el("container").value = logs[2];
-      el("previous").checked = Boolean(logs[3]);
-      showLogs(true);
-      el("load")?.click();
-      printTerminal(tr("Log output is shown in the Pod inspector."), command);
+    const pod = matching[0];
+    if (!pod || (logs[2] && !containers(pod).some(c => c.name === logs[2]))) {
+      printTerminal("pod or container not found in this namespace.", command);
       return;
     }
-    const name = match[3];
-    const visible = items.filter(p => !name || p.name === name);
-    if (!visible.length) {
-      printTerminal(truncated ? "No match in this partial list." : tr("No matching Pods."), command);
-    } else if (match[1] === "describe") {
-      if (visible.length > 1) {
-        printTerminal(tr("Pod name is ambiguous. Add -n NAMESPACE."), command);
-        return;
-      }
-      const pod = visible[0];
-      choose(pod);
-      printTerminal([pod.namespace + "/" + pod.name, "Status: " + statusOf(pod), "Node: " + (pod.node_name || "Unscheduled"),
-        "Ready: " + readyCount(pod), "Restarts: " + restarts(pod)].join("\n"), command);
-    } else {
-      const rows = visible.slice(0, 500);
-      printPodTable((scope() || "Authorized namespaces") + " · " + rows.length + (truncated || visible.length > rows.length ? " (partial)" : ""),
-        [...(scope() ? [] : ["NAMESPACE"]), "NAME", "STATUS", "READY", "RESTARTS", "NODE"],
-        rows.map(p => [...(scope() ? [] : [p.namespace]), p.name, statusOf(p), readyCount(p), restarts(p), p.node_name || "—"]), command);
+    choose(pod);
+    if (logs[2]) el("container").value = logs[2];
+    el("previous").checked = Boolean(logs[3]);
+    showLogs(true);
+    const loading = loadPodLogs(signal);
+    printTerminal(tr("Log output is shown in the Pod inspector."), command);
+    await loading;
+    return;
+  }
+  const name = match[3];
+  const visible = items.filter(p => !name || p.name === name);
+  if (!visible.length) {
+    printTerminal(truncated ? "No match in this partial list." : tr("No matching Pods."), command);
+  } else if (match[1] === "describe") {
+    if (visible.length > 1) {
+      printTerminal(tr("Pod name is ambiguous. Add -n NAMESPACE."), command);
+      return;
     }
-  } finally {
-    running = false;
+    const pod = visible[0];
+    choose(pod);
+    printTerminal([pod.namespace + "/" + pod.name, "Status: " + statusOf(pod), "Node: " + (pod.node_name || "Unscheduled"),
+      "Ready: " + readyCount(pod), "Restarts: " + restarts(pod)].join("\n"), command);
+  } else {
+    const rows = visible.slice(0, 500);
+    printPodTable((scope() || "Authorized namespaces") + " · " + rows.length + (truncated || visible.length > rows.length ? " (partial)" : ""),
+      [...(scope() ? [] : ["NAMESPACE"]), "NAME", "STATUS", "READY", "RESTARTS", "NODE"],
+      rows.map(p => [...(scope() ? [] : [p.namespace]), p.name, statusOf(p), readyCount(p), restarts(p), p.node_name || "—"]), command);
   }
 }
 el("query-form").onsubmit = async event => {
   event.preventDefault();
-  if (submitting || composing || !cmdInput.value.trim()) return;
-  submitting = true;
+  if (activeCommand || composing || !cmdInput.value.trim()) return;
+  const command = {controller: new AbortController(), line: cmdInput.value};
+  activeCommand = command;
+  const signal = command.controller.signal;
   syncComposer();
-  try { await query(cmdInput.value); }
-  catch { printTerminal(tr("Could not run this command. Try again.")); }
+  try { await query(command.line, signal); }
+  catch { if (!signal.aborted) printTerminal(tr("Could not run this command. Try again.")); }
   finally {
-    submitting = false;
-    syncComposer();
-    if (!el("dock").hidden && document.activeElement === document.body) cmdInput.focus();
+    if (activeCommand === command) {
+      activeCommand = undefined;
+      syncComposer();
+      if (!el("dock").hidden && document.activeElement === document.body) cmdInput.focus();
+    }
   }
 };
 window.addEventListener("pagehide", () => {
+  interruptCommand();
   inventoryRequest?.abort();
   clearLog();
   el("control-password").value = "";
