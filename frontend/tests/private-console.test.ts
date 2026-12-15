@@ -23,6 +23,11 @@ class Element {
   dataset = {};
   lastElementChild = { textContent: "" };
   hidden = true;
+  open = false;
+  focus() {}
+  showModal() { this.open = true; }
+  close() { this.open = false; }
+  onclick?: () => void;
   onsubmit?: (event: { preventDefault(): void }) => Promise<void>;
   setAttribute() {}
   addEventListener() {}
@@ -37,7 +42,9 @@ class Element {
   content(): string { return [this.textContent, ...this.children.map(node => node.content())].join(" "); }
 }
 
-async function workspace(search: string) {
+type FixtureCall = {url: string; body?: string; method: string; headers: Record<string,string>};
+type FixtureResponse = {status: number; data?: unknown};
+async function workspace(search: string, options: {admin?: boolean; reply?: (call: FixtureCall) => FixtureResponse | undefined} = {}) {
   const script = await readFile(new URL("../private-console/app.js", import.meta.url), "utf8");
   const elements = new Map<string, Element>();
   function get(id: string) {
@@ -45,6 +52,8 @@ async function workspace(search: string) {
     return elements.get(id)!;
   }
   const requests: string[] = [];
+  const calls: FixtureCall[] = [];
+  const navigations: string[] = [];
   let pageSelection = "";
   let holdInventory: ((signal: AbortSignal) => Promise<void>) | undefined;
   const publicQueries: number[] = [];
@@ -55,12 +64,15 @@ async function workspace(search: string) {
     },
   };
   Object.assign(get("map"), {contentWindow: mapWindow});
-  const session = { login: "viewer", namespaces: ["storefront"], logControls: ["load", "dock"] };
+  const session = { login: options.admin ? "admin" : "viewer", admin: options.admin === true, namespaces: ["storefront"], logControls: ["load", "dock"] };
   const items = [{ uid: "id-1", namespace: "storefront", name: "api-0", phase: "Running",
     node_name: "worker-east", containers: [{ name: "api", ready: true, restarts: 7 }] }];
   runInNewContext(script, {
     URLSearchParams, AbortController, AbortSignal, clearTimeout, setTimeout, Option: Element,
-    location: { search, origin: "https://console.example.org" },
+    location: { search, origin: "https://console.example.org",
+      assign(url: string) { navigations.push(url); },
+      replace(url: string) { navigations.push(url); },
+    },
     window: { getSelection: () => pageSelection,
       addEventListener(type: string, handler: (event: object) => void) {
         if (type === "message") onMessage = handler;
@@ -70,8 +82,12 @@ async function workspace(search: string) {
       activeElement: get("query"), documentElement: {}, getElementById: get, querySelectorAll: () => [], addEventListener() {},
       createElement: () => new Element(), createTextNode: () => new Element(),
     },
-    fetch: async (url: string, {signal}: {signal: AbortSignal}) => {
+    fetch: async (url: string, {signal, method, body, headers}: FixtureCall & {signal: AbortSignal}) => {
       requests.push(url);
+      const call = {url, method, body, headers};
+      calls.push(call);
+      const custom = options.reply?.(call);
+      if (custom) return {status: custom.status, ok: custom.status < 300, json: async () => custom.data};
       if (url.endsWith("/pods") && holdInventory) {
         const wait = holdInventory;
         holdInventory = undefined;
@@ -82,7 +98,7 @@ async function workspace(search: string) {
   });
   await new Promise<void>(resolve => setImmediate(resolve));
   return {
-    get, requests, publicQueries,
+    get, requests, calls, navigations, publicQueries,
     selectPage(text: string) { pageSelection = text; },
     resolvePublic(id: number, name: string) {
       onMessage({origin: "https://console.example.org", source: mapWindow, data: {
@@ -251,4 +267,117 @@ test("Ctrl+C releases a pending public query and drops the stale iframe reply", 
   assert.match(output, /fresh/);
   assert.doesNotMatch(output, /stale|Waiting for the public inventory/);
   assert.deepEqual(work.requests, []);
+});
+
+test("admin login never sends inline arguments and accepts only the masked form", async () => {
+  const key = "a".repeat(64);
+  const work = await workspace("", {reply: call => call.url === "/ops/auth/key" ? {status: 204} : undefined});
+  assert.equal(work.type("clusterium login " + key), "");
+  assert.equal(work.get("query").value, "");
+  assert.equal(work.get("admin-key").value, "");
+  assert.equal(work.get("admin-auth").hidden, false);
+  assert.equal(work.key("ArrowUp"), false);
+  assert.deepEqual(work.requests, []);
+  assert.doesNotMatch(work.get("output").content(), /a{64}/);
+  const submit = work.get("admin-auth").onsubmit!;
+  work.get("admin-key").value = key;
+  await submit({preventDefault() {}});
+  assert.equal(work.get("admin-key").value, "");
+  assert.equal(work.get("query").value, "");
+  assert.deepEqual(work.navigations, ["/?mode=private"]);
+  assert.equal(work.calls.length, 1);
+  assert.deepEqual(JSON.parse(work.calls[0].body!), {key});
+  assert.equal(work.calls[0].method, "POST");
+  assert.equal(work.calls[0].headers["X-Clusterium-Console"], "1");
+  assert.equal(work.calls[0].headers["Content-Type"], "application/json");
+  assert.doesNotMatch(work.get("output").content(), /a{64}/);
+});
+
+test("guest, share and Viewer cannot open privileged resources or prepare writes", async () => {
+  for (const search of ["", "?mode=private", "?mode=private&share=view"]) {
+    const work = await workspace(search);
+    const requests = work.requests.length;
+    assert.match(await work.submit("kubectl get events -n storefront"), /Admin access required/);
+    assert.match(await work.submit("kubectl rollout restart deployment api -n storefront"), /Admin access required/);
+    assert.match(await work.submit("kubectl scale deployment api --replicas=3 -n storefront"), /Admin access required/);
+    assert.equal(work.requests.length, requests);
+    if (search.includes("share")) {
+      assert.match(await work.submit("clusterium login"), /unavailable in the shared view/);
+      assert.equal(work.get("admin-auth").hidden, true);
+    }
+  }
+});
+
+function scaleFixture(call: FixtureCall, overrides = {}): FixtureResponse | undefined {
+  if (call.url.endsWith("/prepare")) return {status: 200, data: {
+    ...JSON.parse(call.body!), confirmation: "f".repeat(64), currentReplicas: 2,
+    expiresAt: new Date(Date.now() + 30000).toISOString(), ...overrides,
+  }};
+  if (call.url.endsWith("/confirm")) return {status: 200, data: {
+    accepted: true, action: "scale", namespace: "storefront", name: "api", replicas: 3,
+  }};
+}
+const scale = "kubectl scale deployment api --replicas=3 -n storefront";
+
+test("admin scale preview shows target and current→desired and makes one confirm after user intent", async () => {
+  const work = await workspace("?mode=private", {admin: true, reply: scaleFixture});
+  assert.equal(work.get("terminal-role").textContent, "Admin");
+  const canceled = work.submit(scale);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(work.get("admin-confirm").open, true);
+  assert.equal(work.get("admin-confirm-target").textContent, "Deployment storefront/api");
+  assert.match(work.get("admin-confirm-impact").textContent, /2 → 3/);
+  assert.equal(work.calls.filter(call => call.url.endsWith("/confirm")).length, 0);
+  work.get("admin-confirm-cancel").onclick!();
+  assert.match(await canceled, /No change sent/);
+  assert.equal(work.calls.filter(call => call.url.endsWith("/confirm")).length, 0);
+
+  const accepted = work.submit(scale);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  const confirm = work.get("admin-confirm-form").onsubmit!;
+  await confirm({preventDefault() {}});
+  await confirm({preventDefault() {}});
+  assert.match(await accepted, /Scale accepted/);
+  const writes = work.calls.filter(call => call.url.endsWith("/confirm"));
+  assert.equal(writes.length, 1);
+  assert.deepEqual(JSON.parse(writes[0].body!), {confirmation: "f".repeat(64)});
+  assert.doesNotMatch(work.get("output").content(), /f{64}/);
+});
+
+test("malformed, mismatched or expired previews cannot be confirmed", async () => {
+  for (const patch of [{name: "different"}, {replicas: 4}, {expiresAt: "2000-01-01T00:00:00Z"}]) {
+    const work = await workspace("?mode=private", {admin: true, reply: call => scaleFixture(call, patch)});
+    assert.match(await work.submit(scale), /Could not read/);
+    assert.equal(work.get("admin-confirm").open, false);
+    assert.equal(work.calls.filter(call => call.url.endsWith("/confirm")).length, 0);
+  }
+});
+
+test("Admin read commands use only named resource list paths in an allowed namespace", async () => {
+  const work = await workspace("?mode=private", {admin: true, reply: call =>
+    /\/(?:deployments|events|services)$/.test(call.url) ? {status: 200, data: {items: []}} : undefined,
+  });
+  for (const resource of ["deployments", "events", "services"]) {
+    assert.match(await work.submit("kubectl get " + resource + " -n storefront"), /No matching resources/);
+    assert.match(work.calls.at(-1)!.url, new RegExp("/namespaces/storefront/" + resource + "$"));
+    assert.equal(work.calls.at(-1)!.method, "GET");
+  }
+  const count = work.calls.length;
+  assert.match(await work.submit("kubectl get services -n forbidden"), /authorized namespace/);
+  assert.match(await work.submit("kubectl scale deployment api --replicas=0 -n storefront"), /Unsupported command/);
+  assert.match(await work.submit("kubectl delete deployment api -n storefront"), /Unsupported command/);
+  assert.equal(work.calls.length, count);
+});
+
+test("Admin asks for operator CLI rotation and logout uses an exact endpoint", async () => {
+  const work = await workspace("?mode=private", {admin: true, reply: call =>
+    call.url === "/ops/auth/key" ? {status: 204} : undefined,
+  });
+  const count = work.calls.length;
+  assert.match(await work.submit("clusterium update-key"), /clusterium update-key/);
+  assert.equal(work.calls.length, count);
+  await work.submit("clusterium logout");
+  assert.equal(work.calls.at(-1)?.method, "DELETE");
+  assert.equal(work.calls.at(-1)?.url, "/ops/auth/key");
+  assert.deepEqual(work.navigations, ["/"]);
 });

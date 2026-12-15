@@ -24,6 +24,14 @@ const copyVI = {
   "Applied for this tab; browser storage is unavailable.": "Đã áp dụng cho tab này; không lưu được vào trình duyệt.",
   "Configuration is too large": "File cấu hình quá lớn",
   "Could not read the JSON file.": "Không đọc được file JSON.",
+  "Read-only": "Chỉ đọc",
+  "Admin": "Admin",
+  "Terminal with admin access": "Terminal có quyền quản trị",
+  "Security key:": "Khóa bảo mật:",
+  "Enter submits. Escape cancels.": "Enter để gửi. Escape để hủy.",
+  "Review cluster change": "Kiểm tra thay đổi trên cluster",
+  "The Kubernetes controller applies this change asynchronously.": "Kubernetes controller thực hiện thay đổi sau khi chấp nhận yêu cầu.",
+  "Confirm change": "Xác nhận thay đổi",
   "Read-only terminal": "Terminal chỉ đọc",
   "Clear output": "Xóa kết quả",
   "Expand": "Mở rộng",
@@ -313,7 +321,7 @@ const scope = () => mapNamespace;
 let mapNamespace = "", publicNamespaces = [], viewerNamespaces = [];
 let items = [];
 let current, inventoryRequest, logRequest, challengeRequest;
-let viewer = false, logAccess, viewerTimer;
+let viewer = false, admin = false, logAccess, viewerTimer;
 let expiry = 0, expiryTimer, canUnlock = false, truncated = false;
 
 function setNotice(message, error = false) {
@@ -332,11 +340,13 @@ function errorMessage(error) {
   }
 }
 
-async function request(path, signal, method = "GET", body) {
+function request(path, signal, method = "GET", body) {
+  return consoleFetch("/ops/private-console/v1" + path, signal, method, body);
+}
+async function consoleFetch(url, signal, method, body) {
   const headers = { "X-Clusterium-Console": "1" };
   if (body) headers["Content-Type"] = "application/json";
-  const api = "/ops/private-console/v1";
-  const response = await fetch(api + path, {
+  const response = await fetch(url, {
     method, signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
     headers, cache: "no-store", credentials: "same-origin", redirect: "error",
     mode: "same-origin", referrerPolicy: "same-origin", body,
@@ -354,8 +364,8 @@ function updateMode(until) {
   const end = Date.parse(until);
   expiry = Number.isFinite(end) && end > Date.now() ? end : 0;
   el("mode").dataset.unlocked = String(Boolean(expiry));
-  el("mode").textContent = expiry ? tr("Control verified until ") + fmtTime(expiry) + tr(" · writes disabled") : tr("View mode");
-  el("control").disabled = !canUnlock && !expiry;
+  el("mode").textContent = admin ? tr("Admin") : expiry ? tr("Control verified until ") + fmtTime(expiry) + tr(" · writes disabled") : tr("View mode");
+  el("control").disabled = admin || !canUnlock && !expiry;
   el("control").textContent = expiry ? tr("Lock") : tr("Unlock control");
   el("control").title = canUnlock || expiry ? "No cluster write actions are enabled." : "Control mode has not been configured.";
   if (expiry) expiryTimer = setTimeout(() => updateMode(), Math.max(1, expiry - Date.now()));
@@ -623,6 +633,7 @@ function loseViewer() {
   clearTimeout(viewerTimer);
   if (viewer) clearTerminal();
   viewer = false;
+  admin = false;
   setInspector(false);
   installLogControls(undefined);
   resetInventory();
@@ -652,6 +663,7 @@ async function refresh(session = false, inventory = true, stopSignal) {
       if (signal.aborted) return;
       if (!identity.login || !Array.isArray(identity.namespaces) || identity.namespaces.length === 0) throw new Error("No namespace");
       viewer = true;
+      admin = identity.admin === true && identity.login === "admin";
       installLogControls(identity.logControls);
       clearTimeout(viewerTimer);
       const remaining = Date.parse(identity.viewExpiresAt) - Date.now();
@@ -743,8 +755,9 @@ function parseNamespaceFlags(input) {
 const logCommand = /^logs +([a-z0-9][a-z0-9.-]{0,252})(?: +-c +([a-z0-9][a-z0-9-]{0,62}))?(?: +(--previous|-p))?$/;
 const commandHistory = [];
 let historyIndex = 0, historyDraft = "", expanded = false, activeCommand;
+function terminalIdentity() { return admin ? "admin" : viewer ? "viewer" : "guest"; }
 function drawPrompt(target) {
-  const user = node("span", (viewer ? "viewer" : "guest") + "@clusterium");
+  const user = node("span", terminalIdentity() + "@clusterium");
   user.className = "terminal-user";
   const colon = node("span", ":");
   colon.className = "terminal-colon";
@@ -755,6 +768,10 @@ function drawPrompt(target) {
 function syncPrompt() {
   drawPrompt(el("prompt"));
   el("terminal-scope").textContent = scope() || tr("All namespaces");
+  const role = el("terminal-role");
+  role.textContent = tr(admin ? "Admin" : "Read-only");
+  role.dataset.admin = String(admin);
+  el("dock").setAttribute("aria-label", tr(admin ? "Terminal with admin access" : "Read-only terminal"));
   syncCompletion();
 }
 function syncComposer() {
@@ -826,6 +843,7 @@ function setConsole(open) {
   el("terminal-scope").hidden = !open;
   el("terminal-tools").hidden = !open;
   el("toggle").setAttribute("aria-expanded", String(open));
+  if (!open) closeAdminAuth(false);
   if (open) {
     syncPrompt();
     syncComposer();
@@ -866,6 +884,7 @@ function kubectlCompletion(value) {
   if (!/^kubectl(?: |$)/.test(value) || value.length >= 384) return "";
   const choices = ["kubectl get pods", "kubectl describe pod "];
   if (logAccess && viewer) choices.push("kubectl logs ");
+  if (admin) choices.push("kubectl get deployments", "kubectl get services", "kubectl get events");
   // A complete command is a stopping point. Offer flags after a space.
   if (value.startsWith("kubectl get pods ")) choices.push("kubectl get pods -A", "kubectl get pods -n ");
   let result = choices.find(choice => choice.startsWith(value) && choice !== value);
@@ -899,7 +918,32 @@ function syncCompletion() {
   const label = match ? tr("Tab to complete: ") + match : "";
   if (status.textContent !== label) status.textContent = label;
 }
-cmdInput.oninput = () => { historyIndex = commandHistory.length; syncCompletion(); scrollToPrompt(); };
+// Never keep a key supplied as a shell argument in the editor or its history.
+const inlineAdminLogin = /^\s*clusterium\s+login\s+/i;
+function redirectInlineLogin(value) {
+  if (!inlineAdminLogin.test(value)) return false;
+  cmdInput.value = "";
+  if (!activeCommand) beginAdminAuth();
+  syncCompletion();
+  return true;
+}
+function commandWithInsertion(data) {
+  return cmdInput.value.slice(0, cmdInput.selectionStart) + data + cmdInput.value.slice(cmdInput.selectionEnd);
+}
+cmdInput.onpaste = event => {
+  const text = event.clipboardData?.getData("text");
+  if (text && redirectInlineLogin(commandWithInsertion(text))) event.preventDefault();
+};
+cmdInput.onbeforeinput = event => {
+  if (event.cancelable && event.inputType.startsWith("insert") && event.data &&
+      redirectInlineLogin(commandWithInsertion(event.data))) event.preventDefault();
+};
+cmdInput.oninput = () => {
+  if (redirectInlineLogin(cmdInput.value)) return;
+  historyIndex = commandHistory.length;
+  syncCompletion();
+  scrollToPrompt();
+};
 cmdInput.oncompositionstart = () => { composing = true; syncCompletion(); };
 cmdInput.oncompositionend = () => { composing = false; syncCompletion(); };
 cmdInput.onfocus = cmdInput.onblur = cmdInput.onclick = cmdInput.onkeyup = syncCompletion;
@@ -947,6 +991,10 @@ function terminalControlKey(key) {
     case "c": {
       // Leave Ctrl+C to the browser if input or page text is selected.
       if (start !== end || window.getSelection()?.toString()) return false;
+      if (activeCommand?.committing) {
+        printTerminal("A confirmed change has already been sent. Wait for its result.");
+        return true;
+      }
       interruptCommand();
       cmdInput.value = "";
       historyIndex = commandHistory.length;
@@ -1020,6 +1068,10 @@ async function queryPublic(match, logs, command, signal) {
 async function query(line, signal) {
   const entered = line.trim();
   if (!entered) return;
+  if (/^clusterium(?:\s|$)/i.test(entered)) {
+    await clusteriumCommand(entered, signal);
+    return;
+  }
   if (/\bPOD\b/.test(entered)) {
     printTerminal(tr("Replace POD with a Pod name, or select one on the map."));
     return;
@@ -1029,15 +1081,23 @@ async function query(line, signal) {
   if (input === "clear") { rememberCommand("clear"); el("output").replaceChildren(); return; }
   if (input === "help") {
     rememberCommand("help");
-    const commands = ["Available commands (read-only):", "  kubectl get pods [-A | -n NAMESPACE]", "  kubectl describe pod NAME [-n NAMESPACE]"];
+    const commands = [admin ? "Available commands (changes require confirmation):" : "Available commands (read-only):", "  kubectl get pods [-A | -n NAMESPACE]", "  kubectl describe pod NAME [-n NAMESPACE]"];
     if (logAccess) commands.push("  kubectl logs NAME [-n NAMESPACE] [-c CONTAINER] [--previous]");
+    if (!urlParams.has("share")) commands.push("  clusterium login · clusterium logout · clusterium update-key");
+    if (admin) commands.push(
+      "  kubectl get deployments|services|events -n NAMESPACE",
+      "  kubectl rollout restart deployment NAME -n NAMESPACE",
+      "  kubectl scale deployment NAME --replicas=N -n NAMESPACE (1–10)",
+    );
     commands.push("  whoami · clear · help", "",
       "Tab: Complete · ↑/↓: History · Ctrl+C: Cancel · Ctrl+L: Clear screen",
       "Ctrl+A/E: Start/end of line · Ctrl+U: Delete before cursor");
     printTerminal(commands.join("\n"), "help");
     return;
   }
-  if (input === "whoami") { rememberCommand("whoami"); printTerminal(viewer ? "viewer" : "guest", "whoami"); return; }
+  if (input === "whoami") { rememberCommand("whoami"); printTerminal(terminalIdentity(), "whoami"); return; }
+  const scoped = entered.startsWith("kubectl ") && (writeAdminCommand(input) || readAdminCommand(input));
+  if (scoped) { await runAdminKubeCommand(scoped, entered, signal); return; }
   const parsed = parseNamespaceFlags(input);
   const logs = parsed && logCommand.exec(parsed.input);
   const match = parsed && readCommand.exec(parsed.input);
@@ -1104,14 +1164,253 @@ async function query(line, signal) {
       rows.map(p => [...(scope() ? [] : [p.namespace]), p.name, statusOf(p), readyCount(p), restarts(p), p.node_name || "—"]), command);
   }
 }
+let keyExchange, pendingAdminConfirmation;
+
+function beginAdminAuth() {
+  if (urlParams.has("share")) {
+    printTerminal("Admin login is unavailable in the shared view. Open Clusterium directly.");
+    return;
+  }
+  if (admin) {
+    printTerminal("Already signed in as admin. Use clusterium logout to end the session.");
+    return;
+  }
+  el("query-form").hidden = true;
+  el("admin-auth").hidden = false;
+  el("admin-key").value = "";
+  el("admin-key").focus();
+  scrollToPrompt();
+}
+function closeAdminAuth(focus = true) {
+  const wasOpen = !el("admin-auth").hidden;
+  const attempt = keyExchange;
+  keyExchange = undefined;
+  attempt?.abort();
+  el("admin-key").value = "";
+  el("admin-key").readOnly = false;
+  el("admin-auth").hidden = true;
+  el("query-form").hidden = false;
+  if (focus && wasOpen && !el("dock").hidden) cmdInput.focus();
+}
+el("admin-auth").onkeydown = event => {
+  if (event.isComposing) return;
+  const key = el("admin-key");
+  if (event.key === "Escape" ||
+      (event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey &&
+       event.key.toLowerCase() === "c" && key.selectionStart === key.selectionEnd)) {
+    event.preventDefault();
+    event.stopPropagation();
+    closeAdminAuth();
+    printTerminal("^C");
+  }
+};
+el("admin-auth").onsubmit = async event => {
+  event.preventDefault();
+  if (keyExchange || el("admin-auth").hidden || urlParams.has("share")) return;
+  const field = el("admin-key");
+  let key = field.value.trimEnd();
+  field.value = "";
+  if (!/^[0-9a-f]{64}$/.test(key)) {
+    printTerminal("Key not accepted. Enter the security key in the masked input.");
+    field.focus();
+    return;
+  }
+  const attempt = new AbortController();
+  keyExchange = attempt;
+  field.readOnly = true;
+  try {
+    const exchange = consoleFetch("/ops/auth/key", attempt.signal, "POST", JSON.stringify({key}));
+    key = "";
+    const response = await exchange;
+    if (attempt.signal.aborted) return;
+    if (response.status !== 204) throw new Error("Unexpected sign-in result");
+    location.assign("/?mode=private");
+  } catch {
+    if (!attempt.signal.aborted) printTerminal("Admin sign-in failed. Check the key or try again later.");
+  } finally {
+    if (keyExchange === attempt) {
+      keyExchange = undefined;
+      field.readOnly = false;
+      if (!el("dock").hidden && !el("admin-auth").hidden) field.focus();
+    }
+  }
+};
+async function clusteriumCommand(input, signal) {
+  cmdInput.value = "";
+  if (/^clusterium\s+login$/i.test(input)) {
+    beginAdminAuth();
+  } else if (/^clusterium\s+logout$/i.test(input)) {
+    if (!admin) { printTerminal("No active admin session."); return; }
+    try {
+      const response = await consoleFetch("/ops/auth/key", signal, "DELETE");
+      if (response.status !== 204) throw new Error("Unexpected sign-out result");
+      if (!signal.aborted) location.replace("/");
+    } catch {
+      if (!signal.aborted) printTerminal("Could not sign out. Try again.");
+    }
+  } else if (/^clusterium\s+update-key$/i.test(input)) {
+    printTerminal(admin
+      ? "On the trusted console host, run sudo /usr/local/sbin/clusterium update-key. The browser cannot rotate or display the key."
+      : "Rotate the key on the trusted console host using the local operator CLI. The browser cannot rotate or display the key.");
+  } else {
+    printTerminal("Use clusterium login, clusterium logout, or clusterium update-key without arguments.");
+  }
+}
+
+const adminResources = new Map([
+  ["deploy", "deployments"], ["deployment", "deployments"], ["deployments", "deployments"],
+  ["svc", "services"], ["service", "services"], ["services", "services"],
+  ["ev", "events"], ["event", "events"], ["events", "events"],
+]);
+const objectName = "[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?";
+const restartCommand = new RegExp("^rollout +restart +deployment(?: +|/)(" + objectName + ") +-n +([^ ]+)$");
+const scaleCommand = new RegExp("^scale +deployment(?: +|/)(" + objectName + ") +--replicas=(10|[1-9]) +-n +([^ ]+)$");
+function readAdminCommand(input) {
+  const parsed = parseNamespaceFlags(input);
+  const [verb, kind, resource] = parsed?.input.split(" ") || [];
+  if (verb !== "get" || resource || !adminResources.has(kind)) return;
+  return {resource: adminResources.get(kind), namespace: parsed.target ?? scope()};
+}
+function writeAdminCommand(input) {
+  const restart = restartCommand.exec(input);
+  if (restart) return {action: "restart", name: restart[1], namespace: restart[2]};
+  const scale = scaleCommand.exec(input);
+  if (scale) return {action: "scale", name: scale[1], namespace: scale[3], replicas: Number(scale[2])};
+}
+function readRows(resource, objects, namespace) {
+  const rows = objects.slice(0, 200).filter(item => item && item.namespace === namespace);
+  const text = value => typeof value === "string" ? value.slice(0, 253) : "—";
+  const number = value => Number.isSafeInteger(value) && value >= 0 ? String(value) : "—";
+  if (resource === "deployments") return [
+    ["NAME", "READY", "AVAILABLE", "DESIRED"],
+    rows.map(item => [text(item.name), number(item.readyReplicas), number(item.availableReplicas), number(item.replicas)]),
+  ];
+  if (resource === "services") return [
+    ["NAME", "TYPE", "PORTS"],
+    rows.map(item => [
+      text(item.name), text(item.type), Array.isArray(item.ports) ?
+        item.ports.slice(0, 16).filter(port => port && typeof port === "object").map(port => number(port.port) + "/" + text(port.protocol)).join(", ") : "—",
+    ]),
+  ];
+  return [
+    ["TYPE", "REASON", "OBJECT", "COUNT", "LAST SEEN"],
+    rows.map(item => [text(item.type), text(item.reason), text(item.kind) + "/" + text(item.object), number(item.count), text(item.lastSeen)]),
+  ];
+}
+async function runAdminKubeCommand(scoped, command, signal) {
+  if (!admin) {
+    printTerminal("Admin access required. Type clusterium login.");
+    return;
+  }
+  const {namespace, resource} = scoped;
+  if (!namespaceName.test(namespace || "") || !viewerNamespaces.includes(namespace)) {
+    printTerminal("Use -n with an authorized namespace.");
+    return;
+  }
+  rememberCommand(command);
+  try {
+    if (scoped.action) await requestAdminChange(scoped, command, signal);
+    else {
+      const response = await request("/namespaces/" + segment(namespace) + "/" + resource, signal);
+      const inventory = await response.json();
+      if (signal.aborted) return;
+      if (!Array.isArray(inventory.items)) throw new Error("Invalid resource inventory");
+      const [headers, rows] = readRows(resource, inventory.items, namespace);
+      if (!rows.length) printTerminal("No matching resources.", command);
+      else printPodTable(namespace + " · " + rows.length + (inventory.truncated || inventory.items.length > 200 ? " (partial)" : ""), headers, rows, command);
+    }
+  } catch (error) {
+    if (signal.aborted) return;
+    switch (error.status) {
+      case 401:
+        loseViewer();
+        printTerminal("Admin session expired. Type clusterium login.");
+        break;
+      case 403: printTerminal("This operation is not allowed for the session or target.", command); break;
+      case 409: printTerminal("The cluster state changed. Run the command again to review a fresh confirmation.", command); break;
+      case 429: printTerminal("Too many requests. Try again later.", command); break;
+      default:
+        printTerminal(activeCommand?.committing ?
+          "Change outcome is unknown. Check the deployment before trying again." : "Could not read the requested cluster state.", command);
+    }
+  }
+}
+function dismissAdminConfirmation(confirmed) {
+  const pending = pendingAdminConfirmation;
+  if (!pending) return;
+  pendingAdminConfirmation = undefined;
+  pending.finish(confirmed);
+}
+function confirmAdminChange(target, preview, signal) {
+  if (signal.aborted) return Promise.resolve(false);
+  const expiry = Date.parse(preview.expiresAt) - Date.now();
+  const count = value => Number.isSafeInteger(value) && value >= 0 && value <= 2147483647;
+  if (typeof preview.confirmation !== "string" || !/^[0-9a-f]{64}$/.test(preview.confirmation) ||
+      !(expiry > 0 && expiry <= 60000) ||
+      preview.action !== target.action || preview.namespace !== target.namespace || preview.name !== target.name ||
+      !count(preview.currentReplicas) || preview.replicas !== (target.replicas ?? preview.currentReplicas)) {
+    throw new Error("Invalid preview");
+  }
+  const dialog = el("admin-confirm");
+  el("admin-confirm-target").textContent = "Deployment " + target.namespace + "/" + target.name;
+  el("admin-confirm-impact").textContent = target.action === "scale" ?
+    "Scale replica count: " + preview.currentReplicas + " → " + preview.replicas :
+    "Restart rollout. Desired replicas remain " + preview.currentReplicas + ". Running Pods may be replaced.";
+  return new Promise(resolve => {
+    const cancel = () => dismissAdminConfirmation(false);
+    pendingAdminConfirmation = {finish(accepted) {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", cancel);
+      dialog.close();
+      if (!el("dock").hidden) cmdInput.focus();
+      resolve(accepted);
+    }};
+    const timer = setTimeout(cancel, expiry);
+    signal.addEventListener("abort", cancel, {once: true});
+    dialog.showModal();
+    el("admin-confirm-cancel").focus();
+  });
+}
+el("admin-confirm").oncancel = event => { event.preventDefault(); dismissAdminConfirmation(false); };
+el("admin-confirm").onclose = () => {
+  if (!el("admin-confirm").open) dismissAdminConfirmation(false);
+};
+el("admin-confirm-cancel").onclick = () => dismissAdminConfirmation(false);
+el("admin-confirm-form").onsubmit = event => { event.preventDefault(); dismissAdminConfirmation(true); };
+async function requestAdminChange(target, command, signal) {
+  const response = await request("/actions/prepare", signal, "POST", JSON.stringify(target));
+  const preview = await response.json();
+  if (signal.aborted || !admin) return;
+  const confirmed = await confirmAdminChange(target, preview, signal);
+  if (signal.aborted || !admin) return;
+  if (!confirmed) {
+    printTerminal("Confirmation canceled or expired. No change sent.", command);
+    return;
+  }
+  if (Date.parse(preview.expiresAt) <= Date.now()) {
+    printTerminal("Confirmation expired. No change sent.", command);
+    return;
+  }
+  activeCommand.committing = true;
+  const result = await (await request("/actions/confirm", signal, "POST",
+    JSON.stringify({confirmation: preview.confirmation}))).json();
+  if (signal.aborted) return;
+  if (result.accepted !== true || result.action !== target.action || result.namespace !== target.namespace ||
+      result.name !== target.name || result.replicas !== preview.replicas) throw new Error("Unexpected action response");
+  printTerminal(target.action === "scale" ? "Scale accepted. Watch the deployment for changes." :
+    "Restart accepted. Watch the deployment rollout.", command);
+}
+
 el("query-form").onsubmit = async event => {
   event.preventDefault();
+  if (!composing && redirectInlineLogin(cmdInput.value)) return;
   if (activeCommand || composing || !cmdInput.value.trim()) return;
-  const command = {controller: new AbortController(), line: cmdInput.value};
+  const line = cmdInput.value;
+  const command = {controller: new AbortController(), committing: false};
   activeCommand = command;
   const signal = command.controller.signal;
   syncComposer();
-  try { await query(command.line, signal); }
+  try { await query(line, signal); }
   catch { if (!signal.aborted) printTerminal(tr("Could not run this command. Try again.")); }
   finally {
     if (activeCommand === command) {
@@ -1123,6 +1422,8 @@ el("query-form").onsubmit = async event => {
 };
 window.addEventListener("pagehide", () => {
   interruptCommand();
+  closeAdminAuth(false);
+  dismissAdminConfirmation(false);
   inventoryRequest?.abort();
   clearLog();
   el("control-password").value = "";

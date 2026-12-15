@@ -20,7 +20,7 @@ button:hover:not(:disabled), summary:hover { background: #233c49; }
 button.primary, .sign-in-button, button[aria-pressed=true] { color: var(--mint); border-color: #3c776a; background: #1b3e3a; }
 button:disabled, select:disabled, input:disabled { opacity: .6; cursor: default; }
 :focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
-.topbar, .brand, .toolbar, .viewer-tools, .scope-picker, .panel-heading, .dock-bar, .dock-tab, .actions, #query-form { display: flex; align-items: center; }
+.topbar, .brand, .toolbar, .viewer-tools, .scope-picker, .panel-heading, .dock-bar, .dock-tab, .actions, #query-form, #admin-auth { display: flex; align-items: center; }
 .topbar { flex: 0 0 50px; min-width: 0; padding: 0 14px; gap: 14px; justify-content: space-between; border-bottom: 1px solid var(--line); z-index: 3; }
 .brand { flex-shrink: 0; gap: 8px; line-height: 1; color: var(--text); text-decoration: none; }
 .brand img { width: 32px; height: 32px; object-fit: contain; border-radius: 6px; }
@@ -114,6 +114,14 @@ dialog .actions { justify-content: flex-end; margin-bottom: 0; }
 .switch-track::after { content: ""; position: absolute; left: 3px; top: 3px; width: 10px; height: 10px; border-radius: 50%; background: #eff8fb; }
 .traffic-switch[aria-checked=true] .switch-track { background: #23886c; }
 .traffic-switch[aria-checked=true] .switch-track::after { left: 17px; }
+
+#terminal-role[data-admin=true] { color: var(--mint); }
+#admin-confirm-target { color: var(--text); font: 13px/1.55 var(--mono); overflow-wrap: anywhere; }
+#admin-auth { gap: 1ch; min-width: 0; align-items: baseline; }
+#admin-auth label { flex: none; color: var(--mint); }
+#admin-auth #admin-key { width: 100%; border: 0; padding: 0; margin: 0; font: inherit; background: transparent; }
+#admin-auth #admin-key:focus-visible { outline: none; }
+#admin-auth:focus-within label { text-decoration: underline; text-decoration-color: #568a83; text-underline-offset: 4px; }
 
 /* Single title bar and a continuous, scrollable Clusterium shell. */
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
