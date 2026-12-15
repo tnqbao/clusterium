@@ -106,6 +106,18 @@
       <div class="actions"><button type="button" id="cancel">Cancel</button><button id="verify" class="primary" type="submit">Verify</button></div>
     </form>
   </dialog>
+  <dialog id="admin-confirm" aria-labelledby="admin-confirm-title" aria-describedby="admin-confirm-impact">
+    <form id="admin-confirm-form" method="dialog">
+      <h2 id="admin-confirm-title" data-copy="Review cluster change">Review cluster change</h2>
+      <p id="admin-confirm-target"></p>
+      <p id="admin-confirm-impact"></p>
+      <p data-copy="The Kubernetes controller applies this change asynchronously.">The Kubernetes controller applies this change asynchronously.</p>
+      <div class="actions">
+        <button id="admin-confirm-cancel" type="button" data-copy="Cancel" autofocus>Cancel</button>
+        <button id="admin-confirm-send" class="primary" type="submit" data-copy="Confirm change">Confirm change</button>
+      </div>
+    </form>
+  </dialog>
   <main class="collapsed">
     <section class="map-pane" aria-label="Cluster topology">
       <iframe id="map" src="/__map?view=ops-map" title="Cluster topology map" referrerpolicy="no-referrer"></iframe>
@@ -141,10 +153,10 @@
   </main>
   <footer class="bottom-dock">
     <div class="dock-bar">
-      <button class="dock-tab" id="toggle" type="button" aria-controls="dock" aria-expanded="false"><b aria-hidden="true">&gt;_</b> <span>Terminal</span> <span id="caret" aria-hidden="true">⌃</span></button>
+      <button class="dock-tab" id="toggle" type="button" aria-controls="dock" aria-expanded="false"><b aria-hidden="true">&gt;_</b> <span>Terminal</span> <svg class="terminal-chevron" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m4 10 4-4 4 4"/></svg></button>
       <span id="log-dock-slot"></span>
       <span id="terminal-scope" class="terminal-scope" title="Map namespace" hidden></span>
-      <span class="dock-note">Read-only</span>
+      <span class="dock-note" id="terminal-role" role="status">Read-only</span>
       <div id="terminal-tools" class="terminal-tools" hidden>
         <button id="terminal-clear" type="button" data-label="Clear output" aria-label="Clear output" title="Ctrl+L">⌫</button>
         <button id="terminal-expand" type="button" aria-pressed="false">
@@ -161,8 +173,13 @@
           <div id="query-mirror" aria-hidden="true"><span id="query-prefix"></span><span id="query-ghost"></span></div>
           <input type="text" id="query" aria-label="Terminal command" data-label="Terminal command" aria-autocomplete="inline" aria-describedby="terminal-help" maxlength="384" autocorrect="off" spellcheck="false" autocapitalize="off" enterkeyhint="go">
         </div>
-        <span id="terminal-help" class="sr-only" data-copy="Tab completes kubectl, Enter runs, ↑ and ↓ browse history. Type help for commands.">Tab completes kubectl, Enter runs, ↑ and ↓ browse history. Type help for commands.</span>
+        <span id="terminal-help" class="sr-only" data-copy="Tab completes kubectl. Enter runs. Up and Down browse history. Control+C cancels. Control+L clears. Type help for more.">Tab completes kubectl. Enter runs. Up and Down browse history. Control+C cancels. Control+L clears. Type help for more.</span>
         <span id="query-completion" class="sr-only" role="status"></span>
+      </form>
+      <form id="admin-auth" autocomplete="off" hidden>
+        <label for="admin-key" data-copy="Security key:">Security key:</label>
+        <input type="password" id="admin-key" maxlength="66" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" enterkeyhint="go" aria-describedby="admin-auth-help">
+        <span id="admin-auth-help" class="sr-only" data-copy="Enter submits. Escape cancels.">Enter submits. Escape cancels.</span>
       </form>
     </section>
   </footer>

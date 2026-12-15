@@ -27,6 +27,7 @@ type console struct {
 	step       stepUp
 	now        func() time.Time
 	requests   chan struct{}
+	scoped     *scopedOps
 }
 
 func problem(w http.ResponseWriter, message string, code int) { http.Error(w, message, code) }
@@ -87,6 +88,15 @@ func (c *console) servePrivate(w http.ResponseWriter, r *http.Request) {
 		problem(w, "Forbidden", 403)
 		return
 	}
+	if c.web != nil && len(r.CookiesNamed(adminCookie)) > 0 {
+		scoped, release, ok := c.web.admin.bind(r, c.now())
+		if !ok {
+			problem(w, "Admin session expired", 401)
+			return
+		}
+		defer release()
+		r = scoped
+	}
 	switch r.URL.Path {
 	case "/private-console/v1/session":
 		if r.Method != http.MethodGet {
@@ -98,6 +108,12 @@ func (c *console) servePrivate(w http.ResponseWriter, r *http.Request) {
 		// Public shells never contain actionable log controls.
 		v["logControls"] = []string{"dock", "inspector", "load", "quick"}
 		if c.web != nil {
+			if until := c.web.admin.active(r, c.now(), false); !until.IsZero() {
+				v["login"], v["admin"], v["controlAvailable"] = "admin", true, false
+				v["viewExpiresAt"] = until.UTC().Format(time.RFC3339Nano)
+				reply(w, v)
+				return
+			}
 			if cookie, err := r.Cookie(viewCookie); err == nil {
 				until := c.web.view.active(c.now(), cookie.Value, false)
 				if !until.IsZero() {
@@ -115,6 +131,9 @@ func (c *console) servePrivate(w http.ResponseWriter, r *http.Request) {
 	case "/private-console/v1/control":
 		c.control(w, r)
 	default:
+		if c.scoped != nil && c.scoped.serve(w, r, c, adminCookie) {
+			return
+		}
 		c.inventory(w, r)
 	}
 }

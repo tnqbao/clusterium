@@ -20,7 +20,7 @@ button:hover:not(:disabled), summary:hover { background: #233c49; }
 button.primary, .sign-in-button, button[aria-pressed=true] { color: var(--mint); border-color: #3c776a; background: #1b3e3a; }
 button:disabled, select:disabled, input:disabled { opacity: .6; cursor: default; }
 :focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
-.topbar, .brand, .toolbar, .viewer-tools, .scope-picker, .panel-heading, .dock-bar, .dock-tab, .actions, #query-form { display: flex; align-items: center; }
+.topbar, .brand, .toolbar, .viewer-tools, .scope-picker, .panel-heading, .dock-bar, .dock-tab, .actions, #query-form, #admin-auth { display: flex; align-items: center; }
 .topbar { flex: 0 0 50px; min-width: 0; padding: 0 14px; gap: 14px; justify-content: space-between; border-bottom: 1px solid var(--line); z-index: 3; }
 .brand { flex-shrink: 0; gap: 8px; line-height: 1; color: var(--text); text-decoration: none; }
 .brand img { width: 32px; height: 32px; object-fit: contain; border-radius: 6px; }
@@ -68,7 +68,6 @@ pre { font: 12px/1.5 var(--mono); overflow: auto; }
 .dock-tab { gap: 6px; min-height: 28px; border-color: transparent; border-radius: 5px; background: transparent; font-size: 12px; padding: 3px 7px; }
 .dock-tab[aria-expanded=true] { border-color: var(--line); background: var(--raised); }
 .dock-tab b { font: 700 14px var(--mono); }
-#caret { color: var(--muted); margin-left: 2px; }
 .dock-note { margin-left: auto; padding-right: 5px; color: var(--muted); font-size: 11px; }
 dialog { width: min(390px, calc(100% - 24px)); border: 1px solid var(--line); border-radius: 11px; padding: 19px; background: var(--panel); color: var(--text); }
 dialog::backdrop { background: #051018b8; }
@@ -116,21 +115,36 @@ dialog .actions { justify-content: flex-end; margin-bottom: 0; }
 .traffic-switch[aria-checked=true] .switch-track { background: #23886c; }
 .traffic-switch[aria-checked=true] .switch-track::after { left: 17px; }
 
-/* Single title bar and a continuous, scrollable Ubuntu-style shell. */
+#terminal-role[data-admin=true] { color: var(--mint); }
+#admin-confirm-target { color: var(--text); font: 13px/1.55 var(--mono); overflow-wrap: anywhere; }
+#admin-auth { gap: 1ch; min-width: 0; align-items: baseline; }
+#admin-auth label { flex: none; color: var(--mint); }
+#admin-auth #admin-key { width: 100%; border: 0; padding: 0; margin: 0; font: inherit; background: transparent; }
+#admin-auth #admin-key:focus-visible { outline: none; }
+#admin-auth:focus-within label { text-decoration: underline; text-decoration-color: #568a83; text-underline-offset: 4px; }
+
+/* Single title bar and a continuous, scrollable Clusterium shell. */
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.dock-bar:has(#toggle[aria-expanded=true]) { background: #312d32; color: #f6f5f4; }
-.dock-tab#toggle[aria-expanded=true] { background: transparent; border-color: transparent; }
-#toggle[aria-expanded=true] b { color: #ff9566; }
-.terminal-scope { color: #e0d8e1; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* The action and its direction are part of the labeled disclosure button. */
+.dock-bar:has(#toggle[aria-expanded=true]) { background: #14242c; }
+.dock-tab#toggle { gap: 7px; font-weight: 600; }
+.dock-tab#toggle[aria-expanded=true] { background: #1d313a; border-color: #3a535d; color: #e8f3f4; }
+.terminal-chevron { flex: none; color: var(--mint); }
+#toggle[aria-expanded=true] .terminal-chevron { transform: rotate(180deg); }
+.terminal-scope {
+  color: #b7d2d7; padding: 1px 6px; background: #1d313a; border: 1px solid #354e58; border-radius: 5px;
+  max-width: min(26vw, 215px); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+}
 .terminal-tools { display: flex; gap: 3px; }
-.terminal-tools button { background: transparent; border: 0; padding: 0; width: 30px; height: 30px; color: #eee; font: 18px/1 system-ui, sans-serif; }
-.terminal-tools button:hover, .terminal-tools button[aria-pressed=true] { background: #544e56; }
-.terminal-tools #close-terminal:hover { background: #b63216; }
+.terminal-tools button { background: transparent; border: 1px solid transparent; border-radius: 5px; padding: 0; width: 30px; height: 30px; color: #bcd1d8; font: 18px/1 system-ui, sans-serif; }
+.terminal-tools button:hover, .terminal-tools button:focus-visible { background: #203744; border-color: #365461; }
+.terminal-tools button[aria-pressed=true] { border-color: #568a83; color: #bdf2e9; }
+.terminal-tools #close-terminal:hover { color: #ffb9c7; }
 #dock {
   height: clamp(126px, 24dvh, 300px); overflow: auto; overscroll-behavior: contain;
-  background: #300a24; color: #f3edf1; padding: 9px 13px;
-  font: 15px/1.45 "Ubuntu Mono", "DejaVu Sans Mono", var(--mono);
-  font-variant-ligatures: none; cursor: text; scrollbar-color: #946a85 transparent;
+  background: #0e171d; color: #dce9eb; border-top: 1px solid #2a3d45; padding: 9px 13px;
+  font: 13px/1.5 var(--mono);
+  font-variant-ligatures: none; cursor: text; scrollbar-color: #55717b transparent;
 }
 #dock.terminal-expanded { height: min(56dvh, 700px); }
 #output:empty { display: none; }
@@ -139,22 +153,22 @@ dialog .actions { justify-content: flex-end; margin-bottom: 0; }
 #output table { white-space: nowrap; border-collapse: collapse; }
 #output th, #output td { font-weight: 400; text-align: left; padding: 0 3ch 0 0; }
 .terminal-entry { overflow-x: auto; }
-.terminal-summary { color: #dabdd1; }
-.terminal-user { font-weight: bold; color: #8ae234; }
-.terminal-dir { font-weight: bold; color: #91baff; }
+.terminal-summary { color: #a9c5cc; }
+.terminal-user { font-weight: bold; color: var(--mint); }
+.terminal-dir { font-weight: bold; color: #97c6ce; }
 #query-form { gap: 1ch; min-width: 0; align-items: baseline; }
 #prompt { white-space: nowrap; flex: none; }
 .terminal-input { position: relative; flex: 1; min-width: 0; }
 #query-form #query, #query-mirror {
   display: block; width: 100%; border: 0; padding: 0; margin: 0; border-radius: 0;
-  font: inherit; font-variant-ligatures: none; line-height: inherit; height: 1.45em; background: transparent;
+  font: inherit; font-variant-ligatures: none; line-height: inherit; height: 1.5em; background: transparent;
 }
 #query-form #query { position: relative; color: inherit; caret-color: #fff; appearance: none; }
 #query-form #query:focus-visible { outline: none; }
-#query-form:focus-within #prompt { text-decoration: underline; text-decoration-color: #ac8aa0; text-underline-offset: 4px; }
+#query-form:focus-within #prompt { text-decoration: underline; text-decoration-color: #568a83; text-underline-offset: 4px; }
 #query-mirror { position: absolute; inset: 0; white-space: pre; overflow: hidden; pointer-events: none; user-select: none; }
 #query-prefix { visibility: hidden; }
-#query-ghost { color: #c39db8; }
+#query-ghost { color: #8da8b0; }
 @media (max-width: 720px) {
   #dock { font-size: 16px; padding-inline: 9px; }
   .terminal-tools button { width: 32px; height: 34px; }
@@ -162,7 +176,7 @@ dialog .actions { justify-content: flex-end; margin-bottom: 0; }
   #query-form .terminal-user { display: none; }
   #query-form .terminal-colon { display: none; }
   #query-form .terminal-dir { display: none; }
-  #query-form #prompt { color: #8ae234; }
+  #query-form #prompt { color: var(--mint); }
 }
 @media (max-width: 430px) {
   .terminal-scope { display: none; }

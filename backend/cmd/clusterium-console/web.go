@@ -19,6 +19,7 @@ const (
 )
 
 type browserGate struct {
+	admin    adminGate
 	view     stepUp
 	mu       sync.Mutex
 	digest   [32]byte
@@ -27,6 +28,9 @@ type browserGate struct {
 }
 
 func (g *browserGate) authorized(r *http.Request, now time.Time) bool {
+	if !g.admin.active(r, now, false).IsZero() {
+		return true
+	}
 	v, err := r.Cookie(viewCookie)
 	return err == nil && !g.view.active(now, v.Value, false).IsZero()
 }
@@ -98,6 +102,10 @@ func (c *console) browserHandler(w http.ResponseWriter, r *http.Request) {
 		http.StripPrefix(webPrefix, c.ui).ServeHTTP(w, r)
 		return
 	}
+	if path == "/auth/key" {
+		c.keyAuth(w, r)
+		return
+	}
 	if path == "/auth/view" || path == "/auth/enroll" {
 		c.webAuth(w, r, path)
 		return
@@ -138,6 +146,7 @@ func (c *console) webAuth(w http.ResponseWriter, r *http.Request, path string) {
 			problem(w, "Sign-in unavailable", status)
 			return
 		}
+		c.clearAdmin(w, r)
 		http.SetCookie(w, &http.Cookie{Name: viewCookie, Value: token, Path: webPrefix + "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, Expires: until, MaxAge: int(controlTTL.Seconds())})
 		w.WriteHeader(204)
 	case http.MethodDelete:
@@ -145,14 +154,8 @@ func (c *console) webAuth(w http.ResponseWriter, r *http.Request, path string) {
 			problem(w, "Method not allowed", 405)
 			return
 		}
-		if v, err := r.Cookie(viewCookie); err == nil && !c.web.view.active(c.now(), v.Value, true).IsZero() {
-			if t, err := r.Cookie(webControlCookie); err == nil {
-				c.step.active(c.now(), t.Value, true)
-			}
-		}
-		for _, n := range []string{viewCookie, webControlCookie} {
-			http.SetCookie(w, &http.Cookie{Name: n, Path: webPrefix + "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})
-		}
+		c.clearAdmin(w, r)
+		c.clearViewer(w, r)
 		w.WriteHeader(204)
 	default:
 		problem(w, "Method not allowed", 405)
