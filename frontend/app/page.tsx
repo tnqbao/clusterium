@@ -8,7 +8,7 @@ import { useCluster } from "../src/useCluster";
 
 import { mapText, type MapLanguage } from "../src/map-copy";
 import type { CityProps } from "../src/City";
-import { collectRelated, MAX_ROWS, namespaceScope, paginate, type PageSlice } from "../src/dashboard-state";
+import { collectRelated, MAX_ROWS, namespaceScope, paginate, resourceViewTab, type PageSlice } from "../src/dashboard-state";
 import { groupModeForResource, type GroupMode, isRenderableEntity, nodeComponentHints, normalizeKind, podAlert, PRIMARY_RESOURCE_KINDS, scopeCityEntities } from "../src/city-layout";
 
 const City = dynamic<CityProps>(() => import("../src/City"), { ssr: false });
@@ -397,8 +397,7 @@ export default function HomePage() {
   const selectResource = (kind: string) => {
     setResourceKind(kind);
     resetSelectionAndPages();
-    if (!resourceHasMap(kind)) setTab("inventory");
-    else if (tab === "flows" || tab === "agents") setTab("topology");
+    setTab(resourceViewTab(tab, resourceHasMap(kind), embedded));
   };
   const systemPods = useMemo(() => entities.filter((e) => e.namespace === "kube-system" && normalizeKind(e) === "pod"), [entities]);
   const filteredUids = useMemo(() => activeNamespace || query ? new Set(filteredEntities.map((e) => e.uid)) : null, [filteredEntities, activeNamespace, query]);
@@ -499,7 +498,6 @@ export default function HomePage() {
             </button>
           ))}
         </nav>
-        <a className="ops-link" href="/ops/">Ops Console</a>
         <span className={`status ${status}`} title={error ?? status}>{status}{error ? ` (${error})` : ""}</span>
       </header>
 

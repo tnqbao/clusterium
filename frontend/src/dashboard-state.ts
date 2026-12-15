@@ -41,3 +41,11 @@ export function namespaceScope(namespaces: readonly string[], selected: string, 
   }
   return { active, unavailable: Boolean(selected && !active), choices };
 }
+
+type ResourceTab = "topology" | "inventory" | "flows" | "agents";
+
+export function resourceViewTab(current: ResourceTab, hasMap: boolean, embedded: boolean): ResourceTab {
+  if (!hasMap) return "inventory";
+  if (embedded || current === "flows" || current === "agents") return "topology";
+  return current;
+}
