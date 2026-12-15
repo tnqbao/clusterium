@@ -30,8 +30,9 @@ test("only a Node with explicit role evidence displays the readable badge, along
   const html = render("en", "node");
   const master = html.match(/data-island-badge="node:master"[^>]*>(.*?)<\/div>/)?.[1];
   const control = html.match(/data-island-badge="node:node-2"[^>]*>(.*?)<\/div>/)?.[1];
-  assert.ok(master?.includes(">master</span>"));
-  assert.ok(!master.includes("island-badge-role"));
+  assert.ok(master);
+  assert.match(master, />master<\/span>/);
+  assert.doesNotMatch(master, /island-badge-role/);
   assert.match(control ?? "", />Control plane<\/span>.*>node-2<\/span>.*>1 pods<\/span>/);
   assert.doesNotMatch(html, />CP<\/span>/);
 });
