@@ -1005,10 +1005,10 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
     engine.requestFrame();
   }, [assetStyle]);
 
-  // Wake render when reducedMotion changes.
+  // Reproject measured badges when the label text or layout changes.
   useEffect(() => {
     engineRef.current?.requestFrame();
-  }, [reducedMotion, paused]);
+  }, [reducedMotion, paused, language, isMobile]);
 
   // Reconcile land, decorative streets, and Pod buildings.
   useEffect(() => {
@@ -1606,10 +1606,14 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
               top: 0,
               visibility: 'hidden',
               willChange: 'transform',
-              display: 'flex',
+              display: 'grid',
+              gridTemplateColumns: !isMobile && controlPlaneIslands.has(isl.key)
+                ? 'auto minmax(0, 1fr) auto'
+                : 'minmax(0, 1fr) auto',
               alignItems: 'center',
-              gap: isMobile ? 4 : 6,
-              maxWidth: isMobile ? 166 : 230,
+              columnGap: isMobile ? 4 : 6,
+              rowGap: 1,
+              maxWidth: isMobile ? 'min(166px, calc(100% - 12px))' : 230,
               lineHeight: 1.3,
               padding: isMobile ? '3px 7px' : '4px 9px',
               borderRadius: 999,
@@ -1625,10 +1629,12 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
             }}
           >
             {controlPlaneIslands.has(isl.key) && (
-              <span aria-label={t("Control plane")} style={{ color: '#ffcf75', flexShrink: 0 }}>CP</span>
+              <span className="island-badge-role" style={{ color: '#ffcf75', gridColumn: isMobile ? '1 / -1' : undefined }}>
+                {t("Control plane")}
+              </span>
             )}
-            <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{isl.title}</span>
-            <span style={{ flexShrink: 0, fontWeight: 500, fontSize: isMobile ? 9 : 10, color: '#88e5cd' }}>
+            <span title={isl.title} style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{isl.title}</span>
+            <span style={{ fontWeight: 500, fontSize: isMobile ? 9 : 10, color: '#88e5cd' }}>
               {resourceKind === 'pod' && isl.key.startsWith('node:')
                 ? `${isl.buildings.filter((building) => building.kindNorm === 'pod').length} pods`
                 : `${isl.buildings.length} shown`}
