@@ -1249,6 +1249,7 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
     for (const [uid, mounted] of engine.buildings) {
       const next = layout.buildingByUid.get(uid);
       const endsHere = ends.has(uid) && mounted.placement.kindNorm === 'pod' &&
+        !!mounted.placement.entity.node_name?.trim() &&
         (!next || (next.entity.terminating && next.assetId === mounted.assetId));
       if (mounted.retiring && (!allowConstruction || (next && (!next.entity.terminating || next.assetId !== mounted.assetId)))) {
         engine.dismantling.cancel(uid);

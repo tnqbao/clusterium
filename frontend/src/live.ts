@@ -874,6 +874,9 @@ export class ClusterClient {
   }
 
   private observations: readonly FlowActivity[] = [];
+  // At most one unpresented cue per Pod. A later packet-only frame must
+  // not replace lifecycle metadata before React commits the visible state.
+  private pendingPodMotion = new Map<string, { sequence: number; kind: "start" | "end" }>();
   private podStarts: readonly string[] = [];
   private podEnds: readonly string[] = [];
   private baseline = 0;
@@ -888,6 +891,53 @@ export class ClusterClient {
       status: this.status,
       error: this.error,
     };
+  }
+
+  acknowledgePodMotion(state: ClusterState): void {
+    if (!state.snapshot || (!state.podStarts?.length && !state.podEnds?.length) ||
+        state.baseline !== this.baseline || state.snapshot.epoch !== this.store.getCursor()?.epoch) return;
+    let changed = false;
+    for (const [uid, cue] of this.pendingPodMotion) {
+      if (cue.sequence > state.snapshot.sequence) continue;
+      this.pendingPodMotion.delete(uid);
+      changed = true;
+    }
+    if (changed) this.refreshPodMotion();
+  }
+
+  private recordPodMotion(result: ApplyDeltasResult): void {
+    if (!result.podStarts?.length && !result.podEnds?.length) return;
+    const cursor = this.store.getCursor();
+    if (!cursor) return;
+    const { sequence } = cursor;
+    const record = (ids: string[] | undefined, kind: "start" | "end") => {
+      for (const uid of ids ?? []) {
+        this.pendingPodMotion.delete(uid);
+        this.pendingPodMotion.set(uid, { sequence, kind });
+      }
+    };
+    record(result.podStarts, "start");
+    record(result.podEnds, "end");
+    while (this.pendingPodMotion.size > MAX_DELTA_BATCH) {
+      this.pendingPodMotion.delete(this.pendingPodMotion.keys().next().value!);
+    }
+    this.refreshPodMotion();
+  }
+
+  private refreshPodMotion(): void {
+    const starts: string[] = [];
+    const ends: string[] = [];
+    for (const [uid, cue] of this.pendingPodMotion) {
+      (cue.kind === "start" ? starts : ends).push(uid);
+    }
+    this.podStarts = starts;
+    this.podEnds = ends;
+  }
+
+  private clearPodMotion(): void {
+    this.pendingPodMotion.clear();
+    this.podStarts = [];
+    this.podEnds = [];
   }
 
   subscribe(listener: (state: ClusterState) => void): () => void {
@@ -1000,8 +1050,7 @@ export class ClusterClient {
 
     if (msg.type === "snapshot") {
       this.observations = [];
-      this.podStarts = [];
-      this.podEnds = [];
+      this.clearPodMotion();
       if (!this.store.replaceSnapshot(msg.snapshot)) {
         this.requestFreshSnapshot("Received a stale snapshot");
         return;
@@ -1023,8 +1072,7 @@ export class ClusterClient {
 
     if (result.applied > 0) {
       this.observations = result.observations ?? [];
-      this.podStarts = result.podStarts ?? [];
-      this.podEnds = result.podEnds ?? [];
+      this.recordPodMotion(result);
       this.error = null;
       this.emit();
     }
@@ -1052,8 +1100,7 @@ export class ClusterClient {
     }
     this.clearConnectTimer();
     this.observations = [];
-    this.podStarts = [];
-    this.podEnds = [];
+    this.clearPodMotion();
     this.reconnectAttempts += 1;
     const isBrowserOffline =
       typeof navigator !== "undefined" && navigator.onLine === false;
