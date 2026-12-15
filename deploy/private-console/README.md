@@ -49,9 +49,9 @@ request lacking the signed assertion to the view socket returns 403.
 For browser-password mode, route only the exact public `/` path to the
 console's HTTP Service and apply `root-map-route.yaml`. Keep the Core's
 asset and telemetry routes intact. The map iframe uses `/__map` for its
-document. The public shell displays a map without a cookie; username/password
-login unlocks the terminal and Pod log panel in place. The `/ops/` document
-redirects to the workspace. Session, enrollment and authenticated APIs remain
+document. The public shell displays a map and a limited read-only terminal
+without a cookie. The `/ops/` route redirects signed-out users to the Viewer
+sign-in page; a valid Viewer session adds scoped access to Pod logs. Session, enrollment and authenticated APIs remain
 under `/ops/` with path-scoped cookies. The terminal does not run a shell.
 
 ### Public share and private access
@@ -61,8 +61,8 @@ views of the existing public topology. The guest terminal reads a bounded Pod
 summary from that same map snapshot. It does not call the console API. The
 share link contains no credential and is not an access secret.
 
-The legacy `/ops/` path opens `/?mode=private`. Only that mode displays private
-log and verification controls. The browser-side mode is a presentation choice,
+After Viewer sign-in, `/ops/` opens `/?mode=private`. An authorized session
+in that mode displays private log and verification controls. The browser-side mode is a presentation choice,
 not an authorization boundary: all session, log, and Control APIs still apply
 their server-side authorization checks. The console ServiceAccount remains read-only.
 
