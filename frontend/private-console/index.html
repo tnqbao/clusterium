@@ -106,6 +106,18 @@
       <div class="actions"><button type="button" id="cancel">Cancel</button><button id="verify" class="primary" type="submit">Verify</button></div>
     </form>
   </dialog>
+  <dialog id="admin-confirm" aria-labelledby="admin-confirm-title" aria-describedby="admin-confirm-impact">
+    <form id="admin-confirm-form" method="dialog">
+      <h2 id="admin-confirm-title" data-copy="Review cluster change">Review cluster change</h2>
+      <p id="admin-confirm-target"></p>
+      <p id="admin-confirm-impact"></p>
+      <p data-copy="The Kubernetes controller applies this change asynchronously.">The Kubernetes controller applies this change asynchronously.</p>
+      <div class="actions">
+        <button id="admin-confirm-cancel" type="button" data-copy="Cancel" autofocus>Cancel</button>
+        <button id="admin-confirm-send" class="primary" type="submit" data-copy="Confirm change">Confirm change</button>
+      </div>
+    </form>
+  </dialog>
   <main class="collapsed">
     <section class="map-pane" aria-label="Cluster topology">
       <iframe id="map" src="/__map?view=ops-map" title="Cluster topology map" referrerpolicy="no-referrer"></iframe>
@@ -141,38 +153,33 @@
   </main>
   <footer class="bottom-dock">
     <div class="dock-bar">
-      <button class="dock-tab" id="toggle" type="button" aria-controls="dock" aria-expanded="false"><b aria-hidden="true">&gt;_</b> <span>Terminal</span> <span id="caret" aria-hidden="true">⌃</span></button>
+      <button class="dock-tab" id="toggle" type="button" aria-controls="dock" aria-expanded="false"><b aria-hidden="true">&gt;_</b> <span>Terminal</span> <svg class="terminal-chevron" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m4 10 4-4 4 4"/></svg></button>
       <span id="log-dock-slot"></span>
-      <span class="dock-note">Read-only</span>
+      <span id="terminal-scope" class="terminal-scope" title="Map namespace" hidden></span>
+      <span class="dock-note" id="terminal-role" role="status">Read-only</span>
+      <div id="terminal-tools" class="terminal-tools" hidden>
+        <button id="terminal-clear" type="button" data-label="Clear output" aria-label="Clear output" title="Ctrl+L">⌫</button>
+        <button id="terminal-expand" type="button" aria-pressed="false">
+          <span aria-hidden="true">⤢</span> <span class="sr-only" data-copy="Expand">Expand</span>
+        </button>
+        <button id="close-terminal" type="button" data-label="Close terminal" aria-label="Close terminal" title="Esc">×</button>
+      </div>
     </div>
     <section id="dock" hidden aria-label="Read-only terminal" data-label="Read-only terminal">
-      <div class="terminal-title">
-        <span class="terminal-mark" aria-hidden="true">&gt;_</span>
-        <strong>kubectl</strong>
-        <span id="terminal-scope" class="terminal-scope" title="Map namespace"></span>
-        <div class="terminal-tools">
-          <button id="terminal-clear" type="button">Clear output</button>
-          <button id="terminal-expand" type="button" aria-pressed="false">
-            <span aria-hidden="true">⤢</span> <span data-copy="Expand">Expand</span>
-          </button>
-          <button id="close-terminal" type="button" data-label="Close terminal" aria-label="Close terminal">×</button>
-        </div>
-      </div>
-      <div class="tty-actions" role="group" aria-label="Suggested commands" data-label="Suggested commands">
-        <button type="button" data-command="kubectl get pods"><span data-copy="List Pods">List Pods</span></button>
-        <button type="button" data-command="kubectl get pods -A"><span data-copy="All namespaces">All namespaces</span></button>
-        <button type="button" data-command="kubectl describe pod POD"><span data-copy="Inspect Pod">Inspect Pod</span></button>
-        <span id="log-quick-slot"></span>
-        <button type="button" data-command="help"><span data-copy="Help">Help</span></button>
-        <span class="tty-history"><kbd>↑</kbd> <kbd>↓</kbd> <span data-copy="History">History</span></span>
-      </div>
-      <div id="output" role="log" aria-live="polite" tabindex="0" aria-label="Command output" data-label="Command output">
-        <p class="terminal-hint"><span data-copy="Start with List Pods, or type a command below.">Start with List Pods, or type a command below.</span></p>
-      </div>
+      <div id="output" role="log" aria-live="polite" tabindex="0" aria-label="Command output" data-label="Command output"></div>
       <form id="query-form" autocomplete="off">
-        <span id="prompt" aria-hidden="true">guest@clusterium:~$</span>
-        <input type="text" id="query" aria-label="Terminal command" data-label="Terminal command" maxlength="384" spellcheck="false" autocapitalize="off" enterkeyhint="go" placeholder="kubectl get pods">
-        <button id="query-run" class="terminal-run" type="submit" disabled><span id="terminal-run-label">Run</span><kbd aria-hidden="true">↵</kbd></button>
+        <span id="prompt" aria-hidden="true"></span>
+        <div class="terminal-input">
+          <div id="query-mirror" aria-hidden="true"><span id="query-prefix"></span><span id="query-ghost"></span></div>
+          <input type="text" id="query" aria-label="Terminal command" data-label="Terminal command" aria-autocomplete="inline" aria-describedby="terminal-help" maxlength="384" autocorrect="off" spellcheck="false" autocapitalize="off" enterkeyhint="go">
+        </div>
+        <span id="terminal-help" class="sr-only" data-copy="Tab completes kubectl. Enter runs. Up and Down browse history. Control+C cancels. Control+L clears. Type help for more.">Tab completes kubectl. Enter runs. Up and Down browse history. Control+C cancels. Control+L clears. Type help for more.</span>
+        <span id="query-completion" class="sr-only" role="status"></span>
+      </form>
+      <form id="admin-auth" autocomplete="off" hidden>
+        <label for="admin-key" data-copy="Security key:">Security key:</label>
+        <input type="password" id="admin-key" maxlength="66" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" enterkeyhint="go" aria-describedby="admin-auth-help">
+        <span id="admin-auth-help" class="sr-only" data-copy="Enter submits. Escape cancels.">Enter submits. Escape cancels.</span>
       </form>
     </section>
   </footer>

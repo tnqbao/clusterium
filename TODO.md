@@ -59,4 +59,5 @@ Historical single-node Kind/eBPF/Helm evidence is retained in [telemetry limitat
 
 - [x] **Local frontend**: Typecheck, unit tests, and static export; Chromium fixture checks for GLB loading, REST fallback, selection, and the no-WebGL view.
 - [ ] **Live dashboard**: Verify the packaged UI via port-forward on the current integrated revision; check live WebSocket snapshots/deltas and reconcile UI counts against the API.
+- [ ] **Optional console rollout**: Verify the packaged browser console behind the trusted HTTPS gateway with existing Viewer credentials, scoped server-side authorization, and restart/scale disabled unless explicitly configured. Verify host-side key provisioning and rotation on a dedicated test console.
 - [ ] **Live browser performance**: Measure render calls, responsiveness, memory, and update cost on realistic topologies. Unit caps are not browser or production performance guarantees.

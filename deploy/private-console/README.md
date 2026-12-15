@@ -9,14 +9,17 @@ console is separate from Core and the Agent. Choose **one** transport:
 | `cloudflare` | Private `view.sock` behind Cloudflare Access | Authenticated API only |
 | `browser-password` | Internal HTTP on port 8080 behind a trusted HTTPS gateway | Map, terminal and authenticated log inspector |
 
-All modes are **read-only**. The sample namespaced Role grants only Pod
+All modes are **read-only by default**. The sample namespaced Role grants only Pod
 `get/list` and `pods/log` `get` in `clusterium`. To add a namespace, deliberately
 add its Role and RoleBinding to the same ServiceAccount and include the name
 in `CONSOLE_NAMESPACES` (comma-separated, up to 12). Console lists up to 100
 Pods per namespace. Each requested current or previous container log snapshot
 is limited to 100 lines and 64 KiB. Logs can contain secrets from applications:
 grant access only to trusted viewers. Console does not persist logs, stream
-them through Core, execute a shell, fetch Kubernetes Secrets or enable writes.
+them through Core, execute a shell, or fetch Kubernetes Secrets. See the
+[scoped admin operations](SCOPED_OPS.md) guide for optional read permissions
+and separately authorized Deployment actions. A key alone grants no additional
+Kubernetes privileges.
 
 ## Prepare one trusted Linux/amd64 node
 
@@ -87,16 +90,35 @@ and the internal HTTP hop private, restrict upstream access to the trusted
 gateway, disable proxy caching and request-body logging, and preserve Host,
 Origin and WebSocket upgrades. Do not serve this host over plain HTTP.
 
-1. Set `CONSOLE_AUTH=browser-password`, `CONSOLE_LOGIN=viewer`,
-   `CONSOLE_ORIGIN=https://clusterium.example.com` (replace the host), and
-   leave Access variables unset. Apply the configured manifest. Confirm the
-   console starts. Before exposing a route, verify an unauthenticated
+1. Choose the host once. For standard HTTPS, derive the exact origin for
+   your local copy of [manifest.yaml](manifest.yaml) from that same value:
+
+   ```sh
+   INGRESS_HOST=clusterium.example.com  # replace with your DNS name
+   CONSOLE_ORIGIN="https://$INGRESS_HOST"
+   ```
+
+   Set `CONSOLE_AUTH=browser-password`, `CONSOLE_LOGIN=viewer` and the computed
+   `CONSOLE_ORIGIN` in that copy. Shell variables are **not** substituted by
+   kubectl. Leave Access variables unset. Apply the configured manifest and
+   confirm the console starts. Before exposing a route, verify an unauthenticated
    `GET /ops/private-console/v1/session` with the configured Host returns 401.
 2. The examples assume the standard Core Service in namespace `clusterium`,
    Traefik with its Middleware CRD, HTTPS entrypoint `websecure` and an
-   existing TLS Secret named `clusterium-console-tls`. Substitute the real
-   hostname and TLS Secret in **both** [web-route.yaml](web-route.yaml) and
-   [root-map-route.yaml](root-map-route.yaml), then apply the reviewed copies.
+   existing TLS Secret covering the host. From the repo root render both
+   [web-route.yaml](web-route.yaml) and [root-map-route.yaml](root-map-route.yaml)
+   together. Do **not** apply these templates directly.
+
+   ```sh
+   python3 deploy/render-ingress.py console --host "$INGRESS_HOST" \
+     --tls-secret clusterium-console-tls > console-routes.yaml
+   kubectl diff -f console-routes.yaml
+   # Only after reviewing the diff, target context and access restrictions:
+   kubectl apply -f console-routes.yaml
+   ```
+
+   The renderer is offline and does not create DNS records, certificates or
+   a console Deployment. When changing hosts update the console origin too.
    Do not overlap existing host routes. Exact `/` and prefix `/ops` go to the
    console. Exact `/__map` rewrites to Core `/`; static assets, models and
    topology/stream requests go directly to Core. Keep access restrictions
@@ -129,3 +151,57 @@ and run it with sudo from an authorized interactive terminal. Only the username
 and salted PBKDF2 digest persist. Five failed attempts within a 15-minute window
 block further attempts for the rest of that window. Control expires after ten
 minutes or on lock, credential rotation or restart.
+
+
+## Optional admin key for the browser workspace
+
+Use a **dedicated trusted host and HTTPS origin**. Do not enable this on
+an origin that serves untrusted content. Scope Kubernetes permissions **before**
+enrolling a key; restrict requests at the edge, including rate limits for
+`/ops/auth/key`. Disable gateway body, cookie and query-string logging.
+
+A plain `kubectl apply` cannot create a private text file on the operator's
+computer. For the first Console installation, run the following on the trusted
+Linux **Console node**, not in a Pod, public build runner or the in-app terminal.
+Prepare a browser-mode manifest as in Option B, verify that its selected node
+is this machine, then use the wrapper instead of the plain apply step:
+
+```sh
+kubectl config current-context
+sudo install -m 0755 -o root -g root deploy/private-console/clusterium /usr/local/sbin/clusterium
+deploy/private-console/apply-with-key.sh /absolute/path/to/reviewed-console.yaml
+```
+
+The wrapper applies **only the supplied local manifest** in the current
+context, waits for its Console rollout and runs `sudo /usr/local/sbin/clusterium init-key`.
+For an existing Console with the key feature installed, run that last command
+alone. If already configured, initialization does not replace or export the
+key. This is independent from Helm installation of the read-only Core/Agent.
+
+The privileged helper generates 32 random bytes and saves a **new**, root-only
+`/root/.clusterium/admin-key-<random>.txt` (0600, directory 0700) without
+overwriting any prior file. It displays only the file path. The plaintext file
+must never be mounted in a Pod, added to Git or printed in logs. Transfer it
+only through an approved private channel to the operator's password manager.
+Only a SHA-256 verifier goes to the mode-0600 admin Unix socket and persists
+in the existing Console state directory. Never proxy that socket. Keep the
+single-replica Recreate strategy and the same private node storage on upgrade.
+
+1. In the browser terminal, type `clusterium login` **without arguments**.
+   Paste the key only into the masked prompt, never into a shell command or
+   URL. Sign-in requires HTTPS and a matching origin.
+2. A separate Secure, HttpOnly, Strict session under `/ops/` lasts at most
+   10 minutes. The Console permits one admin session; a new login, explicit
+   logout, restart, or rotation ends it. Five failed attempts lock key sign-in
+   for the rest of a 15-minute window. Viewer and Control passwords cannot
+   authorize admin actions. Use `clusterium logout` when finished.
+3. To rotate or recover a lost key, run `sudo /usr/local/sbin/clusterium update-key`
+   **on the trusted Console node**. Confirm in its interactive terminal.
+   Rotation creates a fresh protected file, disables the previous key, and
+   revokes the admin session. Confirm the new key works before securely
+   retiring old files. If acknowledgement was lost, keep both files and
+   repeat authorized rotation to establish a known active key.
+
+Logout and rotation wait for already admitted, bounded changes. Remaining
+requests tied to the revoked session are canceled. A change already accepted
+by Kubernetes cannot be undone by logout; check resource status before retry.

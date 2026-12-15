@@ -1,0 +1,99 @@
+#!/usr/bin/python3 -I
+"""Local, operator-only Clusterium admin-key provisioning. Never print keys."""
+import hashlib
+import http.client
+import json
+import os
+import re
+import secrets
+import socket
+import stat
+import sys
+from pathlib import Path
+
+SOCKET = "/var/lib/clusterium-console/admin.sock"
+DIRECTORY = Path("/root/.clusterium")
+
+
+class UnixConnection(http.client.HTTPConnection):
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock.settimeout(8)
+        self.sock.connect(SOCKET)
+
+
+def request(method, data=None):
+    conn = UnixConnection("localhost", timeout=8)
+    try:
+        body = json.dumps(data).encode() if data is not None else None
+        conn.request(method, "/admin-key", body, {"Content-Type": "application/json"})
+        response = conn.getresponse()
+        if method == "PUT" and response.status == 204:
+            return None
+        if method == "GET" and response.status == 200:
+            version = json.loads(response.read(256))["version"]
+            if isinstance(version, str) and re.fullmatch(r"(?:[a-f0-9]{64})?", version):
+                return version
+        raise OSError("Unexpected credential service response")
+    finally:
+        conn.close()
+
+
+def save_local(key, directory):
+    # No secret in process arguments, environment, logging or the Pod mount.
+    directory.mkdir(mode=0o700, exist_ok=True)
+    dfd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        st = os.fstat(dfd)
+        if st.st_uid != os.geteuid() or stat.S_IMODE(st.st_mode) != 0o700:
+            raise PermissionError("Not a private directory")
+        name = "admin-key-" + secrets.token_hex(10) + ".txt"
+        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                     0o600, dir_fd=dfd)
+        with os.fdopen(fd, "wb") as fp:
+            fp.write(key.encode("ascii") + b"\n")
+            fp.flush()
+            os.fsync(fp.fileno())
+        os.fsync(dfd)
+        return directory / name
+    finally:
+        os.close(dfd)
+
+
+def provision(command, directory, exchange=request):
+    version = exchange("GET")
+    if command == "init-key" and version:
+        print("Admin key already configured. No key was changed or exported.")
+        return
+    if command == "update-key":
+        if not version:
+            raise SystemExit("No key is configured. Run clusterium init-key first.")
+        if not sys.stdin.isatty() or input("Revoke the current admin key and session? Type ROTATE: ") != "ROTATE":
+            raise SystemExit("Rotation canceled.")
+    key = secrets.token_hex(32)
+    target = save_local(key, directory)
+    digest = hashlib.sha256(key.encode("ascii")).hexdigest()
+    try:
+        exchange("PUT", {"version": version, "digest": digest})
+    except (OSError, http.client.HTTPException, ValueError):
+        # Timeout after commit is ambiguous. Do not discard the only copy.
+        raise SystemExit(f"Activation unconfirmed. Keep both old and new key files. Candidate: {target}") from None
+    print(f"Admin key activated. Private file: {target}")
+    if version:
+        print("The previous key and admin session are invalid. Securely retire the old file.")
+
+
+def main():
+    if len(sys.argv) != 2 or sys.argv[1] not in ("init-key", "update-key"):
+        raise SystemExit("Usage: clusterium init-key | clusterium update-key")
+    if os.geteuid() != 0:
+        raise SystemExit("Use an authorized sudo session on the Console node.")
+    os.umask(0o077)
+    try:
+        provision(sys.argv[1], DIRECTORY)
+    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, EOFError):
+        raise SystemExit("Cannot provision the admin key. Check the private directory and local console socket.") from None
+
+
+if __name__ == "__main__":
+    main()
