@@ -1,6 +1,6 @@
-# Functional asset catalog: first batch
+# Functional asset catalog
 
-The local release checkpoint is `release/beta-1` at `2880441efe7ec36138fc264336f1bb0b150d90c0`, the source used for ui.13. This branch is not deployed.
+The first-batch baseline was the local release checkpoint `release/beta-1` at `2880441efe7ec36138fc264336f1bb0b150d90c0`, the source used for ui.13. The first batch below is historical; see the full catalog section for the current scope.
 
 The embedded manifest owns model identifiers, size, category, type, and geometry variant. Optional `component_category`, `component_type`, and `variant` fields are catalog data, not additions to the live snapshot wire format. Classifier precedence remains UID override, asset hint, component label, image, names, heuristics, fallback. Kubernetes resource kinds and Service types are distinct from the functional role. Envoy and HAProxy exact image basenames map to the proxy terminal; Kafka and Redpanda map to event streaming. Unknown workloads retain the application fallback. The existing kind-based presentation of Services and Ingress is unchanged.
 
@@ -31,9 +31,9 @@ Chromium headless SwiftShader at 1300×860, scripted alternating wheel movement,
 
 The initial 1,000-input run reached 33.3 ms p95; the serial repeats did not reproduce it. These samples do not prove a production FPS improvement. Both variants issued zero idle draws in the dense 720 ms sample. In the serial 1,000-Pod runs, Kafka transfers took 3.4–5.8 ms before and 4.7–5.6 ms after on loopback; reduced payload size was verified, not faster transfer. Run `node --experimental-websocket frontend/scripts/bench-assets.cjs /path/to/chromium /path/to/static/export 1000 candidate` (or `baseline` against the checkpoint export).
 
-## Still open
+## First-batch limitations (historical)
 
-The full product/capability hierarchy and product-specific material overrides are not wired through the API. Existing non-PostgreSQL database variants may still use the common warehouse. Remaining Phase 1 redesigns and Phases 2–3 are unimplemented in this batch. Cross-instance GPU batching, actual GPU memory, and production performance remain unverified.
+At that checkpoint the product/capability hierarchy and product-specific material overrides are not wired through the API. Existing non-PostgreSQL database variants may still use the common warehouse. Remaining Phase 1 redesigns and Phases 2–3 are unimplemented in this batch. Cross-instance GPU batching, actual GPU memory, and production performance remain unverified.
 
 ## Full functional library
 

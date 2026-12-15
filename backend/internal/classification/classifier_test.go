@@ -222,3 +222,16 @@ func TestSemanticRoleProductAndCapabilities(t *testing.T) {
 		t.Fatalf("Kubernetes Service type is not a component role: %+v", got)
 	}
 }
+
+func TestSharedModelPreservesProductIdentity(t *testing.T) {
+	c, err := New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pair := range [][2]string{{"gitlab-runner", "gitlab-runner"}, {"jenkins", "jenkins"}, {"opensearch", "opensearch"}, {"meilisearch", "meilisearch"}, {"kube-dns", "kube-dns"}, {"cilium", "cilium"}, {"calico/node", "calico"}} {
+		got := c.Classify(model.Entity{Containers: []model.Container{{Image: pair[0] + ":test"}}})
+		if got.Product != pair[1] {
+			t.Errorf("%q: got product %q, want %q", pair[0], got.Product, pair[1])
+		}
+	}
+}

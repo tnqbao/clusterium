@@ -465,7 +465,7 @@ export default function HomePage() {
       return asset ? { ...entity, asset } : entity;
     });
   }, [resourceKind, cityEntities, backendAssets, filteredEntities]);
-  const mapEntities = useMemo(() => applyDisplayConfig(mapInventory, displayConfig), [mapInventory, displayConfig]);
+  const mapEntities = useMemo(() => applyDisplayConfig(mapInventory, displayConfig, assetStyle), [mapInventory, displayConfig, assetStyle]);
   const settingsInventory = useMemo(() => mapInventory.filter((entity) => normalizeKind(entity) === resourceKind), [mapInventory, resourceKind]);
   mapSettingsRef.current.inventory = settingsInventory;
   const resourceHasMap = (kind: string) => PRIMARY_RESOURCE_KINDS.some(([known]) => known === kind)

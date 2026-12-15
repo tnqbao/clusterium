@@ -106,3 +106,12 @@ test("Simple mapping export matches the Service and node models on the map", () 
     assert.equal(entries[item.uid].autoAsset, expected);
   }
 });
+
+test("reopening Simple preserves explicit pins and hiding a rendered Simple asset works", () => {
+  const pod = entity("pg", { asset: asset("database", "database") });
+  const pin = parseDisplayConfig('{"version":1,"objects":{"pg":{"asset":"database-generic"}}}');
+  assert.deepEqual(parseDisplayConfig(displayConfigDraft(pin, [pod], "simple")), pin);
+  const hidden = parseDisplayConfig('{"version":1,"hiddenAssets":["database-generic"]}');
+  assert.equal(applyDisplayConfig([pod], hidden, "simple").length, 0);
+  assert.equal(applyDisplayConfig([pod], hidden, "detailed").length, 1);
+});

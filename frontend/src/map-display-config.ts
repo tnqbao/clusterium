@@ -88,7 +88,7 @@ export function parseDisplayConfig(text: string): DisplayConfig {
 }
 
 /** Display-only projection. Raw inventory, classification and Kubernetes objects are untouched. */
-export function applyDisplayConfig(entities: readonly Entity[], config: DisplayConfig): readonly Entity[] {
+export function applyDisplayConfig(entities: readonly Entity[], config: DisplayConfig, style: AssetStyle = "detailed"): readonly Entity[] {
   const kinds = new Set(config.hiddenKinds);
   const hidden = new Set(config.hiddenTypes);
   const assets = new Set(config.hiddenAssets);
@@ -100,7 +100,7 @@ export function applyDisplayConfig(entities: readonly Entity[], config: DisplayC
     const inferredType = (hidden.size || hasTypeOverrides) ? visualComponentType(entity) || "" : "";
     const rule = Object.hasOwn(config.objects, entity.uid) ? config.objects[entity.uid] : undefined;
     if (rule?.hidden || kinds.has(kind) || hidden.has(inferredType)) continue;
-    if (assets.size && (assets.has(entity.asset?.asset_id || "") || assets.has(resolveAssetId(entity)))) continue;
+    if (assets.size && (assets.has(entity.asset?.asset_id || "") || assets.has(resolveAssetId(entity)) || assets.has(resolveStyledAssetId(entity, style)))) continue;
     const replacement = rule?.asset ?? (Object.hasOwn(config.typeAssets, inferredType) ? config.typeAssets[inferredType] : undefined);
     if (!replacement) {
       visible.push(entity);
@@ -138,7 +138,7 @@ export function displayConfigDraft(config: DisplayConfig, inventory: readonly En
     const autoAsset = configured || resolveStyledAssetId(entity, style);
     if (!isAsset(autoAsset)) continue;
     const row = { name: [entity.namespace, entity.name].filter(Boolean).join("/").slice(0, 256),
-      autoAsset, asset: saved?.asset || autoAsset, ...(saved?.hidden ? { hidden: true } : {}) };
+      ...(saved?.asset ? {} : { autoAsset }), asset: saved?.asset || autoAsset, ...(saved?.hidden ? { hidden: true } : {}) };
     const cost = JSON.stringify(row).length + uid.length + 80;
     if (cost > remaining) continue;
     objects[uid] = row;

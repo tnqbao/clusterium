@@ -1025,7 +1025,15 @@
       {
         "id": "coredns",
         "images": [
-          "coredns",
+          "coredns"
+        ],
+        "capabilities": [
+          "name-resolution"
+        ]
+      },
+      {
+        "id": "kube-dns",
+        "images": [
           "kube-dns"
         ],
         "capabilities": [
@@ -1361,10 +1369,26 @@
     "default_for_type": true,
     "products": [
       {
-        "id": "elastic",
+        "id": "elasticsearch",
         "images": [
-          "elasticsearch",
-          "opensearch",
+          "elasticsearch"
+        ],
+        "capabilities": [
+          "indexing"
+        ]
+      },
+      {
+        "id": "opensearch",
+        "images": [
+          "opensearch"
+        ],
+        "capabilities": [
+          "indexing"
+        ]
+      },
+      {
+        "id": "meilisearch",
+        "images": [
           "meilisearch"
         ],
         "capabilities": [
@@ -1416,9 +1440,17 @@
         "trim": "#87A87F"
       },
       {
-        "id": "distributed-sql",
+        "id": "cockroachdb",
         "images": [
-          "cockroach",
+          "cockroach"
+        ],
+        "capabilities": [
+          "structured-storage"
+        ]
+      },
+      {
+        "id": "clickhouse",
+        "images": [
           "clickhouse-server"
         ],
         "capabilities": [
@@ -1697,11 +1729,27 @@
     "default_for_type": true,
     "products": [
       {
-        "id": "kubernetes-cni",
+        "id": "cilium",
         "images": [
-          "cilium",
+          "cilium"
+        ],
+        "capabilities": [
+          "pod-connectivity"
+        ]
+      },
+      {
+        "id": "calico",
+        "images": [
           "calico-node",
-          "calico/node",
+          "calico/node"
+        ],
+        "capabilities": [
+          "pod-connectivity"
+        ]
+      },
+      {
+        "id": "flannel",
+        "images": [
           "flannel"
         ],
         "capabilities": [
@@ -2241,7 +2289,15 @@
       {
         "id": "jenkins",
         "images": [
-          "jenkins",
+          "jenkins"
+        ],
+        "capabilities": [
+          "artifact-build"
+        ]
+      },
+      {
+        "id": "gitlab-runner",
+        "images": [
           "gitlab-runner"
         ],
         "capabilities": [
