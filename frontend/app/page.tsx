@@ -12,6 +12,7 @@ import { ASSET_STYLE_KEY, type AssetStyle } from "../src/asset-style";
 import { NodeDirectory } from "../src/NodeDirectory";
 import { useCluster } from "../src/useCluster";
 import { useCatalogPreview } from "../src/useCatalogPreview";
+import { useRolloutPreview } from "../src/useRolloutPreview";
 
 import { mapText, type MapLanguage } from "../src/map-copy";
 import type { CityProps } from "../src/City";
@@ -19,8 +20,6 @@ import { collectRelated, MAX_ROWS, namespaceScope, paginate, resourceViewTab, ty
 import { groupModeForResource, type GroupMode, isRenderableEntity, nodeComponentHints, normalizeKind, podAlert, PRIMARY_RESOURCE_KINDS, scopeCityEntities } from "../src/city-layout";
 
 const preferenceSuffix = publicPath ? ":preview" : "";
-const mapConfigStorageKey = DISPLAY_CONFIG_KEY + preferenceSuffix;
-const assetStyleStorageKey = ASSET_STYLE_KEY + preferenceSuffix;
 
 const City = dynamic<CityProps>(() => import("../src/City"), { ssr: false });
 
@@ -283,8 +282,13 @@ function EntityInspector({
 
 export default function HomePage() {
   const live = useCluster(undefined, !publicPath);
-  const gallery = useCatalogPreview();
-  const { snapshot, status, error, observations, podStarts, podEnds, baseline } = publicPath ? gallery : live;
+  const rollout = useRolloutPreview();
+  const displaySuffix = rollout.enabled ? ":preview-rollout" : preferenceSuffix;
+  const mapConfigStorageKey = DISPLAY_CONFIG_KEY + displaySuffix;
+  const assetStyleStorageKey = ASSET_STYLE_KEY + displaySuffix;
+  const gallery = useCatalogPreview(!rollout.enabled);
+  const { snapshot, status, error, observations, podStarts, podEnds, baseline } =
+    rollout.enabled ? rollout.frame.state : publicPath ? gallery : live;
   const publicSnapshot = useRef(snapshot);
   publicSnapshot.current = snapshot;
   const [embedded, setEmbedded] = useState(false);
@@ -311,19 +315,19 @@ export default function HomePage() {
     try { localStorage.setItem(mapConfigStorageKey, JSON.stringify(next)); }
     catch { return false; }
     return true;
-  }, []);
+  }, [mapConfigStorageKey]);
   const commitAssetStyle = useCallback((next: AssetStyle) => {
     mapSettingsRef.current.style = next;
     setAssetStyle(next);
     try { localStorage.setItem(assetStyleStorageKey, next); } catch { /* session-only preference */ }
-  }, []);
+  }, [assetStyleStorageKey]);
   useEffect(() => {
     try {
       const stored = localStorage.getItem(mapConfigStorageKey);
-      if (stored) setDisplayConfig(parseDisplayConfig(stored));
-      if (localStorage.getItem(assetStyleStorageKey) === "simple") setAssetStyle("simple");
+      setDisplayConfig(stored ? parseDisplayConfig(stored) : defaultDisplayConfig());
+      setAssetStyle(localStorage.getItem(assetStyleStorageKey) === "simple" ? "simple" : "detailed");
     } catch { /* Invalid or unavailable preferences never block the map. */ }
-  }, []);
+  }, [mapConfigStorageKey, assetStyleStorageKey]);
   const [entityPage, setEntityPage] = useState(0);
   const [flowPage, setFlowPage] = useState(0);
   const [agentPage, setAgentPage] = useState(0);
@@ -575,10 +579,26 @@ export default function HomePage() {
             </button>
           ))}
         </nav>
-        {publicPath && <span className="ops-link">TEST · Sample assets</span>}
-        <span className={`status ${status}`} title={error ?? status}>{publicPath && snapshot ? "catalog ready" : status}{error ? ` (${error})` : ""}</span>
+        {publicPath && <>
+          <span className="ops-link">{rollout.enabled ? "TEST · Synthetic rollout" : "TEST · Sample assets"}</span>
+          <a className="ops-link" href={rollout.enabled ? publicPath + "/" : publicPath + "/?scenario=rollout"}>
+            {rollout.enabled ? "Asset gallery" : "Sample rollout"}
+          </a>
+        </>}
+        <span className={"status " + (rollout.enabled ? "" : status)} title={error ?? status}>
+          {rollout.enabled ? "Sample only · Not connected" : publicPath && snapshot ? "catalog ready" : status}{error ? " (" + error + ")" : ""}
+        </span>
       </header>
 
+      {rollout.enabled && <section className="toolbar sample-rollout-toolbar" aria-label="Sample rollout controls">
+        <button type="button" className="tab active" onClick={rollout.replay}>{rollout.started ? "Replay sample" : "Run sample rollout"}</button>
+        {rollout.started && !rollout.finished && <button type="button" className="tab" onClick={rollout.togglePause}>
+          {rollout.playing ? "Pause sample" : "Resume sample"}
+        </button>}
+        <span role="status" className="sample-rollout-phase">
+          {rollout.started && !rollout.playing && !rollout.finished ? "Paused · " : ""}{rollout.frame.label}
+        </span>
+      </section>}
       <section className="toolbar" aria-label={t("Filters and cluster counts")}>
         <select className="namespace-select" aria-label={t("Resource kind")} value={resourceKind} onChange={(e) => selectResource(e.target.value)}>
           {resourceChoices.map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}
@@ -610,7 +630,7 @@ export default function HomePage() {
       <main className="workspace">
         {tab === "topology" && (
           <section className="map" aria-label={t("Cluster topology map")}>
-            <City language={language} showTraffic={showTraffic} assetStyle={assetStyle} preferredMode={groupMode} observations={observations} podStarts={podStarts} podEnds={podEnds} displayScope={displayConfig} telemetryLive={status === "live"} baseline={baseline} entities={mapEntities} resourceKind={resourceKind} systemPods={systemPods} selected={selectedUid} onSelect={(uid) => {
+            <City language={language} showTraffic={showTraffic} assetStyle={assetStyle} preferredMode={groupMode} observations={observations} podStarts={podStarts} podEnds={podEnds} displayScope={displayConfig} telemetryLive={status === "live" && (!rollout.enabled || rollout.playing)} baseline={baseline} entities={mapEntities} resourceKind={resourceKind} systemPods={systemPods} selected={selectedUid} onSelect={(uid) => {
               setSelectedUid(uid);
               if (embedded && entityByUid.get(uid)?.kind === "Pod") {
                 window.parent.postMessage({ type: "clusterium:pod-selected", uid, namespace: entityByUid.get(uid)?.namespace ?? "" }, window.location.origin);

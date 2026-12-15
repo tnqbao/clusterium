@@ -984,3 +984,6 @@ select:focus-visible {
 .map-mode-setting { display: flex; gap: .5rem; margin: .75rem 0; }
 .map-mode-setting button { padding: .4rem .65rem; color: #ecf7fa; background: #254550; border: 1px solid #587781; border-radius: 5px; cursor: pointer; }
 .map-mode-setting button[aria-pressed=true] { background: #087579; border-color: #83dccc; }
+
+.sample-rollout-toolbar .tab { min-height: 34px; color: #bce5e2; }
+.sample-rollout-phase { color: var(--text-inverse); font-size: 13px; }
