@@ -587,7 +587,7 @@ function syncMapNamespace(podsOnly = false) {
 }
 window.addEventListener("message", event => {
   if (event.origin !== location.origin || event.source !== el("map").contentWindow) return;
-  if (event.data?.type === "clusterium:map-ready") { syncMapNamespace(); syncMapPreferences(); syncMapDock(); }
+  if (event.data?.type === "clusterium:map-ready") { syncMapNamespace(); syncMapPreferences(); syncMapDock(true); }
   if (event.data?.type === "clusterium:map-settings-result") { receiveMapSetting(event.data); return; }
   if (event.data?.type === "clusterium:map-namespaces" && Array.isArray(event.data.namespaces)) {
     const names = event.data.namespaces.slice(0, 512).filter(ns => typeof ns === "string" && namespaceName.test(ns));
@@ -836,8 +836,15 @@ function clearTerminal() {
   historyDraft = "";
   syncComposer();
 }
-function syncMapDock() {
-  el("map").contentWindow?.postMessage({type: "clusterium:terminal-dock", mode: dockMode}, location.origin);
+let publishedDockMode, publishedDockInset;
+function syncMapDock(force = false) {
+  // Read the unanimated target in outer viewport pixels, not iframe dvh or
+  // the tray's interpolated height. Only target changes cross the frame.
+  const inset = el("terminal-inset").offsetHeight;
+  if (!force && dockMode === publishedDockMode && inset === publishedDockInset) return;
+  publishedDockMode = dockMode;
+  publishedDockInset = inset;
+  el("map").contentWindow?.postMessage({type: "clusterium:terminal-dock", mode: dockMode, inset}, location.origin);
 }
 // One target state drives both the accessible controls and the CSS transition.
 function setDock(mode, focusToggle = true) {
@@ -886,6 +893,11 @@ el("terminal-tray").addEventListener("transitionend", event => {
     scrollToPrompt();
   }
 });
+if (window.ResizeObserver) {
+  new window.ResizeObserver(() => syncMapDock()).observe(el("terminal-inset"));
+} else {
+  window.addEventListener("resize", () => syncMapDock());
+}
 mobileViewport.addEventListener("change", () => {
   if (!smallViewport() || !dockOpen() || el("side").hidden) return;
   if (el("side").contains(document.activeElement)) setDock("closed", false);

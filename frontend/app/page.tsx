@@ -411,9 +411,11 @@ export default function HomePage() {
         return;
       }
       if (event.data?.type === "clusterium:terminal-dock") {
-        const mode = event.data.mode;
-        if (shellRef.current && (mode === "closed" || mode === "compact" || mode === "expanded")) {
+        const { mode, inset } = event.data;
+        if (shellRef.current && (mode === "closed" || mode === "compact" || mode === "expanded")
+            && Number.isInteger(inset) && inset >= 0 && inset <= 700) {
           shellRef.current.dataset.terminalDock = mode;
+          shellRef.current.style.setProperty("--terminal-inset", `${mode === "closed" ? 0 : inset}px`);
         }
         return;
       }

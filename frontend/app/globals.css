@@ -955,11 +955,12 @@ select:focus-visible {
 .ops-embedded .toolbar .search-input { flex: 2 1 140px; min-width: 0; }
 .ops-embedded .workspace { flex-direction: row; overflow: hidden; }
 .ops-embedded .map { flex: 1 1 auto; height: auto; min-height: 0; }
-/* Match the parent Console's tray heights. Only scrolling lists, not the
-   WebGL canvas, need extra room to reveal their last row or pager. */
-.ops-embedded[data-terminal-dock="compact"] { --terminal-inset: min(clamp(126px, 24dvh, 300px), 54dvh); }
-.ops-embedded[data-terminal-dock="expanded"] { --terminal-inset: min(56dvh, 700px); }
+/* The parent supplies the outer viewport inset. Only scrolling lists, not
+   the WebGL canvas, need room to reveal their last row or pager. */
 .ops-embedded .list-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
   padding-bottom: calc(20px + var(--terminal-inset, 0px));
   scroll-padding-bottom: var(--terminal-inset, 0px);
 }

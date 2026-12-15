@@ -77,7 +77,6 @@ pre { font: 12px/1.5 var(--mono); overflow: auto; }
   --dock-motion: 220ms cubic-bezier(.2,.75,.25,1);
   padding-bottom: calc(var(--dock-bar-height) + 1px);
 }
-/* Keep the embedded list's bottom scroll clearance aligned with these heights. */
 .console-workspace:has(> #terminal-dock[data-mode="compact"]) { --dock-height: min(clamp(126px, 24dvh, 300px), 54dvh); }
 .console-workspace:has(> #terminal-dock[data-mode="expanded"]) { --dock-height: min(56dvh, 700px); }
 .bottom-dock {
@@ -160,6 +159,7 @@ dialog .actions { justify-content: flex-end; margin-bottom: 0; }
 .terminal-tools button:hover, .terminal-tools button:focus-visible { background: #203744; border-color: #365461; }
 .terminal-tools button[aria-pressed=true] { border-color: #568a83; color: #bdf2e9; }
 .terminal-tools #close-terminal:hover { color: #ffb9c7; }
+#terminal-inset { position: absolute; width: 0; height: var(--dock-height); visibility: hidden; pointer-events: none; }
 #terminal-tray {
   height: var(--dock-height); overflow: hidden; overflow: clip;
   transition: height var(--dock-motion);

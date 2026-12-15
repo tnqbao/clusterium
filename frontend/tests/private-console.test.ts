@@ -24,6 +24,7 @@ class Element {
   lastElementChild = { textContent: "" };
   hidden = true;
   inert = false;
+  offsetHeight = 0;
   open = false;
   attrs = new Map<string, string>();
   classList = { toggle() {} };
@@ -76,12 +77,13 @@ async function workspace(search: string, options: {admin?: boolean; reply?: (cal
   let pageSelection = "";
   let holdInventory: ((signal: AbortSignal) => Promise<void>) | undefined;
   const publicQueries: number[] = [];
-  const dockMessages: string[] = [];
+  const dockMessages: {mode: string; inset: number}[] = [];
+  let syncInset = () => {};
   let onMessage: (event: object) => void;
   const mapWindow = {
-    postMessage(data: {type: string; id: number; mode: string}) {
+    postMessage(data: {type: string; id: number; mode: string; inset: number}) {
       if (data.type === "clusterium:public-pods") publicQueries.push(data.id);
-      if (data.type === "clusterium:terminal-dock") dockMessages.push(data.mode);
+      if (data.type === "clusterium:terminal-dock") dockMessages.push({mode: data.mode, inset: data.inset});
     },
   };
   Object.assign(get("map"), {contentWindow: mapWindow});
@@ -95,6 +97,10 @@ async function workspace(search: string, options: {admin?: boolean; reply?: (cal
       replace(url: string) { navigations.push(url); },
     },
     window: { getSelection: () => pageSelection, matchMedia: () => viewport,
+      ResizeObserver: class {
+        constructor(fn: () => void) { syncInset = fn; }
+        observe() {}
+      },
       addEventListener(type: string, handler: (event: object) => void) {
         if (type === "message") onMessage = handler;
       },
@@ -122,6 +128,7 @@ async function workspace(search: string, options: {admin?: boolean; reply?: (cal
   return {
     get, requests, calls, navigations, publicQueries, dockMessages,
     focused: () => focused,
+    resizeInset(height: number) { get("terminal-inset").offsetHeight = height; syncInset(); },
     setMobile(matches: boolean) { viewport.matches = matches; viewport.change(); },
     selectPage(text: string) { pageSelection = text; },
     resolvePublic(id: number, name: string) {
@@ -207,7 +214,11 @@ test("dock retargets rapidly, restores expanded mode and retains the transcript 
   assert.equal(dock.attrs.get("aria-hidden"), "false");
   assert.equal(query.value, "kubectl get po");
   assert.match(work.get("output").content(), /guest/);
-  assert.deepEqual(work.dockMessages, ["compact", "expanded", "closed", "expanded", "closed", "expanded"]);
+  assert.deepEqual(work.dockMessages.map(message => message.mode), ["compact", "expanded", "closed", "expanded", "closed", "expanded"]);
+  work.resizeInset(320);
+  work.resizeInset(320);
+  assert.equal(work.dockMessages.length, 7);
+  assert.deepEqual(work.dockMessages.at(-1), {mode: "expanded", inset: 320});
 });
 
 test("closing the tray clears masked credentials and mobile logs do not steal focus", async () => {
