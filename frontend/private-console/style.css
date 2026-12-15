@@ -39,9 +39,15 @@ main { position: relative; flex: 1; min-height: 0; min-width: 0; display: grid; 
 main.collapsed { grid-template-columns: minmax(0, 1fr); }
 .map-pane { position: relative; min-width: 0; min-height: 0; background: #b3d4dc; }
 #map { display: block; border: 0; width: 100%; height: 100%; background: #d8eef1; }
-#notice:not(:empty) { position: absolute; bottom: 10px; left: 10px; background: var(--base); border-radius: 7px; padding: 5px 9px; font-size: 12px; }
+#notice:not(:empty) {
+  position: absolute; bottom: 10px; left: 10px; max-width: calc(100% - 20px);
+  transform: translateY(calc(-1 * var(--dock-height)));
+  transition: transform var(--dock-motion);
+  background: var(--base); border-radius: 7px; padding: 5px 9px; font-size: 12px;
+}
 #notice[data-error=true] { color: #ff9caa; }
 aside { min-width: 0; overflow: auto; background: var(--panel); border-left: 1px solid var(--line); overflow-wrap: anywhere; }
+.console-workspace #side { padding-bottom: var(--dock-height); scroll-padding-bottom: var(--dock-height); }
 .panel-heading { justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--line); padding: 8px 13px; font-size: 13px; }
 #close-side { line-height: 1; font-size: 18px; padding: 4px 7px; }
 #blank, #selected { padding: 14px; }
@@ -63,8 +69,22 @@ h3 { margin: 15px 0 6px; font-size: 12px; }
 #log-note { font-size: 11px; }
 pre { font: 12px/1.5 var(--mono); overflow: auto; }
 #lines { margin-top: 8px; padding: 9px; white-space: pre-wrap; overflow-wrap: anywhere; background: #0c171e; max-height: 46dvh; border-radius: 6px; }
-.bottom-dock { flex: none; border-top: 1px solid var(--line); background: var(--base); }
-.dock-bar { gap: 5px; padding: 2px 9px; min-height: 33px; }
+/* Only the toolbar takes layout space. The tray overlays the map so opening
+   it never resizes the iframe or its WebGL drawing buffer. */
+.console-workspace {
+  --dock-bar-height: 36px;
+  --dock-height: 0px;
+  --dock-motion: 220ms cubic-bezier(.2,.75,.25,1);
+  padding-bottom: calc(var(--dock-bar-height) + 1px);
+}
+/* Keep the embedded list's bottom scroll clearance aligned with these heights. */
+.console-workspace:has(> #terminal-dock[data-mode="compact"]) { --dock-height: min(clamp(126px, 24dvh, 300px), 54dvh); }
+.console-workspace:has(> #terminal-dock[data-mode="expanded"]) { --dock-height: min(56dvh, 700px); }
+.bottom-dock {
+  position: fixed; inset: auto 0 0; z-index: 2;
+  border-top: 1px solid var(--line); background: var(--base);
+}
+.dock-bar { gap: 5px; padding: 2px 9px; height: var(--dock-bar-height); }
 .dock-tab { gap: 6px; min-height: 28px; border-color: transparent; border-radius: 5px; background: transparent; font-size: 12px; padding: 3px 7px; }
 .dock-tab[aria-expanded=true] { border-color: var(--line); background: var(--raised); }
 .dock-tab b { font: 700 14px var(--mono); }
@@ -82,7 +102,7 @@ dialog .actions { justify-content: flex-end; margin-bottom: 0; }
   .scope-picker select { max-width: 30vw; }
   main { grid-template-columns: minmax(0,1fr); }
   aside { position: absolute; z-index: 2; inset: 8px 8px 8px auto; width: min(310px, calc(100% - 20px)); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 26px #0710188c; }
-  .dock-bar { min-height: 38px; }
+  .console-workspace { --dock-bar-height: 42px; }
   .dock-tab { min-height: 34px; }
   #query { font-size: 16px; }
 }
@@ -129,7 +149,7 @@ dialog .actions { justify-content: flex-end; margin-bottom: 0; }
 .dock-bar:has(#toggle[aria-expanded=true]) { background: #14242c; }
 .dock-tab#toggle { gap: 7px; font-weight: 600; }
 .dock-tab#toggle[aria-expanded=true] { background: #1d313a; border-color: #3a535d; color: #e8f3f4; }
-.terminal-chevron { flex: none; color: var(--mint); }
+.terminal-chevron { flex: none; color: var(--mint); transition: transform 200ms ease; }
 #toggle[aria-expanded=true] .terminal-chevron { transform: rotate(180deg); }
 .terminal-scope {
   color: #b7d2d7; padding: 1px 6px; background: #1d313a; border: 1px solid #354e58; border-radius: 5px;
@@ -140,13 +160,19 @@ dialog .actions { justify-content: flex-end; margin-bottom: 0; }
 .terminal-tools button:hover, .terminal-tools button:focus-visible { background: #203744; border-color: #365461; }
 .terminal-tools button[aria-pressed=true] { border-color: #568a83; color: #bdf2e9; }
 .terminal-tools #close-terminal:hover { color: #ffb9c7; }
+#terminal-tray {
+  height: var(--dock-height); overflow: hidden; overflow: clip;
+  transition: height var(--dock-motion);
+}
+@media (prefers-reduced-motion: reduce) {
+  #terminal-tray, .terminal-chevron, #notice:not(:empty) { transition: none; }
+}
 #dock {
-  height: clamp(126px, 24dvh, 300px); overflow: auto; overscroll-behavior: contain;
+  height: 100%; overflow: auto; overscroll-behavior: contain;
   background: #0e171d; color: #dce9eb; border-top: 1px solid #2a3d45; padding: 9px 13px;
   font: 13px/1.5 var(--mono);
   font-variant-ligatures: none; cursor: text; scrollbar-color: #55717b transparent;
 }
-#dock.terminal-expanded { height: min(56dvh, 700px); }
 #output:empty { display: none; }
 #output pre, #output table { font: inherit; color: inherit; }
 #output pre, .terminal-command-line { white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -494,11 +494,7 @@ function installLogControls(granted) {
     root.append(control);
     return control;
   };
-  const dock = button("dock", "log-dock-slot", "toggle-side", "Logs", () => {
-    const open = el("side").hidden;
-    if (open && smallViewport() && !el("dock").hidden) setConsole(false);
-    setInspector(open);
-  });
+  const dock = button("dock", "log-dock-slot", "toggle-side", "Logs", () => setInspector(el("side").hidden));
   if (dock) {
     dock.className = "dock-tab";
     dock.setAttribute("aria-controls", "side");
@@ -518,6 +514,7 @@ function installLogControls(granted) {
 }
 function setInspector(open) {
   open = open && viewer;
+  if (open && smallViewport()) setDock("closed", false);
   if (!open) clearLog();
   el("side").hidden = !open;
   document.querySelector("main").classList.toggle("collapsed", !open);
@@ -526,7 +523,8 @@ function setInspector(open) {
 }
 el("close-side").onclick = () => { setInspector(false); (el("toggle-side") || el("toggle")).focus(); };
 el("side").onkeydown = event => { if (event.key === "Escape") el("close-side").click(); };
-const smallViewport = () => window.matchMedia("(max-width:720px)").matches;
+const mobileViewport = window.matchMedia("(max-width:720px)");
+const smallViewport = () => mobileViewport.matches;
 
 function showLogs(logs) {
   logs = logs && Boolean(logAccess);
@@ -569,10 +567,7 @@ function choose(pod, manual = true) {
   }
   if (!containers(pod).length) el("containers").textContent = tr("No container details available.");
   if (el("show-logs")) el("show-logs").disabled = !containers(pod).length;
-  if (manual) {
-    if (smallViewport() && !el("dock").hidden) setConsole(false);
-    setInspector(true);
-  }
+  if (manual) setInspector(true);
 }
 
 function renderNamespaceOptions() {
@@ -592,7 +587,7 @@ function syncMapNamespace(podsOnly = false) {
 }
 window.addEventListener("message", event => {
   if (event.origin !== location.origin || event.source !== el("map").contentWindow) return;
-  if (event.data?.type === "clusterium:map-ready") { syncMapNamespace(); syncMapPreferences(); }
+  if (event.data?.type === "clusterium:map-ready") { syncMapNamespace(); syncMapPreferences(); syncMapDock(); }
   if (event.data?.type === "clusterium:map-settings-result") { receiveMapSetting(event.data); return; }
   if (event.data?.type === "clusterium:map-namespaces" && Array.isArray(event.data.namespaces)) {
     const names = event.data.namespaces.slice(0, 512).filter(ns => typeof ns === "string" && namespaceName.test(ns));
@@ -754,7 +749,9 @@ function parseNamespaceFlags(input) {
 }
 const logCommand = /^logs +([a-z0-9][a-z0-9.-]{0,252})(?: +-c +([a-z0-9][a-z0-9-]{0,62}))?(?: +(--previous|-p))?$/;
 const commandHistory = [];
-let historyIndex = 0, historyDraft = "", expanded = false, activeCommand;
+let historyIndex = 0, historyDraft = "", activeCommand;
+let dockMode = "closed", lastDockMode = "compact";
+const dockOpen = () => dockMode !== "closed";
 function terminalIdentity() { return admin ? "admin" : viewer ? "viewer" : "guest"; }
 function drawPrompt(target) {
   const user = node("span", terminalIdentity() + "@clusterium");
@@ -777,6 +774,7 @@ function syncPrompt() {
 function syncComposer() {
   syncCompletion();
   el("query-form").setAttribute("aria-busy", String(Boolean(activeCommand)));
+  const expanded = dockMode === "expanded";
   el("terminal-expand").setAttribute("aria-pressed", String(expanded));
   el("terminal-expand").lastElementChild.textContent = tr(expanded ? "Restore" : "Expand");
 }
@@ -838,37 +836,61 @@ function clearTerminal() {
   historyDraft = "";
   syncComposer();
 }
-function setConsole(open) {
-  el("dock").hidden = !open;
-  el("terminal-scope").hidden = !open;
-  el("terminal-tools").hidden = !open;
-  el("toggle").setAttribute("aria-expanded", String(open));
-  if (!open) closeAdminAuth(false);
+function syncMapDock() {
+  el("map").contentWindow?.postMessage({type: "clusterium:terminal-dock", mode: dockMode}, location.origin);
+}
+// One target state drives both the accessible controls and the CSS transition.
+function setDock(mode, focusToggle = true) {
+  if (mode === dockMode) return;
+  const wasOpen = dockOpen();
+  dockMode = mode;
+  const open = dockOpen();
+  const dock = el("dock");
+  const tools = el("terminal-tools");
+  const toggle = el("toggle");
+
   if (open) {
-    syncPrompt();
-    syncComposer();
-    el("query").focus();
-    scrollToPrompt();
+    lastDockMode = mode;
+    if (!wasOpen && smallViewport()) setInspector(false);
   } else {
-    el("toggle").focus();
+    if (focusToggle || dock.contains(document.activeElement) || tools.contains(document.activeElement)) {
+      toggle.focus({preventScroll: true});
+    }
+    closeAdminAuth(false);
+  }
+
+  el("terminal-dock").dataset.mode = mode;
+  syncMapDock();
+  dock.inert = !open;
+  dock.setAttribute("aria-hidden", String(!open));
+  el("terminal-scope").hidden = !open;
+  tools.hidden = !open;
+  toggle.setAttribute("aria-expanded", String(open));
+  syncComposer();
+  if (open && !wasOpen) {
+    syncPrompt();
+    el("query").focus({preventScroll: true});
+    scrollToPrompt();
   }
 }
-el("toggle").onclick = () => {
-  const open = el("dock").hidden;
-  if (open && smallViewport()) setInspector(false);
-  setConsole(open);
-};
-el("close-terminal").onclick = () => setConsole(false);
+el("toggle").onclick = () => setDock(dockOpen() ? "closed" : lastDockMode);
+el("close-terminal").onclick = () => setDock("closed");
 el("terminal-clear").onclick = () => {
   el("output").replaceChildren();
-  el("query").focus();
+  el("query").focus({preventScroll: true});
 };
-el("terminal-expand").onclick = () => {
-  expanded = !expanded;
-  el("dock").classList.toggle("terminal-expanded", expanded);
-  scrollToPrompt();
-  syncComposer();
-};
+el("terminal-expand").onclick = () => setDock(dockMode === "expanded" ? "compact" : "expanded");
+el("terminal-tray").addEventListener("transitionend", event => {
+  if (event.target === el("terminal-tray") && event.propertyName === "height" && dockOpen() &&
+      (document.activeElement === el("query") || document.activeElement === el("admin-key"))) {
+    scrollToPrompt();
+  }
+});
+mobileViewport.addEventListener("change", () => {
+  if (!smallViewport() || !dockOpen() || el("side").hidden) return;
+  if (el("side").contains(document.activeElement)) setDock("closed", false);
+  else setInspector(false);
+});
 const cmdInput = el("query");
 function rememberCommand(command) {
   if (commandHistory.at(-1) !== command) {
@@ -967,7 +989,7 @@ el("dock").onkeydown = event => {
     scrollToPrompt();
     return;
   }
-  if (event.key === "Escape") { setConsole(false); return; }
+  if (event.key === "Escape") { event.preventDefault(); setDock("closed"); return; }
   if (event.target !== cmdInput) return;
   if (event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) {
     if (terminalControlKey(event.key.toLowerCase())) event.preventDefault();
@@ -1190,7 +1212,7 @@ function closeAdminAuth(focus = true) {
   el("admin-key").readOnly = false;
   el("admin-auth").hidden = true;
   el("query-form").hidden = false;
-  if (focus && wasOpen && !el("dock").hidden) cmdInput.focus();
+  if (focus && wasOpen && dockOpen()) cmdInput.focus();
 }
 el("admin-auth").onkeydown = event => {
   if (event.isComposing) return;
@@ -1231,7 +1253,7 @@ el("admin-auth").onsubmit = async event => {
     if (keyExchange === attempt) {
       keyExchange = undefined;
       field.readOnly = false;
-      if (!el("dock").hidden && !el("admin-auth").hidden) field.focus();
+      if (dockOpen() && !el("admin-auth").hidden) field.focus();
     }
   }
 };
@@ -1362,7 +1384,7 @@ function confirmAdminChange(target, preview, signal) {
       clearTimeout(timer);
       signal.removeEventListener("abort", cancel);
       dialog.close();
-      if (!el("dock").hidden) cmdInput.focus();
+      if (dockOpen()) cmdInput.focus();
       resolve(accepted);
     }};
     const timer = setTimeout(cancel, expiry);
@@ -1416,7 +1438,7 @@ el("query-form").onsubmit = async event => {
     if (activeCommand === command) {
       activeCommand = undefined;
       syncComposer();
-      if (!el("dock").hidden && document.activeElement === document.body) cmdInput.focus();
+      if (dockOpen() && document.activeElement === document.body) cmdInput.focus();
     }
   }
 };

@@ -292,6 +292,7 @@ export default function HomePage() {
   const publicSnapshot = useRef(snapshot);
   publicSnapshot.current = snapshot;
   const [embedded, setEmbedded] = useState(false);
+  const shellRef = useRef<HTMLDivElement>(null);
   const [language, setLanguage] = useState<MapLanguage>("en");
   const [showTraffic, setShowTraffic] = useState(true);
   const t = (label: string) => mapText(language, label);
@@ -407,6 +408,13 @@ export default function HomePage() {
         const current = mapSettingsRef.current;
         const config = action === "defaults" ? defaultDisplayConfig() : current.config;
         respond({ style: current.style, text: displayConfigDraft(config, current.inventory, current.style), saved });
+        return;
+      }
+      if (event.data?.type === "clusterium:terminal-dock") {
+        const mode = event.data.mode;
+        if (shellRef.current && (mode === "closed" || mode === "compact" || mode === "expanded")) {
+          shellRef.current.dataset.terminalDock = mode;
+        }
         return;
       }
       if (event.data?.type === "clusterium:display") {
@@ -566,7 +574,7 @@ export default function HomePage() {
   const agentEmptyMessage = !snapshot ? "Waiting for agent reports." : agents.length === 0 ? "No agent reports yet." : "No agents match the current filters.";
 
   return (
-    <div className={embedded ? "shell ops-embedded" : "shell"}>
+    <div ref={shellRef} className={embedded ? "shell ops-embedded" : "shell"}>
       <header className="topbar">
         <div className="brand">
           <img className="logo" src={`${publicPath}/clusterium-icon.png`} alt="Clusterium" width={28} height={28} />
