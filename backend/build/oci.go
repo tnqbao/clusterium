@@ -86,7 +86,8 @@ type ociManifest struct {
 }
 
 type ociImageConfigBody struct {
-	Entrypoint []string `json:"Entrypoint,omitempty"`
+	Entrypoint []string          `json:"Entrypoint,omitempty"`
+	Labels     map[string]string `json:"Labels,omitempty"`
 }
 
 type ociRootFS struct {
@@ -194,6 +195,10 @@ func BuildOCIImage(ctx context.Context, cfg ImageConfig) (*ImageResult, error) {
 		OS:           targetOS,
 		Config: ociImageConfigBody{
 			Entrypoint: []string{entrypoint},
+			Labels: map[string]string{
+				"org.opencontainers.image.source":  "https://github.com/tnqbao/clusterium",
+				"org.opencontainers.image.version": tag,
+			},
 		},
 		RootFS: ociRootFS{
 			Type:    "layers",

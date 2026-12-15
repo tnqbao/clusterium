@@ -33,6 +33,8 @@ jobs:
 
       - name: Set up Helm
         uses: azure/setup-helm@v4
+        with:
+          version: v3.22.1
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -53,8 +55,12 @@ jobs:
       - name: Run unit tests with race detector
         run: make race
 
-      - name: Build OCI runtime image layouts
-        run: make images
+      - name: Build and validate release artifacts without publishing
+        run: |
+          tag=$(awk '/^version:/ {print "v" $2}' deploy/helm/clusterium/Chart.yaml)
+          make images ARCH=amd64 IMAGE_TAG="$tag"
+          /usr/bin/python3 -c 'import yaml' || (sudo apt-get update && sudo apt-get install -y python3-yaml)
+          PYTHON=/usr/bin/python3 bash deploy/release/package.sh "$tag"
 
       - name: Verify embedded webui Go packages
         run: |

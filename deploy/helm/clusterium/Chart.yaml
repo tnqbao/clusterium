@@ -2,8 +2,8 @@ apiVersion: v2
 name: clusterium
 description: Helm chart for Clusterium (clusterium-core and clusterium-agent)
 type: application
-version: 0.1.0
-appVersion: "0.1.0"
+version: 1.0.0
+appVersion: "1.0.0"
 keywords:
   - kubernetes
   - ebpf

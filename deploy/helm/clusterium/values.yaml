@@ -6,8 +6,8 @@ imagePullSecrets: []
 core:
   replicaCount: 1
   image:
-    repository: clusterium-core
-    tag: dev
+    repository: ghcr.io/tnqbao/clusterium-core
+    tag: v1.0.0
     pullPolicy: IfNotPresent
   serviceAccount:
     create: true
@@ -37,15 +37,17 @@ core:
     limits:
       cpu: 500m
       memory: 512Mi
-  nodeSelector: {}
+  nodeSelector:
+    kubernetes.io/os: linux
+    kubernetes.io/arch: amd64
   tolerations: []
   affinity: {}
 
 agent:
   enabled: true
   image:
-    repository: clusterium-agent
-    tag: dev
+    repository: ghcr.io/tnqbao/clusterium-agent
+    tag: v1.0.0
     pullPolicy: IfNotPresent
   serviceAccount:
     create: true
@@ -69,6 +71,7 @@ agent:
       memory: 256Mi
   nodeSelector:
     kubernetes.io/os: linux
+    kubernetes.io/arch: amd64
   tolerations: []
   affinity: {}
 
