@@ -1,5 +1,7 @@
 'use client';
 
+import { publicPath } from "./public-path";
+
 import { AVENUE_HALF_WIDTH, STREET_HALF_WIDTH, streetSurfaces } from './city-streets';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -9,7 +11,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Entity, FlowActivity } from './live';
 import { ObservedTrips } from './ObservedTrips';
-import { animateModel, WarehouseMotionBudget, MAX_WAREHOUSE_MOTION_SCENE_MODELS, CONSTRUCTION_DURATION_MS, constructionHeight, MAX_CONCURRENT_CONSTRUCTIONS, movingPart, type Motion } from './city-motion';
+import { CONSTRUCTION_DURATION_MS, constructionHeight, MAX_CONCURRENT_CONSTRUCTIONS, movingPart } from './city-motion';
 import {
   ALLOWLISTED_ASSET_IDS,
   computeResourceMap,
@@ -222,7 +224,7 @@ interface MountedBuilding {
   z: number;
   placement: BuildingPlacement;
   instance?: THREE.Group;
-  animate?: Motion;
+  paintKey?: string;
   beacon?: THREE.Mesh;
   componentModels?: Map<string, THREE.Group>;
   modelLift?: number;
@@ -247,6 +249,7 @@ interface SceneEngine {
   trips: ObservedTrips;
   sharedGeos: Set<THREE.BufferGeometry>;
   sharedMats: Set<THREE.Material>;
+  assetPaint: Map<string, THREE.MeshStandardMaterial>;
   unitBox: THREE.BoxGeometry;
   ringGeo: THREE.RingGeometry;
   treeFallbackTrunkMat: THREE.MeshStandardMaterial;
@@ -580,7 +583,7 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
       if (cached) return cached;
       const pending = { state: 'pending' } as const;
       templateCache.set(assetId, pending);
-      void loader.loadAsync(`/models/${assetId}.glb`).then((gltf) => {
+      void loader.loadAsync(`${publicPath}/models/${assetId}.glb`).then((gltf) => {
         if (engine.disposed) {
           disposeObjectTree(gltf.scene);
           return;
@@ -624,6 +627,7 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
       trips: new ObservedTrips(trafficGroup, getTemplate),
       sharedGeos,
       sharedMats,
+      assetPaint: new Map(),
       unitBox,
       ringGeo,
       treeFallbackTrunkMat: makeStdMat(0x7d654e),
@@ -784,31 +788,6 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
 
     let lastSelected: string | null = null;
     let pulseUntil = 0;
-    let motionTime = 0;
-    let lastDrawAt = -Infinity;
-    let previousMotionFrame: number | null = null;
-    const warehouseBudget = new WarehouseMotionBudget<MountedBuilding>();
-    let lastMotionFilter: string | undefined;
-    let lastMotionBuildingCount = 0;
-    let warehouseSlowFrames = 0;
-    let warehouseOnlyFrame = false;
-    const viewFrustum = new THREE.Frustum();
-    const viewProjection = new THREE.Matrix4();
-    const warehouseSphere = new THREE.Sphere();
-    const parkWarehouse = (building: MountedBuilding) => building.animate?.(0);
-    const isAnimating = (building: MountedBuilding) =>
-      !!building.animate && !building.placement.entity.terminating && !podAlert(building.placement.entity);
-    const admitWarehouse = (building: MountedBuilding, elapsed: number) => {
-      if (warehouseBudget.full || !isAnimating(building)) return false;
-      warehouseSphere.center.copy(building.root.position);
-      warehouseSphere.center.y += building.height * .5;
-      warehouseSphere.radius = 5.6 * (building.instance?.scale.x ?? 1);
-      if (!viewFrustum.intersectsSphere(warehouseSphere)) return false;
-      const time = warehouseBudget.admit(building, elapsed);
-      if (time === undefined) return false;
-      building.animate?.(time);
-      return true;
-    };
     const tick = (now: number) => {
       rafId = 0;
       if (engine.disposed) return;
@@ -838,45 +817,6 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
         }
       }
 
-      if (lastMotionFilter !== engine.lastFilterKey || lastMotionBuildingCount !== engine.buildings.size) {
-        lastMotionFilter = engine.lastFilterKey;
-        lastMotionBuildingCount = engine.buildings.size;
-        warehouseSlowFrames = 0;
-      } else if (warehouseOnlyFrame && previousMotionFrame !== null && warehouseSlowFrames < 4) {
-        // Don't let illustrative motion keep a slower renderer saturated.
-        warehouseSlowFrames = Math.max(0, warehouseSlowFrames + (now - previousMotionFrame > 75 ? 2 : -.25));
-      }
-      const animateWarehouse = engine.buildings.size <= MAX_WAREHOUSE_MOTION_SCENE_MODELS && warehouseSlowFrames < 4;
-      let hasMotion = false;
-      let activeWarehouses = 0;
-      if (!reducedMotionRef.current && !document.hidden) {
-        const elapsed = motionTime + (previousMotionFrame === null ? 0 : Math.min(0.05, (now - previousMotionFrame) / 1000));
-        if (animateWarehouse) {
-          camera.updateMatrixWorld();
-          viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-          viewFrustum.setFromProjectionMatrix(viewProjection);
-        }
-        warehouseBudget.beginFrame();
-        const selectedBuilding = selectedRef.current ? engine.buildings.get(selectedRef.current) : undefined;
-        if (animateWarehouse && selectedBuilding?.assetId === "database") hasMotion = admitWarehouse(selectedBuilding, elapsed);
-        for (const building of engine.buildings.values()) {
-          if (building.assetId === "database") {
-            if (animateWarehouse && building !== selectedBuilding && admitWarehouse(building, elapsed)) hasMotion = true;
-          } else if (isAnimating(building)) {
-            building.animate?.(elapsed);
-            hasMotion = true;
-          }
-        }
-        activeWarehouses = warehouseBudget.finishFrame(parkWarehouse);
-        const warehouseCount = String(activeWarehouses);
-        if (renderer.domElement.dataset.warehouseAnimations !== warehouseCount) {
-          renderer.domElement.dataset.warehouseAnimations = warehouseCount;
-        }
-        if (hasMotion) motionTime = elapsed;
-      } else if (renderer.domElement.dataset.warehouseAnimations !== "0") {
-        renderer.domElement.dataset.warehouseAnimations = "0";
-      }
-      previousMotionFrame = hasMotion ? now : null;
       const canShowTraffic = showTrafficRef.current && telemetryLiveRef.current && !document.hidden && !reducedMotionRef.current;
       const trafficMoving = canShowTraffic ? engine.trips.tick(now) : (engine.trips.clear(), false);
       const activeTraffic = String(engine.trips.activeCount);
@@ -898,20 +838,11 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
         engine.ringSelectedMat.opacity = 0.92;
       }
 
-      // Idle warehouse motion is illustrative; it never needs a 60 Hz scene
-      // draw. Camera input, state changes, observed traffic and construction
-      // retain their original cadence.
-      const idleWarehouseFrame = activeWarehouses > 0 &&
-        !engine.needsRender && !dampingMoved && !pulsing && !trafficMoving && !constructing;
-      warehouseOnlyFrame = idleWarehouseFrame;
-      if (!idleWarehouseFrame || now - lastDrawAt >= 32) {
-        renderer.render(scene, camera);
-        projectOverlayLabels();
-        lastDrawAt = now;
-        engine.needsRender = false;
-      }
+      renderer.render(scene, camera);
+      projectOverlayLabels();
+      engine.needsRender = false;
 
-      if ((dampingMoved || pulsing || hasMotion || trafficMoving || constructing) && !rafId && !engine.disposed) {
+      if ((dampingMoved || pulsing || trafficMoving || constructing) && !rafId && !engine.disposed) {
         rafId = window.requestAnimationFrame(tick);
       }
     };
@@ -1286,7 +1217,32 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
         if (!mounted.instance) {
           mounted.instance = template.root.clone(true);
           mounted.root.add(mounted.instance);
-          mounted.animate = animateModel(mounted.instance);
+        }
+        const paint = b.entity.asset;
+        const paintKey = (paint?.accent ?? '') + ':' + (paint?.trim ?? '');
+        if (paintKey !== mounted.paintKey) {
+          mounted.paintKey = paintKey;
+          mounted.instance.children.forEach((child, i) => {
+            const source = template.root.children[i];
+            if (!(child instanceof THREE.Mesh) || !(source instanceof THREE.Mesh)) return;
+            child.material = source.material;
+            if (!(source.material instanceof THREE.MeshStandardMaterial)) return;
+            const label = source.material.name.replace(/\.\d+$/, '');
+            const slot = label.split(/\s+/).at(-1);
+            const color = slot === 'trim' ? paint?.trim
+              : slot === 'accent' || slot === 'tint' || slot === 'amber' || label === 'KV2 route blue' ? paint?.accent
+                : undefined;
+            if (!color || !/^#[0-9a-f]{6}$/i.test(color)) return;
+            const key = source.material.uuid + ':' + color.toLowerCase();
+            let material = engine.assetPaint.get(key);
+            if (!material && engine.assetPaint.size < 128) {
+              material = source.material.clone();
+              material.color.set(color);
+              engine.assetPaint.set(key, material);
+              engine.sharedMats.add(material);
+            }
+            if (material) child.material = material;
+          });
         }
         const size = template.bounds.getSize(new THREE.Vector3());
         const center = template.bounds.getCenter(new THREE.Vector3());

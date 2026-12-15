@@ -1,0 +1,97 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: clusterium-asset-preview
+  namespace: clusterium
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels:
+      app: clusterium-asset-preview
+  template:
+    metadata:
+      labels:
+        app: clusterium-asset-preview
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        workload-tier: stateless
+      tolerations:
+        - key: karpenter-worker
+          operator: Equal
+          value: "true"
+          effect: NoSchedule
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: preview
+          image: localhost/clusterium-core:preview-assets.1
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 3
+          resources:
+            requests:
+              cpu: 20m
+              memory: 24Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: clusterium-asset-preview
+  namespace: clusterium
+spec:
+  selector:
+    app: clusterium-asset-preview
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: clusterium-asset-preview
+  namespace: clusterium
+spec:
+  stripPrefix:
+    prefixes: ["/test"]
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: clusterium-asset-preview
+  namespace: clusterium
+  annotations:
+    traefik.ingress.kubernetes.io/router.middlewares: clusterium-clusterium-asset-preview@kubernetescrd
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: clusterium.example.com
+      http:
+        paths:
+          - path: /test
+            pathType: Prefix
+            backend:
+              service:
+                name: clusterium-asset-preview
+                port:
+                  name: http

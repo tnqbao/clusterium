@@ -1,3 +1,4 @@
+import { publicPath } from "./public-path";
 export interface Container {
   name: string;
   image: string;
@@ -28,6 +29,13 @@ export interface Asset {
   evidence: string;
   classification_source: string;
   confidence: number;
+  component_category?: string;
+  component_type?: string;
+  product?: string;
+  variant?: string;
+  capabilities?: string;
+  accent?: string;
+  trim?: string;
 }
 
 export interface Entity {
@@ -281,7 +289,11 @@ function isPort(value: unknown): boolean {
 
 function isAsset(value: unknown): boolean {
   return isRecord(value) && isString(value.asset_id) && isString(value.category) && isString(value.matched_rule)
-    && isString(value.evidence) && isString(value.classification_source) && isFiniteNumber(value.confidence);
+    && isString(value.evidence) && isString(value.classification_source) && isFiniteNumber(value.confidence)
+    && optional(value.component_category, isString) && optional(value.component_type, isString)
+    && optional(value.product, isString) && optional(value.variant, isString) && optional(value.capabilities, isString)
+    && optional(value.accent, (c) => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c))
+    && optional(value.trim, (c) => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c));
 }
 
 function isEntity(value: unknown): value is Entity {
@@ -766,7 +778,7 @@ export function buildStreamUrl(
 
   const parsed = new URL(origin);
   const wsProtocol = parsed.protocol === "https:" ? "wss:" : "ws:";
-  const url = new URL(`${wsProtocol}//${parsed.host}/api/v1/stream`);
+  const url = new URL(`${wsProtocol}//${parsed.host}${publicPath}/api/v1/stream`);
 
   if (cursor) {
     if (!isEpoch(cursor.epoch) || !isSafeCursor(cursor.sequence)) throw new Error("Invalid stream cursor");
@@ -783,11 +795,11 @@ export function buildTopologyUrl(baseUrl?: string): string {
     (typeof window !== "undefined" && window.location ? window.location.origin : "");
 
   if (!origin) {
-    return "/api/v1/topology";
+    return `${publicPath}/api/v1/topology`;
   }
 
   const parsed = new URL(origin);
-  return `${parsed.origin}/api/v1/topology`;
+  return `${parsed.origin}${publicPath}/api/v1/topology`;
 }
 
 /**

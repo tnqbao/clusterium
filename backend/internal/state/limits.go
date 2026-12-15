@@ -111,7 +111,7 @@ func entityBytes(e model.Entity) int {
 		n += 48 + len(v.Protocol)
 	}
 	if a := e.Asset; a != nil {
-		n += 160 + len(a.AssetID) + len(a.Category) + len(a.MatchedRule) + len(a.Evidence) + len(a.ClassificationSource)
+		n += 160 + len(a.AssetID) + len(a.Category) + len(a.MatchedRule) + len(a.Evidence) + len(a.ClassificationSource) + len(a.ComponentCategory) + len(a.ComponentType) + len(a.Product) + len(a.Variant) + len(a.Capabilities) + len(a.Accent) + len(a.Trim)
 	}
 	return n
 }

@@ -12,7 +12,11 @@
     "pivot": "bottom-center",
     "exported_nodes": 112,
     "bytes": 175352,
-    "exported_triangles": 1332
+    "exported_triangles": 1332,
+    "component_category": "compute",
+    "component_type": "application",
+    "variant": "office-building",
+    "default_for_type": true
   },
   {
     "id": "database",
@@ -27,22 +31,63 @@
     "pivot": "bottom-center",
     "exported_nodes": 11,
     "bytes": 217364,
-    "exported_triangles": 3698
+    "exported_triangles": 3698,
+    "component_category": "data",
+    "component_type": "database",
+    "variant": "postgresql-warehouse",
+    "default_for_type": false,
+    "products": [
+      {
+        "id": "postgresql",
+        "images": [
+          "postgres",
+          "postgresql"
+        ],
+        "capabilities": [
+          "relational-storage"
+        ]
+      }
+    ]
   },
   {
     "id": "message-broker",
     "file": "message-broker.glb",
     "sheet": "01 Buildings",
     "bounds_m": [
-      10.0,
+      10,
       6.2,
       2.6
     ],
-    "base_triangles": 1296,
+    "base_triangles": 884,
     "pivot": "bottom-center",
-    "exported_nodes": 109,
-    "bytes": 194100,
-    "exported_triangles": 1296
+    "exported_nodes": 1,
+    "bytes": 51276,
+    "exported_triangles": 884,
+    "component_category": "messaging",
+    "component_type": "message_broker",
+    "variant": "message-broker",
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "rabbitmq",
+        "images": [
+          "rabbitmq"
+        ],
+        "capabilities": [
+          "queue-delivery"
+        ],
+        "accent": "#D78039"
+      },
+      {
+        "id": "nats",
+        "images": [
+          "nats"
+        ],
+        "capabilities": [
+          "pub-sub"
+        ]
+      }
+    ]
   },
   {
     "id": "kafka",
@@ -53,11 +98,38 @@
       6,
       4.748
     ],
-    "base_triangles": 1548,
+    "base_triangles": 1372,
     "pivot": "bottom-center",
-    "exported_nodes": 14,
-    "bytes": 92012,
-    "exported_triangles": 1548
+    "exported_nodes": 1,
+    "bytes": 73108,
+    "exported_triangles": 1372,
+    "component_category": "messaging",
+    "component_type": "event_streaming",
+    "variant": "railway-terminal",
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "kafka",
+        "images": [
+          "kafka",
+          "cp-kafka",
+          "kafka-native"
+        ],
+        "capabilities": [
+          "partitioned-log"
+        ]
+      },
+      {
+        "id": "redpanda",
+        "images": [
+          "redpanda"
+        ],
+        "capabilities": [
+          "partitioned-log"
+        ],
+        "accent": "#A46455"
+      }
+    ]
   },
   {
     "id": "control-plane",
@@ -102,7 +174,11 @@
     "pivot": "bottom-center",
     "exported_nodes": 13,
     "bytes": 109432,
-    "exported_triangles": 1916
+    "exported_triangles": 1916,
+    "component_category": "data",
+    "component_type": "cache",
+    "variant": "redis-depot",
+    "default_for_type": false
   },
   {
     "id": "vehicle-box",
@@ -380,7 +456,11 @@
     "pivot": "bottom-center",
     "exported_nodes": 9,
     "exported_triangles": 948,
-    "bytes": 57912
+    "bytes": 57912,
+    "component_category": "storage",
+    "component_type": "object_storage",
+    "variant": "container-yard",
+    "default_for_type": true
   },
   {
     "id": "search-engine",
@@ -730,9 +810,36 @@
       3.15
     ],
     "pivot": "bottom-center",
-    "exported_nodes": 10,
-    "exported_triangles": 216,
-    "bytes": 19052
+    "exported_nodes": 1,
+    "exported_triangles": 744,
+    "bytes": 42084,
+    "component_category": "networking",
+    "component_type": "load_balancer",
+    "variant": "external-lb-terminal",
+    "base_triangles": 744,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "metallb",
+        "images": [
+          "metallb",
+          "metallb/controller",
+          "metallb/speaker"
+        ],
+        "capabilities": [
+          "traffic-distribution"
+        ]
+      },
+      {
+        "id": "kube-vip",
+        "images": [
+          "kube-vip"
+        ],
+        "capabilities": [
+          "traffic-distribution"
+        ]
+      }
+    ]
   },
   {
     "id": "control-plane-dome",
@@ -764,7 +871,11 @@
     "pivot": "bottom-center",
     "exported_nodes": 9,
     "exported_triangles": 1164,
-    "bytes": 70168
+    "bytes": 70168,
+    "component_category": "compute",
+    "component_type": "application",
+    "variant": "office-small",
+    "default_for_type": false
   },
   {
     "id": "application-urban-tower",
@@ -844,7 +955,11 @@
     "pivot": "bottom-center",
     "exported_nodes": 10,
     "exported_triangles": 612,
-    "bytes": 40536
+    "bytes": 40536,
+    "component_category": "networking",
+    "component_type": "api_gateway",
+    "variant": "request-dispatch-center",
+    "default_for_type": false
   },
   {
     "id": "kube-proxy-utility",
@@ -892,7 +1007,23 @@
     "pivot": "bottom-center",
     "exported_nodes": 1,
     "exported_triangles": 2116,
-    "bytes": 114780
+    "bytes": 114780,
+    "component_category": "networking",
+    "component_type": "dns",
+    "variant": "directory-center",
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "coredns",
+        "images": [
+          "coredns",
+          "kube-dns"
+        ],
+        "capabilities": [
+          "name-resolution"
+        ]
+      }
+    ]
   },
   {
     "id": "object-storage-animated",
@@ -908,7 +1039,33 @@
     "pivot": "bottom-center",
     "exported_nodes": 15,
     "exported_triangles": 1104,
-    "bytes": 70172
+    "bytes": 70172,
+    "component_category": "storage",
+    "component_type": "object_storage",
+    "variant": "container-yard-detailed",
+    "default_for_type": false,
+    "products": [
+      {
+        "id": "minio",
+        "images": [
+          "minio"
+        ],
+        "capabilities": [
+          "s3-api"
+        ],
+        "accent": "#AC5057"
+      },
+      {
+        "id": "seaweedfs",
+        "images": [
+          "seaweedfs"
+        ],
+        "capabilities": [
+          "s3-api",
+          "file-storage"
+        ]
+      }
+    ]
   },
   {
     "id": "container-runtime-animated",
@@ -925,5 +1082,1334 @@
     "exported_nodes": 13,
     "exported_triangles": 468,
     "bytes": 34576
+  },
+  {
+    "id": "reverse-proxy-transit",
+    "file": "reverse-proxy-transit.glb",
+    "sheet": "Network architecture",
+    "pivot": "bottom-center",
+    "bounds_m": [
+      8.6,
+      6.6,
+      3.82
+    ],
+    "component_category": "networking",
+    "component_type": "reverse_proxy",
+    "variant": "transit-station",
+    "base_triangles": 1048,
+    "exported_nodes": 1,
+    "exported_triangles": 1048,
+    "bytes": 56952,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "envoy",
+        "images": [
+          "envoy"
+        ],
+        "capabilities": [
+          "http-forwarding"
+        ]
+      },
+      {
+        "id": "haproxy",
+        "images": [
+          "haproxy"
+        ],
+        "capabilities": [
+          "http-forwarding"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "web-showroom",
+    "file": "web-showroom.glb",
+    "sheet": "Functional catalog",
+    "component_category": "compute",
+    "component_type": "web_server",
+    "variant": "web-showroom",
+    "bounds_m": [
+      7.6,
+      5.8,
+      2.98
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 772,
+    "exported_nodes": 1,
+    "exported_triangles": 772,
+    "bytes": 42668,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "apache-httpd",
+        "images": [
+          "httpd"
+        ],
+        "capabilities": [
+          "http-serving"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "worker-workshop",
+    "file": "worker-workshop.glb",
+    "sheet": "Functional catalog",
+    "component_category": "compute",
+    "component_type": "worker",
+    "variant": "worker-workshop",
+    "bounds_m": [
+      8.2,
+      6,
+      4.36
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 672,
+    "exported_nodes": 1,
+    "exported_triangles": 672,
+    "bytes": 39032,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "celery",
+        "images": [
+          "celery"
+        ],
+        "capabilities": [
+          "task-execution"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "scheduler-dispatch",
+    "file": "scheduler-dispatch.glb",
+    "sheet": "Functional catalog",
+    "component_category": "compute",
+    "component_type": "scheduler",
+    "variant": "scheduler-dispatch",
+    "bounds_m": [
+      7.5,
+      5.6,
+      4.69
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 560,
+    "exported_nodes": 1,
+    "exported_triangles": 560,
+    "bytes": 33792,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "airflow",
+        "images": [
+          "airflow"
+        ],
+        "capabilities": [
+          "workflow-scheduling"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "workflow-factory",
+    "file": "workflow-factory.glb",
+    "sheet": "Functional catalog",
+    "component_category": "compute",
+    "component_type": "workflow_engine",
+    "variant": "workflow-factory",
+    "bounds_m": [
+      9.0,
+      6,
+      4.08
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 848,
+    "exported_nodes": 1,
+    "exported_triangles": 848,
+    "bytes": 47552,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "temporal",
+        "images": [
+          "temporalio/server"
+        ],
+        "capabilities": [
+          "workflow-orchestration"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "inference-lab",
+    "file": "inference-lab.glb",
+    "sheet": "Functional catalog",
+    "component_category": "compute",
+    "component_type": "ai_inference",
+    "variant": "inference-lab",
+    "bounds_m": [
+      7.9,
+      6.2,
+      4.06
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 1064,
+    "exported_nodes": 1,
+    "exported_triangles": 1064,
+    "bytes": 59256,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "ollama",
+        "images": [
+          "ollama"
+        ],
+        "capabilities": [
+          "model-serving"
+        ]
+      },
+      {
+        "id": "vllm",
+        "images": [
+          "vllm-openai"
+        ],
+        "capabilities": [
+          "model-serving"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "cache-express",
+    "file": "cache-express.glb",
+    "sheet": "Functional catalog",
+    "component_category": "data",
+    "component_type": "cache",
+    "variant": "cache-express",
+    "bounds_m": [
+      8.5,
+      5.75,
+      3.28
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 780,
+    "exported_nodes": 1,
+    "exported_triangles": 780,
+    "bytes": 44856,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "redis",
+        "images": [
+          "redis"
+        ],
+        "capabilities": [
+          "memory-storage"
+        ],
+        "accent": "#B9534C"
+      },
+      {
+        "id": "memcached",
+        "images": [
+          "memcached"
+        ],
+        "capabilities": [
+          "memory-storage"
+        ],
+        "accent": "#75878D"
+      },
+      {
+        "id": "valkey",
+        "images": [
+          "valkey"
+        ],
+        "capabilities": [
+          "memory-storage"
+        ],
+        "accent": "#B9534C"
+      }
+    ]
+  },
+  {
+    "id": "search-library",
+    "file": "search-library.glb",
+    "sheet": "Functional catalog",
+    "component_category": "data",
+    "component_type": "search_engine",
+    "variant": "search-library",
+    "bounds_m": [
+      9.2,
+      7.0,
+      3.805
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 1224,
+    "exported_nodes": 1,
+    "exported_triangles": 1224,
+    "bytes": 68868,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "elastic",
+        "images": [
+          "elasticsearch",
+          "opensearch",
+          "meilisearch"
+        ],
+        "capabilities": [
+          "indexing"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "database-generic",
+    "file": "database-generic.glb",
+    "sheet": "Functional catalog",
+    "component_category": "data",
+    "component_type": "database",
+    "variant": "database-generic",
+    "bounds_m": [
+      9.0,
+      5.48,
+      4.14
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 892,
+    "exported_nodes": 1,
+    "exported_triangles": 892,
+    "bytes": 51904,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "mysql",
+        "images": [
+          "mysql"
+        ],
+        "capabilities": [
+          "relational-storage"
+        ],
+        "accent": "#4C819F",
+        "trim": "#CD9754"
+      },
+      {
+        "id": "mongodb",
+        "images": [
+          "mongo",
+          "mongodb"
+        ],
+        "capabilities": [
+          "document-storage"
+        ],
+        "accent": "#57886D",
+        "trim": "#87A87F"
+      },
+      {
+        "id": "distributed-sql",
+        "images": [
+          "cockroach",
+          "clickhouse-server"
+        ],
+        "capabilities": [
+          "structured-storage"
+        ]
+      },
+      {
+        "id": "mariadb",
+        "images": [
+          "mariadb"
+        ],
+        "capabilities": [
+          "relational-storage"
+        ],
+        "accent": "#4C819F",
+        "trim": "#CD9754"
+      }
+    ]
+  },
+  {
+    "id": "block-storage-modules",
+    "file": "block-storage-modules.glb",
+    "sheet": "Functional catalog",
+    "component_category": "storage",
+    "component_type": "block_storage",
+    "variant": "block-storage-modules",
+    "bounds_m": [
+      7.6,
+      5.9,
+      3.49
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 920,
+    "exported_nodes": 1,
+    "exported_triangles": 920,
+    "bytes": 51564,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "longhorn",
+        "images": [
+          "longhorn-engine"
+        ],
+        "capabilities": [
+          "volume-management"
+        ]
+      },
+      {
+        "id": "ceph-rbd",
+        "images": [
+          "csi-rbdplugin"
+        ],
+        "capabilities": [
+          "volume-management"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "file-storage-archive",
+    "file": "file-storage-archive.glb",
+    "sheet": "Functional catalog",
+    "component_category": "storage",
+    "component_type": "file_storage",
+    "variant": "file-storage-archive",
+    "bounds_m": [
+      8.2,
+      5.95,
+      3.52
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 896,
+    "exported_nodes": 1,
+    "exported_triangles": 896,
+    "bytes": 52004,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "nfs",
+        "images": [
+          "nfs-server",
+          "nfs-subdir-external-provisioner"
+        ],
+        "capabilities": [
+          "shared-filesystem"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "backup-bunker",
+    "file": "backup-bunker.glb",
+    "sheet": "Functional catalog",
+    "component_category": "storage",
+    "component_type": "backup",
+    "variant": "backup-bunker",
+    "bounds_m": [
+      8.6,
+      6.3,
+      3.04
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 532,
+    "exported_nodes": 1,
+    "exported_triangles": 532,
+    "bytes": 31028,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "velero",
+        "images": [
+          "velero"
+        ],
+        "capabilities": [
+          "restore"
+        ]
+      },
+      {
+        "id": "restic",
+        "images": [
+          "restic"
+        ],
+        "capabilities": [
+          "restore"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "mail-post-office",
+    "file": "mail-post-office.glb",
+    "sheet": "Functional catalog",
+    "component_category": "messaging",
+    "component_type": "mail_server",
+    "variant": "mail-post-office",
+    "bounds_m": [
+      7.6,
+      5.76,
+      4.36
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 816,
+    "exported_nodes": 1,
+    "exported_triangles": 816,
+    "bytes": 46860,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "postfix",
+        "images": [
+          "postfix"
+        ],
+        "capabilities": [
+          "smtp"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "api-gateway",
+    "file": "api-gateway.glb",
+    "sheet": "Functional catalog",
+    "component_category": "networking",
+    "component_type": "api_gateway",
+    "variant": "api-gateway",
+    "bounds_m": [
+      8.74,
+      5.84,
+      4.36
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 600,
+    "exported_nodes": 1,
+    "exported_triangles": 600,
+    "bytes": 35724,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "kong",
+        "images": [
+          "kong"
+        ],
+        "capabilities": [
+          "request-routing"
+        ]
+      },
+      {
+        "id": "apisix",
+        "images": [
+          "apisix"
+        ],
+        "capabilities": [
+          "request-routing"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "discovery-office",
+    "file": "discovery-office.glb",
+    "sheet": "Functional catalog",
+    "component_category": "networking",
+    "component_type": "service_discovery",
+    "variant": "discovery-office",
+    "bounds_m": [
+      7.83,
+      5.63,
+      3.91
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 648,
+    "exported_nodes": 1,
+    "exported_triangles": 648,
+    "bytes": 37796,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "consul",
+        "images": [
+          "consul"
+        ],
+        "capabilities": [
+          "service-registration"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "mesh-control-hub",
+    "file": "mesh-control-hub.glb",
+    "sheet": "Functional catalog",
+    "component_category": "networking",
+    "component_type": "service_mesh",
+    "variant": "mesh-control-hub",
+    "bounds_m": [
+      8.35,
+      6.42,
+      4.08
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 964,
+    "exported_nodes": 1,
+    "exported_triangles": 964,
+    "bytes": 51220,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "istio",
+        "images": [
+          "istiod",
+          "pilot"
+        ],
+        "capabilities": [
+          "traffic-policy"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "cni-infrastructure",
+    "file": "cni-infrastructure.glb",
+    "sheet": "Functional catalog",
+    "component_category": "networking",
+    "component_type": "cni",
+    "variant": "cni-infrastructure",
+    "bounds_m": [
+      8.41,
+      5.98,
+      2.83
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 1308,
+    "exported_nodes": 1,
+    "exported_triangles": 1308,
+    "bytes": 70008,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "kubernetes-cni",
+        "images": [
+          "cilium",
+          "calico-node",
+          "calico/node",
+          "flannel"
+        ],
+        "capabilities": [
+          "pod-connectivity"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "tunnel-station",
+    "file": "tunnel-station.glb",
+    "sheet": "Functional catalog",
+    "component_category": "networking",
+    "component_type": "tunnel",
+    "variant": "tunnel-station",
+    "bounds_m": [
+      8.96,
+      6.34,
+      3.756
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 748,
+    "exported_nodes": 1,
+    "exported_triangles": 748,
+    "bytes": 43024,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "cloudflared",
+        "images": [
+          "cloudflared"
+        ],
+        "capabilities": [
+          "secure-tunnel"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "identity-checkpoint",
+    "file": "identity-checkpoint.glb",
+    "sheet": "Functional catalog",
+    "component_category": "security",
+    "component_type": "identity_provider",
+    "variant": "identity-checkpoint",
+    "bounds_m": [
+      7.6,
+      5.6,
+      2.94
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 720,
+    "exported_nodes": 1,
+    "exported_triangles": 720,
+    "bytes": 40512,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "keycloak",
+        "images": [
+          "keycloak"
+        ],
+        "capabilities": [
+          "openid-connect"
+        ],
+        "accent": "#8B697D"
+      },
+      {
+        "id": "dex",
+        "images": [
+          "dex"
+        ],
+        "capabilities": [
+          "openid-connect"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "secure-vault",
+    "file": "secure-vault.glb",
+    "sheet": "Functional catalog",
+    "component_category": "security",
+    "component_type": "secret_manager",
+    "variant": "secure-vault",
+    "bounds_m": [
+      7.3,
+      5.7,
+      3.76
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 608,
+    "exported_nodes": 1,
+    "exported_triangles": 608,
+    "bytes": 32300,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "vault",
+        "images": [
+          "vault"
+        ],
+        "capabilities": [
+          "secret-storage"
+        ],
+        "accent": "#49404B",
+        "trim": "#645466"
+      },
+      {
+        "id": "openbao",
+        "images": [
+          "openbao"
+        ],
+        "capabilities": [
+          "secret-storage"
+        ],
+        "accent": "#49404B",
+        "trim": "#645466"
+      }
+    ]
+  },
+  {
+    "id": "certification-office",
+    "file": "certification-office.glb",
+    "sheet": "Functional catalog",
+    "component_category": "security",
+    "component_type": "certificate_manager",
+    "variant": "certification-office",
+    "bounds_m": [
+      7.6,
+      5.6,
+      4.13
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 576,
+    "exported_nodes": 1,
+    "exported_triangles": 576,
+    "bytes": 33324,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "cert-manager",
+        "images": [
+          "cert-manager-controller",
+          "cert-manager-webhook"
+        ],
+        "capabilities": [
+          "certificate-renewal"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "inspection-station",
+    "file": "inspection-station.glb",
+    "sheet": "Functional catalog",
+    "component_category": "security",
+    "component_type": "security_scanner",
+    "variant": "inspection-station",
+    "bounds_m": [
+      8.44,
+      5.51,
+      3.32
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 620,
+    "exported_nodes": 1,
+    "exported_triangles": 620,
+    "bytes": 35448,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "trivy",
+        "images": [
+          "trivy",
+          "trivy-operator"
+        ],
+        "capabilities": [
+          "image-inspection"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "runtime-watchtower",
+    "file": "runtime-watchtower.glb",
+    "sheet": "Functional catalog",
+    "component_category": "security",
+    "component_type": "runtime_security",
+    "variant": "runtime-watchtower",
+    "bounds_m": [
+      6.17,
+      5.32,
+      5.07
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 448,
+    "exported_nodes": 1,
+    "exported_triangles": 448,
+    "bytes": 26308,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "falco",
+        "images": [
+          "falco"
+        ],
+        "capabilities": [
+          "event-monitoring"
+        ]
+      },
+      {
+        "id": "tetragon",
+        "images": [
+          "tetragon"
+        ],
+        "capabilities": [
+          "event-monitoring"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "monitoring-station",
+    "file": "monitoring-station.glb",
+    "sheet": "Functional catalog",
+    "component_category": "observability",
+    "component_type": "metrics",
+    "variant": "monitoring-station",
+    "bounds_m": [
+      7.67,
+      5.44,
+      4.46
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 628,
+    "exported_nodes": 1,
+    "exported_triangles": 628,
+    "bytes": 35952,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "prometheus",
+        "images": [
+          "prometheus"
+        ],
+        "capabilities": [
+          "metrics-scrape"
+        ],
+        "accent": "#CE7949",
+        "trim": "#E2B17E"
+      },
+      {
+        "id": "victoria-metrics",
+        "images": [
+          "victoria-metrics"
+        ],
+        "capabilities": [
+          "metrics-storage"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "records-center",
+    "file": "records-center.glb",
+    "sheet": "Functional catalog",
+    "component_category": "observability",
+    "component_type": "logging",
+    "variant": "records-center",
+    "bounds_m": [
+      7.6,
+      5.6,
+      3.31
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 1132,
+    "exported_nodes": 1,
+    "exported_triangles": 1132,
+    "bytes": 58884,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "loki",
+        "images": [
+          "loki"
+        ],
+        "capabilities": [
+          "log-processing"
+        ]
+      },
+      {
+        "id": "fluent-bit",
+        "images": [
+          "fluent-bit"
+        ],
+        "capabilities": [
+          "log-processing"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "tracking-center",
+    "file": "tracking-center.glb",
+    "sheet": "Functional catalog",
+    "component_category": "observability",
+    "component_type": "tracing",
+    "variant": "tracking-center",
+    "bounds_m": [
+      8.34,
+      5.57,
+      3.17
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 876,
+    "exported_nodes": 1,
+    "exported_triangles": 876,
+    "bytes": 47232,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "tempo",
+        "images": [
+          "tempo"
+        ],
+        "capabilities": [
+          "trace-storage"
+        ]
+      },
+      {
+        "id": "jaeger",
+        "images": [
+          "jaeger-query"
+        ],
+        "capabilities": [
+          "trace-storage"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "dashboard-command-center",
+    "file": "dashboard-command-center.glb",
+    "sheet": "Functional catalog",
+    "component_category": "observability",
+    "component_type": "dashboard",
+    "variant": "dashboard-command-center",
+    "bounds_m": [
+      8.25,
+      5.84,
+      4.05
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 800,
+    "exported_nodes": 1,
+    "exported_triangles": 800,
+    "bytes": 43960,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "grafana",
+        "images": [
+          "grafana"
+        ],
+        "capabilities": [
+          "visualization"
+        ],
+        "accent": "#C77D4D",
+        "trim": "#EDBD80"
+      },
+      {
+        "id": "kibana",
+        "images": [
+          "kibana"
+        ],
+        "capabilities": [
+          "visualization"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "emergency-station",
+    "file": "emergency-station.glb",
+    "sheet": "Functional catalog",
+    "component_category": "observability",
+    "component_type": "alerting",
+    "variant": "emergency-station",
+    "bounds_m": [
+      7.6,
+      5.6,
+      4.84
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 472,
+    "exported_nodes": 1,
+    "exported_triangles": 472,
+    "bytes": 28372,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "alertmanager",
+        "images": [
+          "alertmanager"
+        ],
+        "capabilities": [
+          "notification-routing"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "telemetry-collection",
+    "file": "telemetry-collection.glb",
+    "sheet": "Functional catalog",
+    "component_category": "observability",
+    "component_type": "telemetry_collector",
+    "variant": "telemetry-collection",
+    "bounds_m": [
+      7.86,
+      5.86,
+      3.85
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 652,
+    "exported_nodes": 1,
+    "exported_triangles": 652,
+    "bytes": 35136,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "opentelemetry",
+        "images": [
+          "opentelemetry-collector",
+          "otelcol",
+          "otelcol-contrib"
+        ],
+        "capabilities": [
+          "metrics",
+          "logs",
+          "traces"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "registry-warehouse",
+    "file": "registry-warehouse.glb",
+    "sheet": "Functional catalog",
+    "component_category": "platform",
+    "component_type": "container_registry",
+    "variant": "registry-warehouse",
+    "bounds_m": [
+      8.2,
+      6.2,
+      3.77
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 808,
+    "exported_nodes": 1,
+    "exported_triangles": 808,
+    "bytes": 44552,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "registry",
+        "images": [
+          "registry",
+          "harbor-core"
+        ],
+        "capabilities": [
+          "artifact-distribution"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "configuration-office",
+    "file": "configuration-office.glb",
+    "sheet": "Functional catalog",
+    "component_category": "platform",
+    "component_type": "configuration",
+    "variant": "configuration-office",
+    "bounds_m": [
+      7.4,
+      5.9,
+      3.96
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 604,
+    "exported_nodes": 1,
+    "exported_triangles": 604,
+    "bytes": 35264,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "config-server",
+        "images": [
+          "config-server"
+        ],
+        "capabilities": [
+          "configuration-distribution"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "ci-assembly-plant",
+    "file": "ci-assembly-plant.glb",
+    "sheet": "Functional catalog",
+    "component_category": "platform",
+    "component_type": "ci",
+    "variant": "ci-assembly-plant",
+    "bounds_m": [
+      8.6,
+      6.3,
+      4.31
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 992,
+    "exported_nodes": 1,
+    "exported_triangles": 992,
+    "bytes": 54248,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "jenkins",
+        "images": [
+          "jenkins",
+          "gitlab-runner"
+        ],
+        "capabilities": [
+          "artifact-build"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "cd-deployment-center",
+    "file": "cd-deployment-center.glb",
+    "sheet": "Functional catalog",
+    "component_category": "platform",
+    "component_type": "cd",
+    "variant": "cd-deployment-center",
+    "bounds_m": [
+      8.2,
+      6.2,
+      3.56
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 736,
+    "exported_nodes": 1,
+    "exported_triangles": 736,
+    "bytes": 41216,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "argocd",
+        "images": [
+          "argocd"
+        ],
+        "capabilities": [
+          "deployment-reconciliation"
+        ],
+        "accent": "#9B8198",
+        "trim": "#D59565"
+      },
+      {
+        "id": "flux",
+        "images": [
+          "fluxcd/kustomize-controller",
+          "fluxcd/helm-controller"
+        ],
+        "capabilities": [
+          "deployment-reconciliation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "autoscaler-dispatch",
+    "file": "autoscaler-dispatch.glb",
+    "sheet": "Functional catalog",
+    "component_category": "platform",
+    "component_type": "autoscaler",
+    "variant": "autoscaler-dispatch",
+    "bounds_m": [
+      8.2,
+      6.2,
+      3.98
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 692,
+    "exported_nodes": 1,
+    "exported_triangles": 692,
+    "bytes": 38116,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "karpenter",
+        "images": [
+          "karpenter",
+          "karpenter-provider-proxmox"
+        ],
+        "capabilities": [
+          "node-scaling"
+        ]
+      },
+      {
+        "id": "keda",
+        "images": [
+          "keda",
+          "keda-metrics-apiserver",
+          "keda-admission-webhooks"
+        ],
+        "capabilities": [
+          "workload-scaling"
+        ]
+      },
+      {
+        "id": "cluster-autoscaler",
+        "images": [
+          "cluster-autoscaler"
+        ],
+        "capabilities": [
+          "node-scaling"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "policy-office",
+    "file": "policy-office.glb",
+    "sheet": "Functional catalog",
+    "component_category": "platform",
+    "component_type": "policy_engine",
+    "variant": "policy-office",
+    "bounds_m": [
+      7.8,
+      6.25,
+      3.47
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 636,
+    "exported_nodes": 1,
+    "exported_triangles": 636,
+    "bytes": 34880,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "kyverno",
+        "images": [
+          "kyverno"
+        ],
+        "capabilities": [
+          "policy-admission"
+        ]
+      },
+      {
+        "id": "gatekeeper",
+        "images": [
+          "gatekeeper"
+        ],
+        "capabilities": [
+          "policy-admission"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "operator-workshop",
+    "file": "operator-workshop.glb",
+    "sheet": "Functional catalog",
+    "component_category": "platform",
+    "component_type": "operator",
+    "variant": "operator-workshop",
+    "bounds_m": [
+      8.25,
+      6.05,
+      3.15
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 688,
+    "exported_nodes": 1,
+    "exported_triangles": 688,
+    "bytes": 38612,
+    "default_for_type": true,
+    "products": [
+      {
+        "id": "strimzi",
+        "images": [
+          "strimzi/operator"
+        ],
+        "capabilities": [
+          "workload-reconciliation"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "generic-building",
+    "file": "generic-building.glb",
+    "sheet": "Functional catalog",
+    "component_category": "unknown",
+    "component_type": "unknown",
+    "variant": "generic-building",
+    "bounds_m": [
+      6.8,
+      5.6,
+      2.52
+    ],
+    "pivot": "bottom-center",
+    "base_triangles": 248,
+    "exported_nodes": 1,
+    "exported_triangles": 248,
+    "bytes": 16424,
+    "default_for_type": true
   }
 ]

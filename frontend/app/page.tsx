@@ -1,10 +1,13 @@
 "use client";
 
+import { publicPath } from "../src/public-path";
+
 import dynamic from "next/dynamic";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import type { Aggregate, Edge, Entity, FlowActivity } from "../src/live";
 import { NodeDirectory } from "../src/NodeDirectory";
 import { useCluster } from "../src/useCluster";
+import { useCatalogPreview } from "../src/useCatalogPreview";
 
 import { mapText, type MapLanguage } from "../src/map-copy";
 import type { CityProps } from "../src/City";
@@ -210,6 +213,10 @@ function EntityInspector({
           <dl className="detail-grid">
             {entity.asset.asset_id && <><dt>Asset</dt><dd>{entity.asset.asset_id}</dd></>}
             {entity.asset.category && <><dt>Category</dt><dd>{entity.asset.category}</dd></>}
+            {entity.asset.component_type && <><dt>Function</dt><dd>{entity.asset.component_type.replaceAll("_", " ")}</dd></>}
+            {entity.asset.product && <><dt>Product</dt><dd>{entity.asset.product}</dd></>}
+            {entity.asset.variant && <><dt>Variant</dt><dd>{entity.asset.variant}</dd></>}
+            {entity.asset.capabilities && <><dt>Capabilities</dt><dd>{entity.asset.capabilities.split(",").join(", ")}</dd></>}
             {Number.isFinite(entity.asset.confidence) && <><dt>Confidence</dt><dd>{formatConfidence(entity.asset.confidence)}</dd></>}
             {entity.asset.classification_source && <><dt>Source</dt><dd>{entity.asset.classification_source}</dd></>}
             {entity.asset.matched_rule && <><dt>Rule</dt><dd>{entity.asset.matched_rule}</dd></>}
@@ -267,7 +274,9 @@ function EntityInspector({
 }
 
 export default function HomePage() {
-  const { snapshot, status, error, observations, podStarts, baseline } = useCluster();
+  const live = useCluster(undefined, !publicPath);
+  const gallery = useCatalogPreview();
+  const { snapshot, status, error, observations, podStarts, baseline } = publicPath ? gallery : live;
   const publicSnapshot = useRef(snapshot);
   publicSnapshot.current = snapshot;
   const [embedded, setEmbedded] = useState(false);
@@ -488,7 +497,7 @@ export default function HomePage() {
     <div className={embedded ? "shell ops-embedded" : "shell"}>
       <header className="topbar">
         <div className="brand">
-          <img className="logo" src="/clusterium-icon.png" alt="Clusterium" width={28} height={28} />
+          <img className="logo" src={`${publicPath}/clusterium-icon.png`} alt="Clusterium" width={28} height={28} />
           <span className="wordmark">Cluster<span>ium</span></span>
         </div>
         <nav className="tabs" aria-label="Primary views">
@@ -498,7 +507,8 @@ export default function HomePage() {
             </button>
           ))}
         </nav>
-        <span className={`status ${status}`} title={error ?? status}>{status}{error ? ` (${error})` : ""}</span>
+        {publicPath && <span className="ops-link">TEST · Sample assets</span>}
+        <span className={`status ${status}`} title={error ?? status}>{publicPath && snapshot ? "catalog ready" : status}{error ? ` (${error})` : ""}</span>
       </header>
 
       <section className="toolbar" aria-label={t("Filters and cluster counts")}>

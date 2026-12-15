@@ -1,72 +1,14 @@
+import manifest from "../../backend/assets/manifest.json";
 import type { Aggregate, Edge, Entity } from './live';
 
 export const MAX_VISIBLE_MODELS = 120;
 export const MAX_VISIBLE_LINES = 180;
 const MAX_VIRTUAL_SERVICES = 12;
 
-// Allowlisted GLB asset IDs; tested against backend/assets/manifest.json.
-export const ALLOWLISTED_ASSET_IDS: ReadonlySet<string> = new Set([
-  'application',
-  'database',
-  'message-broker',
-  'kafka',
-  'control-plane',
-  'ingress-controller',
-  'redis',
-  'vehicle-box',
-  'vehicle-semi',
-  'vehicle-van',
-  'vehicle-pickup',
-  'vehicle-car',
-  'vehicle-flat',
-  'island-1',
-  'island-2',
-  'island-3',
-  'island-4',
-  'tree',
-  'street-lamp',
-  'road-marking',
-  'crosswalk-marking',
-  'curb',
-  'shipping-container',
-  'cargo-ship',
-  'port-equipment',
-  'object-storage',
-  'search-engine',
-  'background-worker',
-  'external-system',
-  'application-compact',
-  'application-tower',
-  'application-lowrise',
-  'application-campus',
-  'control-plane-civic',
-  'kube-apiserver',
-  'kube-scheduler',
-  'kube-controller-manager',
-  'etcd',
-  'kubelet',
-  'kube-proxy',
-  'cargo-ship-v2',
-  'port-quay-v2',
-  'kubelet-depot',
-  'kube-proxy-switchyard',
-  'kube-scheduler-planning',
-  'kube-controller-operations',
-  'etcd-vault',
-  'external-lb-terminal',
-  'control-plane-dome',
-  'application-urban-small',
-  'application-urban-tower',
-  'application-industrial',
-  'harbor-logistics-warehouse',
-  'harbor-container-yard',
-  'ingress-dispatch-center',
-  'kube-proxy-utility',
-  'container-runtime-workshop',
-  'coredns-directory',
-  'object-storage-animated',
-  'container-runtime-animated',
-]);
+// Model IDs come from the same registry used by the Core classifier.
+export const ALLOWLISTED_ASSET_IDS: ReadonlySet<string> = new Set(
+  manifest.map((asset) => asset.id).filter((id) => /^[a-z0-9-]+$/.test(id)),
+);
 
 export type GroupMode = 'node' | 'namespace';
 export type LinkTier = 'observed' | 'inferred' | 'declared';

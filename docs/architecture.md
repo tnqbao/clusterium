@@ -38,6 +38,7 @@ Clusterium (`github.com/tnqbao/clusterium`) is a Kubernetes topology discovery a
 - **Provenance & Confidence**: Declared and observed edges and aggregate flows carry explicit evidence, confidence, and provenance where applicable. Entities do not have a general confidence field; classification has its own confidence.
 - **Lifecycle Replay**: Supports deterministic state reconstruction and lifecycle replay within bounded history limits.
 - **Asset Classification**: Embeds the asset catalog `backend/assets/manifest.json` and runs deterministic classification to map workloads to visual asset entries.
+- **Functional asset catalog**: See [the first batch](asset-catalog.md) for model identity, static rendering policy, and validation scope.
 - **Pod model families**: Application buildings are shared by generic workloads; databases use the warehouse, RabbitMQ uses the conveyor post office, Kafka uses the partition-mail hub, and Redis/Valkey/Memcached share a RAM bank. These visuals are illustrative and do not describe the workload’s physical architecture or message contents.
 
 ## 4. Passive eBPF Observation (`clusterium-agent`)

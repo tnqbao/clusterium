@@ -88,10 +88,10 @@ func TestClassifyPrecedenceAndRules(t *testing.T) {
 			wantSource:   SourceImage,
 		},
 		{
-			name: "Kafka gets its own postal hub",
+			name: "Kafka uses the event railway",
 			entity: model.Entity{UID: "uid-kafka", Kind: "Pod",
 				Containers: []model.Container{{Image: "apache/kafka:4.1"}}},
-			wantAssetID: "kafka", wantCategory: CategoryMessageBroker, wantSource: SourceImage,
+			wantAssetID: "kafka", wantCategory: CategoryEventStreaming, wantSource: SourceImage,
 		},
 		{
 			name: "RabbitMQ keeps its own conveyor hub",
@@ -100,10 +100,10 @@ func TestClassifyPrecedenceAndRules(t *testing.T) {
 			wantAssetID: "message-broker", wantCategory: CategoryMessageBroker, wantSource: SourceImage,
 		},
 		{
-			name: "Memcached shares the distinct RAM bank model",
+			name: "Memcached uses the express depot",
 			entity: model.Entity{UID: "uid-cache", Kind: "Pod",
 				Containers: []model.Container{{Image: "memcached:1.6"}}},
-			wantAssetID: "redis", wantCategory: CategoryCache, wantSource: SourceImage,
+			wantAssetID: "cache-express", wantCategory: CategoryCache, wantSource: SourceImage,
 		},
 		{
 			name: "business services classify as Application",
@@ -124,7 +124,7 @@ func TestClassifyPrecedenceAndRules(t *testing.T) {
 				Name:        "checkout-svc",
 				ServiceType: "LoadBalancer",
 			},
-			wantAssetID:  "application",
+			wantAssetID:  "generic-building",
 			wantCategory: CategoryGenericWorkload,
 			wantSource:   SourceFallback,
 		},
@@ -147,7 +147,7 @@ func TestClassifyPrecedenceAndRules(t *testing.T) {
 				Kind: "Pod",
 				Name: "custom-job-123",
 			},
-			wantAssetID:  "application",
+			wantAssetID:  "generic-building",
 			wantCategory: CategoryGenericWorkload,
 			wantSource:   SourceFallback,
 		},
@@ -169,5 +169,56 @@ func TestClassifyPrecedenceAndRules(t *testing.T) {
 				t.Errorf("expected all Asset fields populated, got %+v", got)
 			}
 		})
+	}
+}
+
+func TestTransportArchitecturesAreNotInferredFromKubernetesKind(t *testing.T) {
+	c, err := New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		image, asset, category string
+	}{
+		{"docker.io/envoyproxy/envoy:v1", "reverse-proxy-transit", CategoryReverseProxy},
+		{"docker.io/library/haproxy:3", "reverse-proxy-transit", CategoryReverseProxy},
+		{"docker.io/redpandadata/redpanda:v1", "kafka", CategoryEventStreaming},
+		{"docker.io/library/rabbitmq:4", "message-broker", CategoryMessageBroker},
+		{"docker.io/library/nginx:stable", "generic-building", CategoryGenericWorkload},
+	} {
+		got := c.Classify(model.Entity{Kind: "Pod", Name: "workload", Containers: []model.Container{{Image: tc.image}}})
+		if got.AssetID != tc.asset || got.Category != tc.category {
+			t.Errorf("%s: got %s (%s), want %s (%s)", tc.image, got.AssetID, got.Category, tc.asset, tc.category)
+		}
+	}
+}
+
+func TestSemanticRoleProductAndCapabilities(t *testing.T) {
+	c, err := New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := c.Classify(model.Entity{
+		Kind: "Pod",
+		Containers: []model.Container{
+			{Image: "docker.io/library/mysql:8"},
+			{Image: "quay.io/prometheus/prometheus:v3"},
+		},
+	})
+	if got.AssetID != "database-generic" || got.ComponentCategory != "data" ||
+		got.ComponentType != "database" || got.Product != "mysql" || got.Accent != "#4C819F" ||
+		got.Capabilities != "metrics,metrics-scrape,relational-storage" {
+		t.Fatalf("unexpected catalog identity: %+v", got)
+	}
+	got = c.Classify(model.Entity{
+		Kind: "Pod", Labels: map[string]string{componentTypeLabel: "reverse_proxy"},
+		Containers: []model.Container{{Image: "nginx:stable"}},
+	})
+	if got.AssetID != "reverse-proxy-transit" || got.Product != "" || got.ClassificationSource != SourceLabel {
+		t.Fatalf("metadata role must not fabricate a product: %+v", got)
+	}
+	got = c.Classify(model.Entity{Kind: "Service", ServiceType: "LoadBalancer"})
+	if got.ComponentType != "unknown" || got.Product != "" {
+		t.Fatalf("Kubernetes Service type is not a component role: %+v", got)
 	}
 }
