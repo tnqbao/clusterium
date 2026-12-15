@@ -71,6 +71,13 @@ type Asset struct {
 	Evidence             string  `json:"evidence"`
 	ClassificationSource string  `json:"classification_source"`
 	Confidence           float64 `json:"confidence"`
+	ComponentCategory    string  `json:"component_category,omitempty"`
+	ComponentType        string  `json:"component_type,omitempty"`
+	Product              string  `json:"product,omitempty"`
+	Variant              string  `json:"variant,omitempty"`
+	Capabilities         string  `json:"capabilities,omitempty"`
+	Accent               string  `json:"accent,omitempty"`
+	Trim                 string  `json:"trim,omitempty"`
 }
 
 // Edge represents a directed relationship between two entities.

@@ -1,5 +1,7 @@
 'use client';
 
+import { publicPath } from "./public-path";
+
 import { AVENUE_HALF_WIDTH, STREET_HALF_WIDTH, streetSurfaces } from './city-streets';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -9,7 +11,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Entity, FlowActivity } from './live';
 import { ObservedTrips } from './ObservedTrips';
-import { animateModel, WarehouseMotionBudget, MAX_WAREHOUSE_MOTION_SCENE_MODELS, CONSTRUCTION_DURATION_MS, constructionHeight, MAX_CONCURRENT_CONSTRUCTIONS, movingPart, type Motion } from './city-motion';
+import { CONSTRUCTION_DURATION_MS, constructionHeight, MAX_CONCURRENT_CONSTRUCTIONS, movingPart } from './city-motion';
 import {
   ALLOWLISTED_ASSET_IDS,
   computeResourceMap,
@@ -24,6 +26,7 @@ import {
   type IslandLayout,
 } from './city-layout';
 
+import { AssetLoadQueue, type AssetStyle } from "./asset-style";
 import { mapText, type MapLanguage } from './map-copy';
 
 export interface CityProps {
@@ -40,6 +43,7 @@ export interface CityProps {
   showTraffic?: boolean;
   language?: MapLanguage;
   baseline?: number;
+  assetStyle?: AssetStyle;
 }
 
 const GROUND_Y = 1.615;
@@ -211,6 +215,49 @@ export function optimizeGltfTemplate(
   return result;
 }
 
+// Compact templates bake opaque colors into vertices, so a building normally
+// submits one draw without changing its silhouette or requiring a texture.
+export function compactOpaqueTemplate(
+  root: THREE.Group,
+  material: THREE.MeshStandardMaterial,
+  sharedGeos: Set<THREE.BufferGeometry>,
+): THREE.Group {
+  root.updateMatrixWorld(true);
+  const parts: THREE.BufferGeometry[] = [];
+  let unsupported = false;
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const source = mesh.material as THREE.MeshStandardMaterial;
+    if (!source.isMeshStandardMaterial || source.transparent ||
+      source.opacity !== 1 || source.map || source.alphaMap || source.alphaTest > 0) {
+      unsupported = true;
+      return;
+    }
+    const g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+    g.applyMatrix4(obj.matrixWorld);
+    for (const name of Object.keys(g.attributes)) {
+      if (name !== 'position' && name !== 'normal') g.deleteAttribute(name);
+    }
+    if (!g.hasAttribute('normal')) g.computeVertexNormals();
+    const colors = new Float32Array(g.getAttribute('position').count * 3);
+    for (let j = 0; j < colors.length; j += 3) {
+      colors[j] = source.color.r;
+      colors[j + 1] = source.color.g;
+      colors[j + 2] = source.color.b;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    parts.push(g);
+  });
+  const merged = !unsupported && parts.length ? mergeGeometries(parts, false) : null;
+  for (const g of parts) g.dispose();
+  if (!merged) return root;
+  sharedGeos.add(merged);
+  const compact = new THREE.Group();
+  compact.add(new THREE.Mesh(merged, material));
+  return compact;
+}
+
 interface MountedBuilding {
   uid: string;
   assetId: string;
@@ -222,7 +269,8 @@ interface MountedBuilding {
   z: number;
   placement: BuildingPlacement;
   instance?: THREE.Group;
-  animate?: Motion;
+  paintKey?: string;
+  visualStyle?: AssetStyle;
   beacon?: THREE.Mesh;
   componentModels?: Map<string, THREE.Group>;
   modelLift?: number;
@@ -247,6 +295,9 @@ interface SceneEngine {
   trips: ObservedTrips;
   sharedGeos: Set<THREE.BufferGeometry>;
   sharedMats: Set<THREE.Material>;
+  assetPaint: Map<string, THREE.MeshStandardMaterial>;
+  compactModels: WeakMap<THREE.Group, THREE.Group>;
+  compactMaterial: THREE.MeshStandardMaterial;
   unitBox: THREE.BoxGeometry;
   ringGeo: THREE.RingGeometry;
   treeFallbackTrunkMat: THREE.MeshStandardMaterial;
@@ -288,7 +339,7 @@ const componentAssets: Readonly<Record<string, string>> = {
   'kube-apiserver': 'kube-apiserver', etcd: 'etcd-vault',
 };
 
-export default function City({ entities, selected, onSelect, filterKey, preferredMode, resourceKind = "pod", systemPods = EMPTY_SYSTEM_PODS, observations, podStarts, telemetryLive = false, showTraffic = true, language = "en", baseline = 0 }: CityProps): React.ReactElement {
+export default function City({ entities, selected, onSelect, filterKey, preferredMode, resourceKind = "pod", systemPods = EMPTY_SYSTEM_PODS, observations, podStarts, telemetryLive = false, showTraffic = true, language = "en", baseline = 0, assetStyle = "detailed" }: CityProps): React.ReactElement {
   const t = (label: string) => mapText(language, label);
   const groupMode = groupModeForResource(resourceKind, preferredMode);
 
@@ -303,8 +354,8 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
   if (!memoryRef.current) memoryRef.current = new LayoutMemory();
 
   const layout: CityLayoutResult = useMemo(
-    () => computeResourceMap(entities, selected, preferredMode, memoryRef.current!, resourceKind),
-    [entities, selected, preferredMode, resourceKind],
+    () => computeResourceMap(entities, selected, preferredMode, memoryRef.current!, resourceKind, assetStyle),
+    [entities, selected, preferredMode, resourceKind, assetStyle],
   );
 
   const controlPlaneIslands = useMemo(() => new Set(
@@ -569,6 +620,7 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
     sharedMats.add(padTerminatingMat);
 
     const loader = new GLTFLoader();
+    const loads = new AssetLoadQueue();
     // Only manifest IDs can enter the cache. One completion handler per ID;
     // changing layout while a request is pending cannot accumulate callbacks.
     const templateCache = new Map<string, Template>();
@@ -580,7 +632,7 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
       if (cached) return cached;
       const pending = { state: 'pending' } as const;
       templateCache.set(assetId, pending);
-      void loader.loadAsync(`/models/${assetId}.glb`).then((gltf) => {
+      loads.add(assetId, () => loader.loadAsync(`${publicPath}/models/${assetId}.glb`).then((gltf) => {
         if (engine.disposed) {
           disposeObjectTree(gltf.scene);
           return;
@@ -595,7 +647,7 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
         templateCache.set(assetId, { state: 'failed' });
         assetsChanged = true;
         engine.requestFrame();
-      });
+      }));
       return pending;
     };
 
@@ -611,6 +663,8 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
       }
     };
 
+    const compactMaterial = makeStdMat(0xffffff);
+    compactMaterial.vertexColors = true;
     const engine: SceneEngine = {
       renderer,
       scene,
@@ -624,6 +678,9 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
       trips: new ObservedTrips(trafficGroup, getTemplate),
       sharedGeos,
       sharedMats,
+      assetPaint: new Map(),
+      compactModels: new WeakMap(),
+      compactMaterial,
       unitBox,
       ringGeo,
       treeFallbackTrunkMat: makeStdMat(0x7d654e),
@@ -784,31 +841,6 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
 
     let lastSelected: string | null = null;
     let pulseUntil = 0;
-    let motionTime = 0;
-    let lastDrawAt = -Infinity;
-    let previousMotionFrame: number | null = null;
-    const warehouseBudget = new WarehouseMotionBudget<MountedBuilding>();
-    let lastMotionFilter: string | undefined;
-    let lastMotionBuildingCount = 0;
-    let warehouseSlowFrames = 0;
-    let warehouseOnlyFrame = false;
-    const viewFrustum = new THREE.Frustum();
-    const viewProjection = new THREE.Matrix4();
-    const warehouseSphere = new THREE.Sphere();
-    const parkWarehouse = (building: MountedBuilding) => building.animate?.(0);
-    const isAnimating = (building: MountedBuilding) =>
-      !!building.animate && !building.placement.entity.terminating && !podAlert(building.placement.entity);
-    const admitWarehouse = (building: MountedBuilding, elapsed: number) => {
-      if (warehouseBudget.full || !isAnimating(building)) return false;
-      warehouseSphere.center.copy(building.root.position);
-      warehouseSphere.center.y += building.height * .5;
-      warehouseSphere.radius = 5.6 * (building.instance?.scale.x ?? 1);
-      if (!viewFrustum.intersectsSphere(warehouseSphere)) return false;
-      const time = warehouseBudget.admit(building, elapsed);
-      if (time === undefined) return false;
-      building.animate?.(time);
-      return true;
-    };
     const tick = (now: number) => {
       rafId = 0;
       if (engine.disposed) return;
@@ -838,45 +870,6 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
         }
       }
 
-      if (lastMotionFilter !== engine.lastFilterKey || lastMotionBuildingCount !== engine.buildings.size) {
-        lastMotionFilter = engine.lastFilterKey;
-        lastMotionBuildingCount = engine.buildings.size;
-        warehouseSlowFrames = 0;
-      } else if (warehouseOnlyFrame && previousMotionFrame !== null && warehouseSlowFrames < 4) {
-        // Don't let illustrative motion keep a slower renderer saturated.
-        warehouseSlowFrames = Math.max(0, warehouseSlowFrames + (now - previousMotionFrame > 75 ? 2 : -.25));
-      }
-      const animateWarehouse = engine.buildings.size <= MAX_WAREHOUSE_MOTION_SCENE_MODELS && warehouseSlowFrames < 4;
-      let hasMotion = false;
-      let activeWarehouses = 0;
-      if (!reducedMotionRef.current && !document.hidden) {
-        const elapsed = motionTime + (previousMotionFrame === null ? 0 : Math.min(0.05, (now - previousMotionFrame) / 1000));
-        if (animateWarehouse) {
-          camera.updateMatrixWorld();
-          viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-          viewFrustum.setFromProjectionMatrix(viewProjection);
-        }
-        warehouseBudget.beginFrame();
-        const selectedBuilding = selectedRef.current ? engine.buildings.get(selectedRef.current) : undefined;
-        if (animateWarehouse && selectedBuilding?.assetId === "database") hasMotion = admitWarehouse(selectedBuilding, elapsed);
-        for (const building of engine.buildings.values()) {
-          if (building.assetId === "database") {
-            if (animateWarehouse && building !== selectedBuilding && admitWarehouse(building, elapsed)) hasMotion = true;
-          } else if (isAnimating(building)) {
-            building.animate?.(elapsed);
-            hasMotion = true;
-          }
-        }
-        activeWarehouses = warehouseBudget.finishFrame(parkWarehouse);
-        const warehouseCount = String(activeWarehouses);
-        if (renderer.domElement.dataset.warehouseAnimations !== warehouseCount) {
-          renderer.domElement.dataset.warehouseAnimations = warehouseCount;
-        }
-        if (hasMotion) motionTime = elapsed;
-      } else if (renderer.domElement.dataset.warehouseAnimations !== "0") {
-        renderer.domElement.dataset.warehouseAnimations = "0";
-      }
-      previousMotionFrame = hasMotion ? now : null;
       const canShowTraffic = showTrafficRef.current && telemetryLiveRef.current && !document.hidden && !reducedMotionRef.current;
       const trafficMoving = canShowTraffic ? engine.trips.tick(now) : (engine.trips.clear(), false);
       const activeTraffic = String(engine.trips.activeCount);
@@ -898,20 +891,11 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
         engine.ringSelectedMat.opacity = 0.92;
       }
 
-      // Idle warehouse motion is illustrative; it never needs a 60 Hz scene
-      // draw. Camera input, state changes, observed traffic and construction
-      // retain their original cadence.
-      const idleWarehouseFrame = activeWarehouses > 0 &&
-        !engine.needsRender && !dampingMoved && !pulsing && !trafficMoving && !constructing;
-      warehouseOnlyFrame = idleWarehouseFrame;
-      if (!idleWarehouseFrame || now - lastDrawAt >= 32) {
-        renderer.render(scene, camera);
-        projectOverlayLabels();
-        lastDrawAt = now;
-        engine.needsRender = false;
-      }
+      renderer.render(scene, camera);
+      projectOverlayLabels();
+      engine.needsRender = false;
 
-      if ((dampingMoved || pulsing || hasMotion || trafficMoving || constructing) && !rafId && !engine.disposed) {
+      if ((dampingMoved || pulsing || trafficMoving || constructing) && !rafId && !engine.disposed) {
         rafId = window.requestAnimationFrame(tick);
       }
     };
@@ -980,6 +964,7 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
       for (const g of sharedGeos) g.dispose();
       for (const m of sharedMats) disposeMaterial(m, textures);
 
+      loads.close();
       templateCache.clear();
 
       renderer.renderLists?.dispose();
@@ -988,6 +973,15 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
       renderer.domElement.remove();
     };
   }, [projectOverlayLabels]);
+
+  // No WebGL context or camera reset when changing appearance.
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const ratio = assetStyle === 'simple' ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
+    if (engine.renderer.getPixelRatio() !== ratio) engine.renderer.setPixelRatio(ratio);
+    engine.requestFrame();
+  }, [assetStyle]);
 
   // Wake render when reducedMotion changes.
   useEffect(() => {
@@ -1223,8 +1217,7 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
     // 2. Reconcile buildings by real entity UID without reloading unchanged models.
     const activeUids = new Set(layout.buildings.map((b) => b.uid));
     for (const [uid, mounted] of [...engine.buildings.entries()]) {
-      const nextPlacement = layout.buildingByUid.get(uid);
-      if (!activeUids.has(uid) || (nextPlacement && nextPlacement.assetId !== mounted.assetId)) {
+      if (!activeUids.has(uid)) {
         engine.buildingsGroup.remove(mounted.root);
         disposeObjectTree(mounted.root, engine.sharedGeos, engine.sharedMats);
         engine.buildings.delete(uid);
@@ -1283,10 +1276,52 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
       const template = engine.getTemplate(b.assetId);
       if (template.state === 'failed') failedAsset ??= b.assetId;
       if (template.state === 'ready') {
+        let visual = template.root;
+        if (assetStyle === 'simple') {
+          let compact = engine.compactModels.get(template.root);
+          if (!compact) {
+            compact = compactOpaqueTemplate(template.root, engine.compactMaterial, engine.sharedGeos);
+            engine.compactModels.set(template.root, compact);
+          }
+          visual = compact;
+        }
+        if (mounted.instance && (mounted.assetId !== b.assetId || mounted.visualStyle !== assetStyle)) {
+          mounted.root.remove(mounted.instance);
+          disposeObjectTree(mounted.instance, engine.sharedGeos, engine.sharedMats);
+          mounted.instance = undefined;
+          mounted.paintKey = undefined;
+        }
+        mounted.assetId = b.assetId;
+        mounted.visualStyle = assetStyle;
         if (!mounted.instance) {
-          mounted.instance = template.root.clone(true);
+          mounted.instance = visual.clone(true);
           mounted.root.add(mounted.instance);
-          mounted.animate = animateModel(mounted.instance);
+        }
+        const paint = assetStyle === "detailed" ? b.entity.asset : undefined;
+        const paintKey = (paint?.accent ?? '') + ':' + (paint?.trim ?? '');
+        if (paintKey !== mounted.paintKey) {
+          mounted.paintKey = paintKey;
+          mounted.instance.children.forEach((child, i) => {
+            const source = visual.children[i];
+            if (!(child instanceof THREE.Mesh) || !(source instanceof THREE.Mesh)) return;
+            child.material = source.material;
+            if (!(source.material instanceof THREE.MeshStandardMaterial)) return;
+            const label = source.material.name.replace(/\.\d+$/, '');
+            const slot = label.split(/\s+/).at(-1);
+            const color = slot === 'trim' ? paint?.trim
+              : slot === 'accent' || slot === 'tint' || slot === 'amber' || label === 'KV2 route blue' ? paint?.accent
+                : undefined;
+            if (!color || !/^#[0-9a-f]{6}$/i.test(color)) return;
+            const key = source.material.uuid + ':' + color.toLowerCase();
+            let material = engine.assetPaint.get(key);
+            if (!material && engine.assetPaint.size < 128) {
+              material = source.material.clone();
+              material.color.set(color);
+              engine.assetPaint.set(key, material);
+              engine.sharedMats.add(material);
+            }
+            if (material) child.material = material;
+          });
         }
         const size = template.bounds.getSize(new THREE.Vector3());
         const center = template.bounds.getCenter(new THREE.Vector3());
@@ -1376,7 +1411,7 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
     }
 
     engine.requestFrame();
-  }, [layout, selected, groupMode, filterKey, assetRevision, baseline, podStarts, telemetryLive, reducedMotion, paused, systemPods]);
+  }, [layout, selected, groupMode, filterKey, assetRevision, baseline, podStarts, telemetryLive, reducedMotion, paused, systemPods, assetStyle]);
 
   useEffect(() => {
     const engine = engineRef.current;
@@ -1503,7 +1538,7 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
         userSelect: 'none',
       }}
     >
-      <div ref={hostRef} style={{ position: 'absolute', inset: 0 }} />
+      <div ref={hostRef} data-asset-style={assetStyle} style={{ position: 'absolute', inset: 0 }} />
 
       {/* Projected Island & Building Labels */}
       <div
@@ -1640,6 +1675,7 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
                 }}
               >
                 {b.entity.resource_kind || b.entity.kind}
+                {b.entity.asset?.classification_source === "ready_backends" && (" · " + t("Backend asset"))}
                 {b.entity.terminating ? ' · ' + t('Terminating') : b.entity.pod_failure || b.entity.phase ? ` · ${b.entity.pod_failure || b.entity.phase}` : ''}
               </small>
             </button>

@@ -11,7 +11,7 @@
 ## Status
 
 - **Implemented and locally checked on the integrated backend (develop `c91b77f`, 2026-12-14):** Go formatting, vet, build, race suite, 15 API route contract checks, static Linux binaries, OCI image layout generation, Helm lint/template, and local in-process benchmarks. CI on the reviewed head of PR #25 also passed.
-- **Features:** bounded Kubernetes list/watch discovery, indexed topology and replay, deterministic 60-entry asset classification, TLS/OIDC/JWKS gRPC ingestion, read-only HTTP/REST and WebSocket streaming, Prometheus operational metrics, and passive Linux eBPF capture with discovery-only fallback.
+- **Features:** bounded Kubernetes list/watch discovery, indexed topology and replay, deterministic 97-entry asset classification, TLS/OIDC/JWKS gRPC ingestion, read-only HTTP/REST and WebSocket streaming, Prometheus operational metrics, and passive Linux eBPF capture with discovery-only fallback.
 - **Read-only dashboard:** Clusterium shows bounded topology, inventory, Pod flow aggregates and recent Agent reports. The frontend was tested in a browser using fixture data; see the open gates below for live validation.
 - **Historical evidence only:** the earlier single-node Kind tests and eBPF/Helm observations recorded in [telemetry limitations](docs/telemetry-limitations.md#7-verification-scope) used a different source tree. They do not establish live verification of the current integrated backend.
 - **Open gates:** live discovery/resync, real traffic, token rotation and multi-node soak on the integrated revision, clean Helm lifecycle, production performance, optional API/RBAC behavior, live fail-closed authorization during interrupted discovery. See [TODO.md](TODO.md).
@@ -31,7 +31,7 @@
 - [Telemetry Limitations](docs/telemetry-limitations.md) — eBPF, kernel, sampling, attribution, TLS/CA rotation, and verification boundaries
 - [Local Microbenchmarks](docs/performance.md) — measured in-process benchmark results and exclusions
 - [Implementation Checklist](TODO.md) — tracked build and verification gates
-- [Asset Manifest](backend/assets/manifest.json) — embedded 60-entry asset catalog for deterministic classification
+- [Asset Manifest](backend/assets/manifest.json) — embedded 97-entry asset catalog for deterministic classification
 - [Telemetry Protobuf v1](backend/api/proto/v1/telemetry.proto) — agent-to-core gRPC batch contract
 
 ## Building (Go 1.26 and Node 22 for the UI)

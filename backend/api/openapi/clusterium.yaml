@@ -805,6 +805,20 @@ components:
         confidence:
           type: number
           format: double
+        component_category:
+          type: string
+        component_type:
+          type: string
+        product:
+          type: string
+        variant:
+          type: string
+        capabilities:
+          type: string
+        accent:
+          type: string
+        trim:
+          type: string
 
     Edge:
       type: object

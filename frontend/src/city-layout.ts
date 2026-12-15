@@ -1,72 +1,15 @@
+import { assetForStyle, type AssetStyle } from "./asset-style";
+import manifest from "../../backend/assets/manifest.json";
 import type { Aggregate, Edge, Entity } from './live';
 
 export const MAX_VISIBLE_MODELS = 120;
 export const MAX_VISIBLE_LINES = 180;
 const MAX_VIRTUAL_SERVICES = 12;
 
-// Allowlisted GLB asset IDs; tested against backend/assets/manifest.json.
-export const ALLOWLISTED_ASSET_IDS: ReadonlySet<string> = new Set([
-  'application',
-  'database',
-  'message-broker',
-  'kafka',
-  'control-plane',
-  'ingress-controller',
-  'redis',
-  'vehicle-box',
-  'vehicle-semi',
-  'vehicle-van',
-  'vehicle-pickup',
-  'vehicle-car',
-  'vehicle-flat',
-  'island-1',
-  'island-2',
-  'island-3',
-  'island-4',
-  'tree',
-  'street-lamp',
-  'road-marking',
-  'crosswalk-marking',
-  'curb',
-  'shipping-container',
-  'cargo-ship',
-  'port-equipment',
-  'object-storage',
-  'search-engine',
-  'background-worker',
-  'external-system',
-  'application-compact',
-  'application-tower',
-  'application-lowrise',
-  'application-campus',
-  'control-plane-civic',
-  'kube-apiserver',
-  'kube-scheduler',
-  'kube-controller-manager',
-  'etcd',
-  'kubelet',
-  'kube-proxy',
-  'cargo-ship-v2',
-  'port-quay-v2',
-  'kubelet-depot',
-  'kube-proxy-switchyard',
-  'kube-scheduler-planning',
-  'kube-controller-operations',
-  'etcd-vault',
-  'external-lb-terminal',
-  'control-plane-dome',
-  'application-urban-small',
-  'application-urban-tower',
-  'application-industrial',
-  'harbor-logistics-warehouse',
-  'harbor-container-yard',
-  'ingress-dispatch-center',
-  'kube-proxy-utility',
-  'container-runtime-workshop',
-  'coredns-directory',
-  'object-storage-animated',
-  'container-runtime-animated',
-]);
+// Model IDs come from the same registry used by the Core classifier.
+export const ALLOWLISTED_ASSET_IDS: ReadonlySet<string> = new Set(
+  manifest.map((asset) => asset.id).filter((id) => /^[a-z0-9-]+$/.test(id)),
+);
 
 export type GroupMode = 'node' | 'namespace';
 export type LinkTier = 'observed' | 'inferred' | 'declared';
@@ -290,7 +233,7 @@ export function resolveAssetId(entity: Entity): string {
   const candidate = entity.asset?.asset_id?.trim();
   if (candidate && ALLOWLISTED_ASSET_IDS.has(candidate)) {
     const source = entity.asset?.classification_source;
-    if (source === 'override' || source === 'asset_hint') return candidate;
+    if (source === 'override' || source === 'asset_hint' || source === 'view_override') return candidate;
     if (candidate === 'application' && k === 'pod') {
       return resolveSystemPodLandmark(entity) ?? visualVariants.get(candidate) ?? candidate;
     }
@@ -308,6 +251,21 @@ export function resolveAssetId(entity: Entity): string {
   }
   if (k === 'job' || k === 'cronjob') return 'background-worker';
   return 'application';
+}
+
+const manifestTypes = new Map<string, string>(manifest.flatMap((asset) =>
+  asset.component_type ? [[asset.id, asset.component_type]] : [],
+));
+
+export function visualComponentType(entity: Entity, baseAsset = resolveAssetId(entity)): string | undefined {
+  return entity.asset?.component_type || manifestTypes.get(entity.asset?.asset_id || '') ||
+    manifestTypes.get(baseAsset) || (normalizeKind(entity) === 'pod' ? 'unknown' : undefined);
+}
+
+export function resolveStyledAssetId(entity: Entity, style: AssetStyle): string {
+  const asset = resolveAssetId(entity);
+  return entity.asset?.classification_source === "view_override"
+    ? asset : assetForStyle(asset, visualComponentType(entity, asset), style);
 }
 
 function buildingScale(kindNorm: string, assetId: string): number {
@@ -426,10 +384,11 @@ export function computeResourceMap(
   mode: GroupMode,
   memory: LayoutMemory,
   kind = 'pod',
+  assetStyle: AssetStyle = 'detailed',
 ): CityLayoutResult {
   return computeCityLayout(
     entities.filter((entity) => normalizeKind(entity) === kind && isRenderableEntity(entity, null)),
-    [], selected, groupModeForResource(kind, mode), memory,
+    [], selected, groupModeForResource(kind, mode), memory, false, [], assetStyle,
   );
 }
 
@@ -441,6 +400,7 @@ export function computeCityLayout(
   memory: LayoutMemory,
   includeObservedServices = false,
   flowEvidence: readonly Aggregate[] = [],
+  assetStyle: AssetStyle = "detailed",
 ): CityLayoutResult {
   memory.resetIfModeChanged(mode);
 
@@ -702,7 +662,7 @@ export function computeCityLayout(
     const islandBuildings: BuildingPlacement[] = [];
     for (const entry of raw.entries) {
       const kindNorm = normalizeKind(entry.entity);
-      const assetId = resolveAssetId(entry.entity);
+      const assetId = resolveStyledAssetId(entry.entity, assetStyle);
       const placement: BuildingPlacement = {
         uid: entry.entity.uid,
         entity: entry.entity,

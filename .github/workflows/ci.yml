@@ -58,8 +58,8 @@ jobs:
 
       - name: Verify embedded webui Go packages
         run: |
-          go -C backend vet -tags webui ./internal/webui ./internal/httpapi ./cmd/clusterium-core
-          go -C backend test -race -tags webui ./internal/webui ./internal/httpapi ./cmd/clusterium-core
+          go -C backend vet -tags webui ./internal/webui ./internal/httpapi ./cmd/clusterium-core ./cmd/clusterium-preview
+          go -C backend test -race -tags webui ./internal/webui ./internal/httpapi ./cmd/clusterium-core ./cmd/clusterium-preview
 
       - name: Lint and template Helm chart
         run: make helm

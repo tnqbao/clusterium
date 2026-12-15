@@ -10,7 +10,7 @@ type Pending = { key: string; path: THREE.Curve<THREE.Vector3>; bridge: THREE.Ve
 type Trip = { key: string; car: THREE.Group; path: THREE.Curve<THREE.Vector3>; started: number; duration: number; route: THREE.Line<THREE.BufferGeometry, THREE.LineBasicMaterial>; bridge?: THREE.Group };
 
 function specializedVehicle(assetId: string) {
-  if (assetId === 'database' || assetId === 'redis') return 'vehicle-box';
+  if (assetId === 'database' || assetId === 'database-generic' || assetId === 'redis' || assetId === 'cache-express') return 'vehicle-box';
   if (assetId === 'message-broker' || assetId === 'kafka') return 'vehicle-van';
   return undefined;
 }

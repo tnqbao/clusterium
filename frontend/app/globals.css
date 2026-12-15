@@ -955,3 +955,32 @@ select:focus-visible {
 .ops-embedded .toolbar .search-input { flex: 2 1 140px; min-width: 0; }
 .ops-embedded .workspace { flex-direction: row; overflow: hidden; }
 .ops-embedded .map { flex: 1 1 auto; height: auto; min-height: 0; }
+
+.map-json-button { white-space: nowrap; cursor: pointer; }
+.map-json-notice { font-size: .8rem; }
+.map-json-dialog {
+  width: min(92vw, 660px); max-height: 90dvh; overflow: auto; margin: auto;
+  padding: 1rem; border: 1px solid #45636b; border-radius: 12px;
+  background: #10232c; color: #ecf7fa;
+}
+.map-json-dialog::backdrop { background: rgba(4, 13, 17, .7); }
+.map-json-dialog h2 { font-size: 1.1rem; margin: 0 0 .45rem; }
+.map-json-dialog p, .map-json-dialog details { font-size: .85rem; margin: .45rem 0 .8rem; }
+.map-json-dialog label { display: flex; flex-direction: column; gap: .35rem; }
+.map-json-dialog textarea {
+  min-height: 13rem; resize: vertical; width: 100%; padding: .65rem;
+  border-radius: 6px; border: 1px solid #587781; background: #07171f; color: #d7eff1;
+  font: .85rem/1.45 ui-monospace, monospace;
+}
+.map-json-dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.map-json-uid, .map-json-error { overflow-wrap: anywhere; }
+.map-json-error { color: #ffaaa4; }
+.map-json-actions { display: flex; gap: .45rem; flex-wrap: wrap; justify-content: flex-end; }
+.map-json-actions button {
+  padding: .4rem .55rem; color: #ecf7fa; background: #254550;
+  border: 1px solid #587781; border-radius: 5px; cursor: pointer;
+}
+.map-json-actions .map-json-apply { background: #087579; }
+.map-mode-setting { display: flex; gap: .5rem; margin: .75rem 0; }
+.map-mode-setting button { padding: .4rem .65rem; color: #ecf7fa; background: #254550; border: 1px solid #587781; border-radius: 5px; cursor: pointer; }
+.map-mode-setting button[aria-pressed=true] { background: #087579; border-color: #83dccc; }
