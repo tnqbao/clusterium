@@ -33,6 +33,8 @@ jobs:
 
       - name: Set up Helm
         uses: azure/setup-helm@v4
+        with:
+          version: v3.22.1
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -53,13 +55,24 @@ jobs:
       - name: Run unit tests with race detector
         run: make race
 
-      - name: Build OCI runtime image layouts
-        run: make images
+      - name: Build and validate release artifacts without publishing
+        run: |
+          tag=$(awk '/^version:/ {print "v" $2}' deploy/helm/clusterium/Chart.yaml)
+          make images ARCH=amd64 IMAGE_TAG="$tag"
+          /usr/bin/python3 -c 'import yaml' || (sudo apt-get update && sudo apt-get install -y python3-yaml)
+          PYTHON=/usr/bin/python3 bash deploy/release/package.sh "$tag"
 
       - name: Verify embedded webui Go packages
         run: |
-          go -C backend vet -tags webui ./internal/webui ./internal/httpapi ./cmd/clusterium-core
-          go -C backend test -race -tags webui ./internal/webui ./internal/httpapi ./cmd/clusterium-core
+          go -C backend vet -tags webui ./internal/webui ./internal/httpapi ./cmd/clusterium-core ./cmd/clusterium-preview
+          go -C backend test -race -tags webui ./internal/webui ./internal/httpapi ./cmd/clusterium-core ./cmd/clusterium-preview
+
+      - name: Verify optional console UI and authorization
+        run: |
+          mkdir -p backend/cmd/clusterium-console/web
+          cp frontend/private-console/{app.js,index.html,sign-in.html,sign-in.js,style.css} backend/cmd/clusterium-console/web/
+          cp /etc/ssl/certs/ca-certificates.crt backend/cmd/clusterium-console/access-roots.pem
+          go -C backend test -race -tags consoleui ./cmd/clusterium-console
 
       - name: Lint and template Helm chart
         run: make helm

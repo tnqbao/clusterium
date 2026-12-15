@@ -1,0 +1,23 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: clusterium
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/tnqbao/clusterium.git
+    targetRevision: v1.0.0
+    path: deploy/helm/clusterium
+    helm:
+      releaseName: clusterium
+      parameters:
+        # Discovery only. Do not regenerate Agent credentials on each GitOps render.
+        - name: agent.enabled
+          value: "false"
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: clusterium
+  syncPolicy:
+    syncOptions:
+      - CreateNamespace=true

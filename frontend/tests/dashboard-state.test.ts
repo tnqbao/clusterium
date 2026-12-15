@@ -1,3 +1,4 @@
+import { resourceViewTab } from "../src/dashboard-state";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { collectRelated, MAX_ROWS, namespaceScope, paginate } from "../src/dashboard-state";
@@ -26,4 +27,11 @@ test("pagination clamps a page when a replacement snapshot has fewer rows", () =
 
 test("a search entered for a large namespace list cannot hide options after it shrinks", () => {
   assert.deepEqual(namespaceScope(["a","b"], "", "gone").choices, ["a","b"]);
+});
+
+test("embedded workspace returns from inventory-only kinds to the map", () => {
+  const namespace = resourceViewTab("topology", false, true);
+  assert.equal(namespace, "inventory");
+  assert.equal(resourceViewTab(namespace, true, true), "topology");
+  assert.equal(resourceViewTab("inventory", true, false), "inventory");
 });

@@ -1,0 +1,36 @@
+# Private implementation route for the public 3D map inside the root workspace.
+# web-route.yaml serves the framework assets, models and map data.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: clusterium-map-document
+  namespace: clusterium
+spec:
+  replacePath:
+    path: /
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: clusterium-map-document
+  namespace: clusterium
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    traefik.ingress.kubernetes.io/router.middlewares: clusterium-clusterium-map-document@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [clusterium.example.com]
+      secretName: clusterium-console-tls
+  rules:
+    - host: clusterium.example.com
+      http:
+        paths:
+          - path: /__map
+            pathType: Exact
+            backend:
+              service:
+                name: clusterium-core
+                port:
+                  name: http

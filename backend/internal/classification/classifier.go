@@ -19,6 +19,8 @@ const (
 	CategoryDatabase             = "Database"
 	CategoryCache                = "Cache"
 	CategoryMessageBroker        = "Message Broker"
+	CategoryEventStreaming       = "Event Streaming"
+	CategoryReverseProxy         = "Reverse Proxy"
 	CategoryObjectStorage        = "Object Storage"
 	CategorySearchEngine         = "Search Engine"
 	CategoryIngressController    = "Ingress Controller"
@@ -45,13 +47,19 @@ const (
 const defaultApplicationAssetID = "application"
 
 type manifestEntry struct {
-	ID string `json:"id"`
+	ID                string         `json:"id"`
+	ComponentCategory string         `json:"component_category"`
+	ComponentType     string         `json:"component_type"`
+	Variant           string         `json:"variant"`
+	Default           bool           `json:"default_for_type"`
+	Products          []productEntry `json:"products"`
 }
 
 // Classifier deterministically maps normalized Kubernetes entities to manifest assets.
 type Classifier struct {
 	manifestIDs map[string]struct{}
 	overrides   map[string]string
+	catalog     catalogIndex
 }
 
 // New constructs a Classifier from the embedded asset manifest and optional UID-to-manifest-ID overrides.
@@ -96,7 +104,12 @@ func New(overrides map[string]string) (*Classifier, error) {
 		copiedOverrides[uid] = assetID
 	}
 
+	catalog, err := newCatalog(entries)
+	if err != nil {
+		return nil, err
+	}
 	return &Classifier{
+		catalog:     catalog,
 		manifestIDs: manifestIDs,
 		overrides:   copiedOverrides,
 	}, nil
@@ -104,6 +117,10 @@ func New(overrides map[string]string) (*Classifier, error) {
 
 // Classify assigns a deterministic model.Asset to the given entity.
 func (c *Classifier) Classify(e model.Entity) model.Asset {
+	return c.catalog.annotate(c.classify(e), e)
+}
+
+func (c *Classifier) classify(e model.Entity) model.Asset {
 	// 1. Explicit UID override.
 	if e.UID != "" {
 		if assetID, ok := c.overrides[e.UID]; ok {
@@ -132,12 +149,19 @@ func (c *Classifier) Classify(e model.Entity) model.Asset {
 		}
 	}
 
-	// 3. Kubernetes component metadata.
+	// 3. Explicit functional metadata, followed by known Kubernetes components.
+	if asset, ok := c.catalog.matchExplicitRole(e); ok {
+		return asset
+	}
+	// Preserve detection for the control plane and node integrations.
 	if asset, ok := matchK8sComponent(e); ok {
 		return asset
 	}
 
 	// 4. Normalized image repository (ignoring tags, registries, digests).
+	if asset, ok := c.catalog.matchProduct(e); ok {
+		return asset
+	}
 	if asset, ok := matchImage(e); ok {
 		return asset
 	}
@@ -154,11 +178,18 @@ func (c *Classifier) Classify(e model.Entity) model.Asset {
 
 	// 7. Fallback Generic Workload using application id.
 	return model.Asset{
-		AssetID:              defaultApplicationAssetID,
+		AssetID:              c.fallbackID(),
 		Category:             CategoryGenericWorkload,
 		MatchedRule:          RulesVersion + "/fallback/generic-workload",
 		Evidence:             "fallback:kind=" + allowlistedKind(e.Kind),
 		ClassificationSource: SourceFallback,
 		Confidence:           0.30,
 	}
+}
+
+func (c *Classifier) fallbackID() string {
+	if id := c.catalog.types["unknown"]; id != "" {
+		return id
+	}
+	return defaultApplicationAssetID
 }

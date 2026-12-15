@@ -34,11 +34,12 @@ const INITIAL_STATE: ClusterState = {
  * React hook subscribing to Clusterium's live WebSocket stream with automatic
  * resume, backoff reconnect, and read-only REST topology fallback.
  */
-export function useCluster(options?: ClusterClientOptions): ClusterState {
+export function useCluster(options?: ClusterClientOptions, enabled = true): ClusterState {
   const [state, setState] = useState<ClusterState>(INITIAL_STATE);
   const baseUrl = options?.baseUrl;
 
   useEffect(() => {
+    if (!enabled) return;
     let active = true;
     const client = createClusterClient(options);
     const unsubscribe = client.subscribe((nextState) => {
@@ -57,7 +58,7 @@ export function useCluster(options?: ClusterClientOptions): ClusterState {
     };
     // Intentionally keyed on baseUrl so inline options objects do not reopen the socket.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [baseUrl]);
+  }, [baseUrl, enabled]);
 
   return state;
 }

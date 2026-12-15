@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="dark">
+  <title>Clusterium</title>
+  <link rel="icon" href="/clusterium-icon.png" type="image/png">
+  <link rel="stylesheet" href="/ops/style.css">
+  <script src="/ops/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Clusterium home">
+      <img src="/clusterium-icon.png" width="32" height="32" alt="">
+      <strong>Cluster<span>ium</span></strong>
+    </a>
+    <nav class="toolbar" aria-label="Workspace controls">
+      <select id="namespace" hidden aria-hidden="true"><option value="">All namespaces</option></select>
+      <div class="viewer-tools" id="viewer-tools" hidden>
+        <details id="account">
+          <summary aria-label="Viewer menu">Viewer <span aria-hidden="true">⌄</span></summary>
+          <div class="account-menu">
+            <span id="identity" role="status">Viewer</span>
+            <span id="mode" class="lock">View mode</span>
+            <button id="refresh" type="button">Refresh Pods</button>
+            <span id="stamp"></span>
+            <button id="control" type="button" disabled>Unlock control</button>
+            <button id="viewer-logout" type="button" hidden>Sign out</button>
+          </div>
+        </details>
+      </div>
+      <button id="open-share" type="button"><span data-copy="Share">Share</span></button>
+      <button id="open-settings" class="settings-trigger" type="button" data-label="Settings" title="Settings" aria-label="Settings">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2" fill="var(--panel)"/><circle cx="16" cy="12" r="2" fill="var(--panel)"/><circle cx="10" cy="18" r="2" fill="var(--panel)"/></svg>
+      </button>
+    </nav>
+  </header>
+  <dialog id="share-dialog" aria-labelledby="share-title">
+    <h2 id="share-title" data-copy="Sharing and access">Sharing and access</h2>
+    <label class="share-mode"><span data-copy="Access mode">Access mode</span>
+      <select id="share-mode">
+        <option value="guest" data-copy="Guest · public map">Guest · public map</option>
+        <option value="viewer" data-copy="Viewer · Pod logs">Viewer · Pod logs</option>
+        <option value="editor" disabled data-copy="Editor · not configured">Editor · not configured</option>
+      </select>
+    </label>
+    <p id="share-description">Anyone with this link can view the public map. No logs or control.</p>
+    <small class="share-limit" data-copy="Editor needs a separate write policy. Sharing never grants access.">Editor needs a separate write policy. Sharing never grants access.</small>
+    <label><span data-copy="Link">Link</span><input id="share-url" type="url" readonly></label>
+    <p id="share-status" role="status"></p>
+    <div class="actions"><a id="open-selected-mode" href="/" data-copy="Open mode">Open mode</a><button id="close-share" type="button" data-copy="Close">Close</button><button class="primary" id="copy-share" type="button" data-copy="Copy link">Copy link</button></div>
+  </dialog>
+  <dialog id="settings" aria-labelledby="settings-title">
+    <div class="settings-heading"><h2 id="settings-title" data-copy="Settings">Settings</h2><button id="close-settings" type="button" aria-label="Close settings" data-label="Close settings">×</button></div>
+    <label class="setting-language"><span data-copy="Language">Language</span><select id="language"><option value="en">English</option><option value="vi">Tiếng Việt</option></select></label>
+    <fieldset class="setting-group">
+      <legend data-copy="Monitoring">Monitoring</legend>
+      <div class="setting-switch">
+        <label id="traffic-label" data-copy="Live traffic (eBPF)">Live traffic (eBPF)</label>
+        <button id="show-traffic" class="traffic-switch" type="button" role="switch" aria-checked="true" aria-labelledby="traffic-label" aria-describedby="traffic-help"><span class="switch-track" aria-hidden="true"></span><span id="traffic-state" aria-hidden="true">On</span></button>
+      </div>
+      <p id="traffic-help" data-copy="When off, the map still updates resources but hides traffic lines and vehicles.">When off, the map still updates resources but hides traffic lines and vehicles.</p>
+      <p data-copy="Changes this browser only. It does not turn off node agents.">Changes this browser only. It does not turn off node agents.</p>
+    </fieldset>
+    <fieldset class="setting-group">
+      <legend data-copy="Map display">Map display</legend>
+      <div class="setting-switch">
+        <span data-copy="Asset detail">Asset detail</span>
+        <div class="settings-map-style" role="group" aria-label="Asset detail" data-label="Asset detail">
+          <button type="button" data-map-style="simple" aria-pressed="false" disabled>Simple</button>
+          <button type="button" data-map-style="detailed" aria-pressed="false" disabled>Detailed</button>
+        </div>
+      </div>
+      <details id="settings-map-json">
+        <summary data-copy="Edit mapping JSON">Edit mapping JSON</summary>
+        <p data-copy="Starts with the registered mappings and objects in the current map view. Changes are local to this browser.">Starts with the registered mappings and objects in the current map view. Changes are local to this browser.</p>
+        <p data-copy="Edit asset, add hidden: true, or use hiddenKinds and hiddenTypes. AutoAsset is the original model.">Edit asset, add hidden: true, or use hiddenKinds and hiddenTypes. AutoAsset is the original model.</p>
+        <label class="settings-map-editor"><span data-copy="Mapping JSON">Mapping JSON</span>
+          <textarea id="settings-map-draft" rows="14" maxlength="48000" spellcheck="false" autocapitalize="off" disabled></textarea>
+        </label>
+        <div class="actions">
+          <input id="settings-map-file" type="file" accept=".json,application/json" hidden>
+          <button id="settings-map-open" type="button" disabled data-copy="Open JSON file">Open JSON file</button>
+          <button id="settings-map-download" type="button" disabled data-copy="Download JSON">Download JSON</button>
+          <button id="settings-map-defaults" type="button" disabled data-copy="Reset draft">Reset draft</button>
+          <button id="settings-map-apply" class="primary" type="button" disabled data-copy="Apply">Apply</button>
+        </div>
+      </details>
+      <p id="settings-map-status" role="status"></p>
+    </fieldset>
+    <fieldset class="setting-group">
+      <legend data-copy="Cluster connection">Cluster connection</legend>
+      <strong>kubeconfig</strong><span class="server-badge" data-copy="Server-managed">Server-managed</span>
+      <p data-copy="Change credentials in the deployment, not in this public dashboard.">Change credentials in the deployment, not in this public dashboard.</p>
+    </fieldset>
+  </dialog>
+  <dialog id="challenge" aria-labelledby="control-title">
+    <form id="unlock" autocomplete="off">
+      <h2 id="control-title">Unlock control mode</h2>
+      <p>Sign in to confirm Control mode. Cluster writes are disabled.</p>
+      <label><span>Username</span> <input id="control-user" name="username" autocomplete="username" maxlength="64" spellcheck="false" required></label>
+      <label><span>Password</span> <input id="control-password" name="password" type="password" autocomplete="current-password" maxlength="128" required></label>
+      <p role="alert" id="control-error"></p>
+      <div class="actions"><button type="button" id="cancel">Cancel</button><button id="verify" class="primary" type="submit">Verify</button></div>
+    </form>
+  </dialog>
+  <main class="collapsed">
+    <section class="map-pane" aria-label="Cluster topology">
+      <iframe id="map" src="/__map?view=ops-map" title="Cluster topology map" referrerpolicy="no-referrer"></iframe>
+      <span role="status" id="notice"></span>
+    </section>
+    <aside id="side" aria-label="Pod inspector" hidden>
+      <div class="panel-heading"><strong>Pod inspector</strong><button type="button" id="close-side" aria-label="Close Pod inspector">×</button></div>
+      <div id="blank"><strong>No Pod selected</strong><p>Pick one on the map to see its details and logs here.</p></div>
+      <div id="selected" hidden>
+        <small id="scope"></small>
+        <h2 id="name"></h2>
+        <nav class="tabs" aria-label="Inspector">
+          <button type="button" id="show-info" aria-pressed="true">Overview</button>
+          <span id="log-tab-slot"></span>
+        </nav>
+        <section id="info">
+          <dl id="details"></dl>
+          <h3>Containers</h3>
+          <div id="containers"></div>
+        </section>
+        <section id="logs" hidden>
+          <label><span>Container</span> <select id="container"></select></label>
+          <div class="actions">
+            <label><input type="checkbox" id="previous"> <span>Previous instance</span></label>
+            <span id="log-load-slot"></span>
+            <button id="clear-log" type="button">Clear</button>
+          </div>
+          <p role="status" id="log-note"></p>
+          <pre tabindex="0" id="lines" hidden aria-label="Container log output"></pre>
+        </section>
+      </div>
+    </aside>
+  </main>
+  <footer class="bottom-dock">
+    <div class="dock-bar">
+      <button class="dock-tab" id="toggle" type="button" aria-controls="dock" aria-expanded="false"><b aria-hidden="true">&gt;_</b> <span>Terminal</span> <span id="caret" aria-hidden="true">⌃</span></button>
+      <span id="log-dock-slot"></span>
+      <span class="dock-note">Read-only</span>
+    </div>
+    <section id="dock" hidden aria-label="Read-only terminal" data-label="Read-only terminal">
+      <div class="terminal-title">
+        <span class="terminal-mark" aria-hidden="true">&gt;_</span>
+        <strong>kubectl</strong>
+        <span id="terminal-scope" class="terminal-scope" title="Map namespace"></span>
+        <div class="terminal-tools">
+          <button id="terminal-clear" type="button">Clear output</button>
+          <button id="terminal-expand" type="button" aria-pressed="false">
+            <span aria-hidden="true">⤢</span> <span data-copy="Expand">Expand</span>
+          </button>
+          <button id="close-terminal" type="button" data-label="Close terminal" aria-label="Close terminal">×</button>
+        </div>
+      </div>
+      <div class="tty-actions" role="group" aria-label="Suggested commands" data-label="Suggested commands">
+        <button type="button" data-command="kubectl get pods"><span data-copy="List Pods">List Pods</span></button>
+        <button type="button" data-command="kubectl get pods -A"><span data-copy="All namespaces">All namespaces</span></button>
+        <button type="button" data-command="kubectl describe pod POD"><span data-copy="Inspect Pod">Inspect Pod</span></button>
+        <span id="log-quick-slot"></span>
+        <button type="button" data-command="help"><span data-copy="Help">Help</span></button>
+        <span class="tty-history"><kbd>↑</kbd> <kbd>↓</kbd> <span data-copy="History">History</span></span>
+      </div>
+      <div id="output" role="log" aria-live="polite" tabindex="0" aria-label="Command output" data-label="Command output">
+        <p class="terminal-hint"><span data-copy="Start with List Pods, or type a command below.">Start with List Pods, or type a command below.</span></p>
+      </div>
+      <form id="query-form" autocomplete="off">
+        <span id="prompt" aria-hidden="true">guest@clusterium:~$</span>
+        <input type="text" id="query" aria-label="Terminal command" data-label="Terminal command" maxlength="384" spellcheck="false" autocapitalize="off" enterkeyhint="go" placeholder="kubectl get pods">
+        <button id="query-run" class="terminal-run" type="submit" disabled><span id="terminal-run-label">Run</span><kbd aria-hidden="true">↵</kbd></button>
+      </form>
+    </section>
+  </footer>
+</body>
+</html>

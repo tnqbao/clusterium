@@ -103,7 +103,7 @@ test("ALLOWLISTED_ASSET_IDS matches assets/manifest.json exactly", () => {
   }>;
 
   const manifestIds = new Set(manifest.map((entry) => entry.id));
-  assert.equal(manifest.length, 59);
+  assert.equal(manifestIds.size, manifest.length, "manifest has duplicate IDs");
   assert.equal(ALLOWLISTED_ASSET_IDS.size, manifestIds.size);
 
   for (const id of manifestIds) {
@@ -120,6 +120,36 @@ test("ALLOWLISTED_ASSET_IDS matches assets/manifest.json exactly", () => {
       `Extra allowlisted asset id not in manifest: ${id}`,
     );
   }
+});
+
+test("system Pods use stable architectural landmarks without overriding explicit or specialized models", () => {
+  const generic = {
+    asset_id: "application", category: "application", matched_rule: "default", evidence: "default",
+    classification_source: "rule", confidence: 1,
+  };
+  const fixtures = [
+    ["argocd", "argocd-application-controller-0", "application-campus"],
+    ["argocd", "argocd-applicationset-controller-75fcc-6kl2p", "application-lowrise"],
+    ["argocd", "argocd-server-988f-kqm5z", "application-urban-tower"],
+    ["argocd", "argocd-repo-server-75fcc-6kl2p", "application-industrial"],
+    ["keda", "keda-operator-6f5fbc-hdc4p", "background-worker"],
+    ["keda", "keda-operator-metrics-apiserver-6f5fbc-hdc4p", "application-tower"],
+    ["kube-system", "karpenter-provider-proxmox-6f5fbc-hdc4p", "application-campus"],
+    ["kube-system", "local-path-provisioner-86866d-6kl2p", "application-industrial"],
+    ["clusterium", "clusterium-agent-9v99d", "application-compact"],
+  ] as const;
+  for (const [namespace, name, expected] of fixtures) {
+    const pod = makeEntity("old-uid", { namespace, name, asset: generic });
+    assert.equal(resolveAssetId(pod), expected);
+    assert.equal(resolveAssetId({ ...pod, uid: "new-uid" }), expected);
+    assert.equal(ALLOWLISTED_ASSET_IDS.has(expected), true);
+    assert.equal(resolveAssetId({ ...pod, namespace: "workload" }), "application-urban-small");
+    assert.equal(resolveAssetId({ ...pod, asset: { ...generic, classification_source: "override" } }), "application");
+    assert.equal(resolveAssetId({ ...pod, asset: { ...generic, asset_id: "redis" } }), "redis");
+  }
+  assert.equal(resolveAssetId(makeEntity("pod", {
+    namespace: "argocd", name: "argocd-proxy-server-7fc8-96dn5", asset: generic,
+  })), "application-urban-small");
 });
 
 test("resolveAssetId rejects hostile or non-allowlisted IDs and falls back safely", () => {
@@ -598,4 +628,9 @@ test("a measured flow admits its actual Service before the derived edge", () => 
   assert.equal(present.buildings.length, 13);
   assert.equal(present.totalEligibleModels, 14);
   assert.equal(present.modelsCapped, true);
+});
+
+test("only the system kube-dns Service shares CoreDNS architecture", () => {
+  assert.equal(resolveAssetId(makeEntity("dns", { kind: "Service", name: "kube-dns", namespace: "kube-system" })), "coredns-directory");
+  assert.equal(resolveAssetId(makeEntity("same-name", { kind: "Service", name: "kube-dns", namespace: "production" })), "kube-proxy-switchyard");
 });

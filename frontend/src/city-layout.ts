@@ -1,71 +1,15 @@
+import { assetForStyle, type AssetStyle } from "./asset-style";
+import manifest from "../../backend/assets/manifest.json";
 import type { Aggregate, Edge, Entity } from './live';
 
 export const MAX_VISIBLE_MODELS = 120;
 export const MAX_VISIBLE_LINES = 180;
 const MAX_VIRTUAL_SERVICES = 12;
 
-// Exact 59 allowlisted GLB asset IDs from assets/manifest.json.
-export const ALLOWLISTED_ASSET_IDS: ReadonlySet<string> = new Set([
-  'application',
-  'database',
-  'message-broker',
-  'control-plane',
-  'ingress-controller',
-  'redis',
-  'vehicle-box',
-  'vehicle-semi',
-  'vehicle-van',
-  'vehicle-pickup',
-  'vehicle-car',
-  'vehicle-flat',
-  'island-1',
-  'island-2',
-  'island-3',
-  'island-4',
-  'tree',
-  'street-lamp',
-  'road-marking',
-  'crosswalk-marking',
-  'curb',
-  'shipping-container',
-  'cargo-ship',
-  'port-equipment',
-  'object-storage',
-  'search-engine',
-  'background-worker',
-  'external-system',
-  'application-compact',
-  'application-tower',
-  'application-lowrise',
-  'application-campus',
-  'control-plane-civic',
-  'kube-apiserver',
-  'kube-scheduler',
-  'kube-controller-manager',
-  'etcd',
-  'kubelet',
-  'kube-proxy',
-  'cargo-ship-v2',
-  'port-quay-v2',
-  'kubelet-depot',
-  'kube-proxy-switchyard',
-  'kube-scheduler-planning',
-  'kube-controller-operations',
-  'etcd-vault',
-  'external-lb-terminal',
-  'control-plane-dome',
-  'application-urban-small',
-  'application-urban-tower',
-  'application-industrial',
-  'harbor-logistics-warehouse',
-  'harbor-container-yard',
-  'ingress-dispatch-center',
-  'kube-proxy-utility',
-  'container-runtime-workshop',
-  'coredns-directory',
-  'object-storage-animated',
-  'container-runtime-animated',
-]);
+// Model IDs come from the same registry used by the Core classifier.
+export const ALLOWLISTED_ASSET_IDS: ReadonlySet<string> = new Set(
+  manifest.map((asset) => asset.id).filter((id) => /^[a-z0-9-]+$/.test(id)),
+);
 
 export type GroupMode = 'node' | 'namespace';
 export type LinkTier = 'observed' | 'inferred' | 'declared';
@@ -168,6 +112,13 @@ export function normalizeKind(entity: Entity): string {
   return (entity.resource_kind || entity.kind || '').trim().toLowerCase();
 }
 
+/** Current evidence only: restarts, an unready probe or a previous exit are not a crash. */
+export function podAlert(entity: Entity): 'crash' | 'pending' | undefined {
+  if (normalizeKind(entity) !== 'pod' || entity.terminating || entity.phase === 'Succeeded') return;
+  if (entity.pod_failure || entity.phase === 'Failed' || entity.phase === 'CrashLoopBackOff') return 'crash';
+  if (entity.phase === 'Pending') return 'pending';
+}
+
 export function isRenderableEntity(entity: Entity, selected: string | null): boolean {
   if (!entity.uid) return false;
   if (selected && entity.uid === selected) return true;
@@ -191,9 +142,13 @@ function entityPriority(entity: Entity, selected: string | null): number {
     return 2;
   }
   if (k === 'ingress' || k === 'service') return 3;
-  if (k === 'pod') return 4;
-  if (k === 'replicaset' || k === 'replicationcontroller') return 5;
-  return 6;
+  if (k === 'pod') {
+    // Keep alerts inside the model cap, without displacing the user's selection.
+    const alert = podAlert(entity);
+    return alert === 'crash' ? 4 : alert === 'pending' ? 5 : 6;
+  }
+  if (k === 'replicaset' || k === 'replicationcontroller') return 7;
+  return 8;
 }
 
 const visualVariants = new Map([
@@ -248,17 +203,47 @@ export function isControlPlaneNode(entity: Entity): boolean {
   return normalizeKind(entity) === 'node' && entity.control_plane === true;
 }
 
+// Only change generic Pod architecture. These name + namespace pairs provide
+// visual landmarks, not inferred runtime identity, health, or network roles.
+const systemPodLandmarks: readonly [readonly string[], RegExp, string][] = [
+  [['argocd'], /^argocd-application-controller(?:-[a-z0-9]+)*$/, 'application-campus'],
+  [['argocd'], /^argocd-applicationset-controller(?:-[a-z0-9]+)*$/, 'application-lowrise'],
+  [['argocd'], /^argocd-server(?:-[a-z0-9]+)*$/, 'application-urban-tower'],
+  [['argocd'], /^argocd-repo-server(?:-[a-z0-9]+)*$/, 'application-industrial'],
+  [['argocd'], /^argocd-dex-server(?:-[a-z0-9]+)*$/, 'application-compact'],
+  [['argocd'], /^argocd-(?:notifications-controller|image-updater)(?:-[a-z0-9]+)*$/, 'background-worker'],
+  [['keda', 'kube-system'], /^keda-operator-metrics-apiserver(?:-[a-z0-9]+)*$/, 'application-tower'],
+  [['keda', 'kube-system'], /^keda-admission-webhooks(?:-[a-z0-9]+)*$/, 'application-compact'],
+  [['keda', 'kube-system'], /^keda-operator(?:-[a-z0-9]+)*$/, 'background-worker'],
+  [['karpenter', 'kube-system'], /^karpenter(?:-provider-proxmox)?(?:-[a-z0-9]+)*$/, 'application-campus'],
+  [['clusterium'], /^clusterium-agent(?:-[a-z0-9]+)*$/, 'application-compact'],
+  [['clusterium'], /^clusterium-private-console(?:-[a-z0-9]+)*$/, 'application-lowrise'],
+  [['kube-system'], /^local-path-provisioner(?:-[a-z0-9]+)*$/, 'application-industrial'],
+];
+
+function resolveSystemPodLandmark(entity: Entity): string | undefined {
+  const namespace = entity.namespace;
+  if (!namespace) return;
+  return systemPodLandmarks.find(([namespaces, names]) =>
+    namespaces.includes(namespace) && names.test(entity.name))?.[2];
+}
+
 export function resolveAssetId(entity: Entity): string {
+  const k = normalizeKind(entity);
   const candidate = entity.asset?.asset_id?.trim();
   if (candidate && ALLOWLISTED_ASSET_IDS.has(candidate)) {
     const source = entity.asset?.classification_source;
-    if (source === 'override' || source === 'asset_hint') return candidate;
+    if (source === 'override' || source === 'asset_hint' || source === 'view_override') return candidate;
+    if (candidate === 'application' && k === 'pod') {
+      return resolveSystemPodLandmark(entity) ?? visualVariants.get(candidate) ?? candidate;
+    }
     return visualVariants.get(candidate) ?? candidate;
   }
-  const k = normalizeKind(entity);
+  if (!candidate && k === 'pod') return resolveSystemPodLandmark(entity) ?? 'application';
   if (k === 'node') return isControlPlaneNode(entity) ? 'control-plane-dome' : 'application';
   if (k === 'ingress') return 'ingress-dispatch-center';
   if (k === 'service') {
+    if (entity.namespace === 'kube-system' && entity.name === 'kube-dns') return 'coredns-directory';
     const st = (entity.service_type || '').toLowerCase();
     if (st === 'loadbalancer') return 'external-lb-terminal';
     if (st === 'externalname') return 'external-system';
@@ -266,6 +251,21 @@ export function resolveAssetId(entity: Entity): string {
   }
   if (k === 'job' || k === 'cronjob') return 'background-worker';
   return 'application';
+}
+
+const manifestTypes = new Map<string, string>(manifest.flatMap((asset) =>
+  asset.component_type ? [[asset.id, asset.component_type]] : [],
+));
+
+export function visualComponentType(entity: Entity, baseAsset = resolveAssetId(entity)): string | undefined {
+  return entity.asset?.component_type || manifestTypes.get(entity.asset?.asset_id || '') ||
+    manifestTypes.get(baseAsset) || (normalizeKind(entity) === 'pod' ? 'unknown' : undefined);
+}
+
+export function resolveStyledAssetId(entity: Entity, style: AssetStyle): string {
+  const asset = resolveAssetId(entity);
+  return entity.asset?.classification_source === "view_override"
+    ? asset : assetForStyle(asset, visualComponentType(entity, asset), style);
 }
 
 function buildingScale(kindNorm: string, assetId: string): number {
@@ -367,6 +367,31 @@ function slotCoordinates(plotIndex: number): { localX: number; localZ: number; s
   return { localX, localZ, streetZ, col, block };
 }
 
+/** Inventory and static topology remain available outside the Pod map. */
+export const PRIMARY_RESOURCE_KINDS = [
+  ['pod', 'Pods'], ['node', 'Nodes'], ['service', 'Services'], ['ingress', 'Ingresses'],
+  ['deployment', 'Deployments'], ['statefulset', 'StatefulSets'], ['daemonset', 'DaemonSets'],
+  ['replicaset', 'ReplicaSets'], ['job', 'Jobs'], ['cronjob', 'CronJobs'],
+] as const;
+
+export function groupModeForResource(kind: string, preferred: GroupMode): GroupMode {
+  return kind === 'pod' ? preferred : kind === 'node' ? 'node' : 'namespace';
+}
+
+export function computeResourceMap(
+  entities: readonly Entity[],
+  selected: string | null,
+  mode: GroupMode,
+  memory: LayoutMemory,
+  kind = 'pod',
+  assetStyle: AssetStyle = 'detailed',
+): CityLayoutResult {
+  return computeCityLayout(
+    entities.filter((entity) => normalizeKind(entity) === kind && isRenderableEntity(entity, null)),
+    [], selected, groupModeForResource(kind, mode), memory, false, [], assetStyle,
+  );
+}
+
 export function computeCityLayout(
   entities: readonly Entity[],
   edges: readonly Edge[],
@@ -375,12 +400,14 @@ export function computeCityLayout(
   memory: LayoutMemory,
   includeObservedServices = false,
   flowEvidence: readonly Aggregate[] = [],
+  assetStyle: AssetStyle = "detailed",
 ): CityLayoutResult {
   memory.resetIfModeChanged(mode);
 
   const deduped = new Map<string, Entity>();
   for (const e of entities) {
-    if (isRenderableEntity(e, selected) && (mode === 'node' ? physicalNodeName(e) : normalizeKind(e) !== 'node')) {
+    const eligibleInMode = mode === 'node' ? physicalNodeName(e) || podAlert(e) : normalizeKind(e) !== 'node';
+    if (isRenderableEntity(e, selected) && eligibleInMode) {
       deduped.set(e.uid, e);
     }
   }
@@ -441,9 +468,12 @@ export function computeCityLayout(
   const grouped = new Map<string, { title: string; subtitle: string; items: Entity[] }>();
 
   for (const entity of chosenEntities) {
+    const node = mode === 'node' ? physicalNodeName(entity) : undefined;
     const info = virtualServices.has(entity.uid)
       ? { key: 'virtual:services', title: 'Observed Services', subtitle: 'Virtual · not a node' }
-      : resolveIslandIdentity(entity, mode === 'node' ? physicalNodeName(entity) : undefined);
+      : mode === 'node' && !node
+        ? { key: 'virtual:unscheduled', title: 'Unscheduled', subtitle: 'No node assigned' }
+        : resolveIslandIdentity(entity, node);
     let bucket = grouped.get(info.key);
     if (!bucket) {
       bucket = { title: info.title, subtitle: info.subtitle, items: [] };
@@ -632,7 +662,7 @@ export function computeCityLayout(
     const islandBuildings: BuildingPlacement[] = [];
     for (const entry of raw.entries) {
       const kindNorm = normalizeKind(entry.entity);
-      const assetId = resolveAssetId(entry.entity);
+      const assetId = resolveStyledAssetId(entry.entity, assetStyle);
       const placement: BuildingPlacement = {
         uid: entry.entity.uid,
         entity: entry.entity,
