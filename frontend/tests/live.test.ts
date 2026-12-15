@@ -982,3 +982,30 @@ test("only explicit valid live delta markers are parsed as live", () => {
   assert.deepEqual(parseStreamMessage({type:"deltas",deltas:[],live:false}), {type:"deltas",deltas:[]});
   assert.equal(parseStreamMessage({type:"deltas",deltas:[],live:"true"}), null);
 });
+
+test("dismantle cues require an actual placed Pod ending in a committed live frame", () => {
+  const store = new ClusterStore();
+  const pod = { ...makeEntity("api-v1"), node_name: "node-1" };
+  const other = { ...makeEntity("service"), kind: "Service", node_name: "node-1" };
+  const entity = (sequence: number, value: Entity): Delta => ({
+    epoch: "roll", sequence, type: "entity_upsert", id: value.uid, entity: value,
+  });
+  const remove = (sequence: number, id: string): Delta => ({ epoch: "roll", sequence, type: "entity_remove", id });
+  store.replaceSnapshot({ epoch: "roll", sequence: 0, entities: [pod, other, makeEntity("unplaced")],
+    edges: [], flows: [], agents: [] });
+  const retiring = { ...pod, terminating: true };
+  assert.equal(store.applyDeltas([entity(1, retiring)], false).podEnds, undefined);
+  assert.equal(store.applyDeltas([entity(2, pod)], true).podStarts, undefined);
+  assert.equal(store.applyDeltas([remove(3, other.uid), remove(4, "unplaced"), remove(5, "missing")], true).podEnds, undefined);
+  assert.equal(store.applyDeltas([remove(6, pod.uid), entity(7, pod)], true).podEnds, undefined);
+  assert.equal(store.applyDeltas([entity(8, retiring), entity(9, pod)], true).podEnds, undefined);
+  assert.deepEqual(store.applyDeltas([entity(10, retiring)], true).podEnds, [pod.uid]);
+  assert.equal(store.applyDeltas([entity(11, retiring)], true).podEnds, undefined);
+  assert.equal(store.applyDeltas([remove(12, pod.uid), remove(14, "gap")], true).podEnds, undefined);
+  const replacement = { ...pod, uid: "api-v2" };
+  const batch = store.applyDeltas([remove(12, pod.uid), entity(13, replacement)], true);
+  assert.deepEqual(batch.podEnds, [pod.uid]);
+  assert.deepEqual(batch.podStarts, [replacement.uid]);
+  assert.equal(store.applyDeltas([remove(12, pod.uid)], true).podEnds, undefined);
+  assert.deepEqual(store.applyDeltas([remove(14, replacement.uid)], true).podEnds, [replacement.uid]);
+});

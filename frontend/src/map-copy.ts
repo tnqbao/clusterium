@@ -39,7 +39,7 @@ const vietnamese: Readonly<Record<string, string>> = {
   "Reset": "Đặt lại",
   "Reset view": "Đặt lại góc nhìn",
   "Fit isometric camera to cluster islands": "Căn góc nhìn cho vừa bản đồ cluster",
-  "Control plane": "Control plane",
+  "Control plane": "Mặt phẳng điều khiển",
   "Pause illustrative model motion; it does not represent network traffic": "Tạm dừng chuyển động minh họa, không ảnh hưởng traffic mạng",
   "Reduced motion": "Giảm chuyển động",
   "Resume motion": "Tiếp tục chuyển động",

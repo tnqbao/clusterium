@@ -11,7 +11,7 @@
   <a href="docs/architecture.md">Architecture</a>
 </p>
 
-**Did your replicas land on three nodes or just one?** Clusterium turns Kubernetes topology into a live, read-only map. Group Pods by node and each node becomes an island, each Pod a building. Pick a namespace to see where its workloads run.
+**Did your replicas land on three nodes or just one?** Clusterium turns Kubernetes topology into a live, read-only map. Group Pods by node and each node becomes an island, each Pod a building. Kubernetes-identified control-plane nodes carry a **Control plane** badge. Pick a namespace to see where its workloads run.
 
 [![Clusterium showing Pods grouped by node on a sample Kubernetes cluster](docs/images/clusterium-v1.png)](docs/images/clusterium-v1-demo.gif)
 
@@ -23,6 +23,7 @@
 
 - **Recognize workloads.** Look for the PostgreSQL warehouse, the RabbitMQ sorting depot or the globe on the CoreDNS directory. Switch between **Simple** and **Detailed** in **Settings**, or [customize the mapping](docs/asset-catalog.md#map-display-preferences-and-service-visuals) in your browser.
 - **Find a stuck Pod.** A yellow clock marks a Pending Pod. A red exclamation point marks a failure such as CrashLoopBackOff. Select either to inspect the Pod.
+- **Watch live rollout changes.** As a visible Pod terminates or disappears, its building dismantles; a newly scheduled replacement rises with a crane. Motion follows Pod events, not an inferred rollout, and can be paused.
 - **Follow observed traffic.** With the optional eBPF Agent, vehicles show the direction of new traffic between visible Pods. If only the Service IP is known, Clusterium won’t guess the backend.
 
 ## Quick start

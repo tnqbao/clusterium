@@ -6,10 +6,10 @@ import { publicPath } from "./public-path";
 
 type PreviewRecord = { id: string; key: string; accent?: string; trim?: string; product?: string; title: string; category: string; type: string };
 
-export function useCatalogPreview(): ClusterState {
+export function useCatalogPreview(enabled = true): ClusterState {
   const [state, setState] = useState<ClusterState>({ snapshot: null, status: "connecting", error: null });
   useEffect(() => {
-    if (!publicPath) return;
+    if (!publicPath || !enabled) return;
     const abort = new AbortController();
     void fetch(publicPath + "/catalog.json", { signal: abort.signal })
       .then(async (response) => {
@@ -34,6 +34,6 @@ export function useCatalogPreview(): ClusterState {
         if (!abort.signal.aborted) setState({ snapshot: null, status: "connecting", error: "Catalog unavailable" });
       });
     return () => abort.abort();
-  }, []);
+  }, [enabled]);
   return state;
 }
