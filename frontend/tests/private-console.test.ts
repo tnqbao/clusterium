@@ -48,7 +48,7 @@ class Element {
 }
 
 type FixtureCall = {url: string; body?: string; method: string; headers: Record<string,string>};
-type FixtureResponse = {status: number; data?: unknown};
+type FixtureResponse = {status: number; data?: unknown; actionError?: string};
 async function workspace(search: string, options: {admin?: boolean; reply?: (call: FixtureCall) => FixtureResponse | undefined} = {}) {
   const script = await readFile(new URL("../private-console/app.js", import.meta.url), "utf8");
   const elements = new Map<string, Element>();
@@ -115,7 +115,9 @@ async function workspace(search: string, options: {admin?: boolean; reply?: (cal
       const call = {url, method, body, headers};
       calls.push(call);
       const custom = options.reply?.(call);
-      if (custom) return {status: custom.status, ok: custom.status < 300, json: async () => custom.data};
+      if (custom) return {status: custom.status, ok: custom.status < 300, json: async () => custom.data,
+        headers: {get(name: string) { return name === "X-Clusterium-Action-Error" ? custom.actionError ?? null : null; }},
+      };
       if (url.endsWith("/pods") && holdInventory) {
         const wait = holdInventory;
         holdInventory = undefined;
@@ -393,6 +395,7 @@ test("guest, share and Viewer cannot open privileged resources or prepare writes
     const requests = work.requests.length;
     assert.match(await work.submit("kubectl get events -n storefront"), /Admin access required/);
     assert.match(await work.submit("kubectl rollout restart deployment api -n storefront"), /Admin access required/);
+    assert.match(await work.submit("kubectl rollout restart statefulset/postgresql-test -n storefront"), /Admin access required/);
     assert.match(await work.submit("kubectl scale deployment api --replicas=3 -n storefront"), /Admin access required/);
     assert.equal(work.requests.length, requests);
     if (search.includes("share")) {
@@ -436,6 +439,61 @@ test("admin scale preview shows target and current→desired and makes one confi
   assert.equal(writes.length, 1);
   assert.deepEqual(JSON.parse(writes[0].body!), {confirmation: "f".repeat(64)});
   assert.doesNotMatch(work.get("output").content(), /f{64}/);
+});
+
+const statefulRestart = "kubectl rollout restart statefulset/postgresql-test -n storefront";
+function statefulFixture(call: FixtureCall, overrides = {}): FixtureResponse | undefined {
+  if (call.url.endsWith("/prepare")) return {status: 200, data: {
+    ...JSON.parse(call.body!), confirmation: "f".repeat(64), currentReplicas: 2, replicas: 2,
+    expiresAt: new Date(Date.now() + 30000).toISOString(), ...overrides,
+  }};
+  if (call.url.endsWith("/confirm")) return {status: 200, data: {
+    accepted: true, kind: "statefulset", action: "restart", namespace: "storefront", name: "postgresql-test", replicas: 2,
+  }};
+}
+
+test("StatefulSet restart submits a typed named target and waits for explicit confirmation", async () => {
+  const work = await workspace("?mode=private", {admin: true, reply: statefulFixture});
+  const waiting = work.submit(statefulRestart);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  const prepare = work.calls.filter(call => call.url.endsWith("/prepare"));
+  assert.deepEqual(prepare.map(call => JSON.parse(call.body!)), [
+    {kind:"statefulset", action:"restart", namespace:"storefront", name:"postgresql-test"},
+  ]);
+  assert.equal(work.get("admin-confirm").open, true);
+  assert.equal(work.get("admin-confirm-target").textContent, "StatefulSet storefront/postgresql-test");
+  assert.match(work.get("admin-confirm-impact").textContent, /replicas remain 2/i);
+  assert.equal(work.calls.filter(call => call.url.endsWith("/confirm")).length, 0);
+  await work.get("admin-confirm-form").onsubmit!({preventDefault() {}});
+  assert.match(await waiting, /Watch the StatefulSet rollout/);
+  assert.deepEqual(work.calls.filter(call => call.url.endsWith("/confirm")).map(call => JSON.parse(call.body!)),
+    [{confirmation: "f".repeat(64)}]);
+});
+
+test("StatefulSet restart rejects the wrong preview kind, malformed command and unauthorized namespace", async () => {
+  const work = await workspace("?mode=private", {admin: true, reply: call => statefulFixture(call, {kind: "deployment"})});
+  const requests = work.calls.length;
+  assert.match(await work.submit("kubectl rollout restart statefulset postgresql-test -n storefront"), /statefulset\/NAME -n NAMESPACE/);
+  assert.match(await work.submit("kubectl rollout restart statefulset/postgresql-test -n other"), /authorized namespace/);
+  assert.match(await work.submit("kubectl scale statefulset/postgresql-test --replicas=3 -n storefront"), /Unsupported command/);
+  assert.equal(work.calls.length, requests);
+  assert.match(await work.submit(statefulRestart), /Could not read/);
+  assert.equal(work.get("admin-confirm").open, false);
+  assert.equal(work.calls.filter(call => call.url.endsWith("/confirm")).length, 0);
+});
+
+test("action failures distinguish missing grant, Kubernetes RBAC and unsupported rollout strategy", async () => {
+  for (const [status, actionError, message] of [
+    [403, "grant-required", /not enabled for the named target/],
+    [403, "rbac-denied", /ServiceAccount permissions/],
+    [409, "restart-strategy", /unpartitioned RollingUpdate/],
+  ] as const) {
+    const work = await workspace("?mode=private", {admin: true, reply: call =>
+      call.url.endsWith("/prepare") ? {status, actionError} : undefined});
+    assert.match(await work.submit(statefulRestart), message);
+    assert.equal(work.get("admin-confirm").open, false);
+    assert.equal(work.calls.filter(call => call.url.endsWith("/confirm")).length, 0);
+  }
 });
 
 test("malformed, mismatched or expired previews cannot be confirmed", async () => {
