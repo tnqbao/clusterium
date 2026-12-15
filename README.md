@@ -15,9 +15,9 @@
 
 [![Clusterium showing Pods grouped by node on a sample Kubernetes cluster](docs/images/clusterium-v1.png)](docs/images/clusterium-v1-demo.gif)
 
-[Download the 13-second demo video](docs/images/clusterium-v1-demo.mp4).
+[Watch the 13-second crash and rollout demo](docs/images/clusterium-v1-demo.mp4).
 
-*Click the screenshot to see how to filter a sample cluster by namespace and inspect a Pod.*
+*In a simulated cluster, a Pod enters CrashLoopBackOff. A Deployment rollout then replaces it, and Clusterium animates the replacement as it is scheduled and becomes Ready.*
 
 ## Read the map
 
