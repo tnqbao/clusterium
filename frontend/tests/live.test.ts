@@ -1009,3 +1009,82 @@ test("dismantle cues require an actual placed Pod ending in a committed live fra
   assert.equal(store.applyDeltas([remove(12, pod.uid)], true).podEnds, undefined);
   assert.deepEqual(store.applyDeltas([remove(14, replacement.uid)], true).podEnds, [replacement.uid]);
 });
+
+test("pod motion survives unrelated live frames until the presented snapshot is acknowledged", () => {
+  const socket = new MockWebSocket("ws://clusterium.local/api/v1/stream");
+  const client = new ClusterClient({ baseUrl: "http://clusterium.local", webSocketFactory: () => socket });
+  const pod = { ...makeEntity("retiring"), node_name: "worker-1" };
+  const snapshot = (sequence: number) => ({
+    type: "snapshot", snapshot: { epoch: "roll", sequence, entities: [pod], edges: [], flows: [], agents: [] },
+  });
+  const emit = (sequence: number, entity: Entity, live = true) => socket.emitMessage({
+    type: "deltas", live, deltas: [{ epoch: "roll", sequence, id: entity.uid, type: "entity_upsert", entity }],
+  });
+  client.start();
+  try {
+    socket.open();
+    socket.emitMessage(snapshot(0));
+    emit(1, { ...pod, terminating: true });
+    const first = client.getState();
+    assert.deepEqual(first.podEnds, [pod.uid]);
+    emit(2, { ...makeEntity("workload"), kind: "Deployment" });
+    assert.strictEqual(client.getState().podEnds, first.podEnds, "stream churn retains the exact cue reference");
+    emit(3, { ...makeEntity("replacement"), node_name: "worker-1" });
+    assert.deepEqual(client.getState().podStarts, ["replacement"]);
+    client.acknowledgePodMotion(first);
+    assert.equal(client.getState().podEnds, undefined);
+    assert.deepEqual(client.getState().podStarts, ["replacement"], "older acknowledgement cannot remove a newer cue");
+    const presented = client.getState();
+    client.acknowledgePodMotion(presented);
+    assert.equal(client.getState().podStarts, undefined);
+    emit(4, { ...makeEntity("historical"), node_name: "worker-1" }, false);
+    assert.equal(client.getState().podStarts, undefined);
+
+    socket.emitMessage(snapshot(5));
+    emit(6, { ...pod, terminating: true });
+    assert.deepEqual(client.getState().podEnds, [pod.uid]);
+    socket.emitMessage(snapshot(7));
+    assert.equal(client.getState().podEnds, undefined, "fresh snapshots clear old cues");
+    emit(8, { ...pod, terminating: true });
+    assert.deepEqual(client.getState().podEnds, [pod.uid]);
+    socket.emitClose();
+    assert.equal(client.getState().podEnds, undefined, "disconnect does not leave old cues for replay");
+  } finally {
+    client.close();
+  }
+});
+
+test("unpresented lifecycle cues keep the latest state per UID and stay within one batch", () => {
+  const socket = new MockWebSocket("ws://clusterium.local/api/v1/stream");
+  const client = new ClusterClient({ baseUrl: "http://clusterium.local", webSocketFactory: () => socket });
+  client.start();
+  try {
+    socket.open();
+    socket.emitMessage({ type: "snapshot", snapshot: {
+      epoch: "roll", sequence: 0, entities: [], edges: [], flows: [], agents: [],
+    } });
+    const pod = (uid: string) => ({ ...makeEntity(uid), node_name: "worker-1" });
+    const upsert = (entity: Entity, sequence: number) => ({
+      epoch: "roll", sequence, id: entity.uid, type: "entity_upsert", entity,
+    });
+    socket.emitMessage({ type: "deltas", live: true, deltas: Array.from({ length: 500 },
+      (_, i) => upsert(pod("pod-" + i), i + 1),
+    ) });
+    assert.equal(client.getState().podStarts?.length, 500);
+    const oldState = client.getState();
+    socket.emitMessage({ type: "deltas", live: true, deltas: [
+      upsert({ ...pod("pod-499"), terminating: true }, 501),
+      upsert(pod("replacement"), 502),
+    ] });
+    const latest = client.getState();
+    assert.equal(latest.podStarts?.length, 499);
+    assert.equal(latest.podStarts?.includes("pod-0"), false, "the oldest cue is dropped");
+    assert.equal(latest.podStarts?.includes("pod-499"), false, "a terminal cue supersedes unpresented construction");
+    assert.deepEqual(latest.podEnds, ["pod-499"]);
+    client.acknowledgePodMotion(oldState);
+    assert.deepEqual(client.getState().podStarts, ["replacement"]);
+    assert.deepEqual(client.getState().podEnds, ["pod-499"]);
+  } finally {
+    client.close();
+  }
+});

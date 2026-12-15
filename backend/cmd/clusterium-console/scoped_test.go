@@ -26,17 +26,21 @@ import (
 )
 
 const (
-	scopeTestGrant = "shop/api:scale,shop/api:restart"
-	scaleAction    = `{"action":"scale","namespace":"shop","name":"api","replicas":4}`
-	restartAction  = `{"action":"restart","namespace":"shop","name":"api"}`
+	scopeTestGrant        = "shop/api:scale,shop/api:restart"
+	scaleAction           = `{"action":"scale","namespace":"shop","name":"api","replicas":4}`
+	restartAction         = `{"action":"restart","namespace":"shop","name":"api"}`
+	statefulRestartAction = `{"kind":"statefulset","action":"restart","namespace":"shop","name":"api"}`
+	statefulGrant         = "shop/statefulset/api:restart"
 )
 
 type fakeScoped struct {
-	target   *appsv1.Deployment
-	wrote    []deployPlan
-	getCount int
-	afterGet func()
-	err      error
+	target           *appsv1.Deployment
+	stateful         *appsv1.StatefulSet
+	getStatefulCount int
+	wrote            []workloadPlan
+	getCount         int
+	afterGet         func()
+	err              error
 }
 
 func demoDeployment() *appsv1.Deployment {
@@ -52,7 +56,11 @@ func (f *fakeScoped) getDeployment(_ context.Context, _, _ string) (*appsv1.Depl
 	}
 	return f.target, nil
 }
-func (f *fakeScoped) mutate(_ context.Context, p deployPlan, _ time.Time) error {
+func (f *fakeScoped) getStatefulSet(_ context.Context, _, _ string) (*appsv1.StatefulSet, error) {
+	f.getStatefulCount++
+	return f.stateful, f.err
+}
+func (f *fakeScoped) mutate(_ context.Context, p workloadPlan, _ time.Time) error {
 	f.wrote = append(f.wrote, p)
 	return f.err
 }
@@ -87,9 +95,16 @@ type scopedFixture struct {
 
 func newScopedFixture(t *testing.T, grants string) *scopedFixture {
 	t.Helper()
-	f := &scopedFixture{now: time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC), enabled: true, kube: &fakeScoped{target: demoDeployment()}}
+	return newWorkloadFixture(t, grants, "")
+}
+func newWorkloadFixture(t *testing.T, deployments, workloads string) *scopedFixture {
+	t.Helper()
+	replicas := int32(2)
+	d := &appsv1.StatefulSet{ObjectMeta: meta.ObjectMeta{Name: "api", Namespace: "shop", UID: "stateful-uid", ResourceVersion: "42"},
+		Spec: appsv1.StatefulSetSpec{Replicas: &replicas, UpdateStrategy: appsv1.StatefulSetUpdateStrategy{Type: appsv1.RollingUpdateStatefulSetStrategyType}}}
+	f := &scopedFixture{now: time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC), enabled: true, kube: &fakeScoped{target: demoDeployment(), stateful: d}}
 	var err error
-	f.ops, err = scopedWithClient(f.kube, []string{"shop", "kube-system"}, grants, func() time.Time { return f.now })
+	f.ops, err = scopedWithClient(f.kube, []string{"shop", "kube-system"}, deployments, workloads, func() time.Time { return f.now })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +163,7 @@ func (f *scopedFixture) preview(t *testing.T, body string) string {
 
 func TestScopedAuthorizationAndStrictRequests(t *testing.T) {
 	for _, grants := range []string{"*", "shop/*:restart", "other/api:scale", "kube-system/dns:scale", "shop/clusterium-private-console:restart", "shop/api:any", "shop/api:restart,shop/api:restart", "shop/api:restart,"} {
-		if _, err := scopedWithClient(nil, []string{"shop", "kube-system"}, grants, time.Now); err == nil {
+		if _, err := scopedWithClient(nil, []string{"shop", "kube-system"}, grants, "", time.Now); err == nil {
 			t.Errorf("accepted %q", grants)
 		}
 	}
@@ -297,6 +312,7 @@ type typedDeployments struct {
 type typedApps struct {
 	apps.AppsV1Interface
 	d *typedDeployments
+	s *typedStatefulSets
 }
 
 func (a typedApps) Deployments(ns string) apps.DeploymentInterface {
@@ -323,7 +339,7 @@ func TestScopedNarrowWrites(t *testing.T) {
 	d := &typedDeployments{}
 	k := kubeScoped{apps: typedApps{d: d}}
 	now := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
-	p := deployPlan{Action: "restart", Namespace: "shop", Name: "api", UID: "a1", Version: "72", Replicas: 4}
+	p := workloadPlan{Kind: deploymentKind, Action: "restart", Namespace: "shop", Name: "api", UID: "a1", Version: "72", Replicas: 4}
 	if err := k.mutate(t.Context(), p, now); err != nil {
 		t.Fatal(err)
 	}
@@ -339,6 +355,138 @@ func TestScopedNarrowWrites(t *testing.T) {
 	scale := &autoscaling.Scale{ObjectMeta: meta.ObjectMeta{Name: "api", Namespace: "shop", UID: "a1", ResourceVersion: "72"}, Spec: autoscaling.ScaleSpec{Replicas: 4}}
 	if !reflect.DeepEqual(d.scale, scale) || d.patch != nil {
 		t.Fatal("not a narrow CAS scale update")
+	}
+}
+
+type typedStatefulSets struct {
+	apps.StatefulSetInterface
+	patch []byte
+}
+
+func (a typedApps) StatefulSets(ns string) apps.StatefulSetInterface {
+	if ns != "shop" {
+		panic("wrong StatefulSet namespace")
+	}
+	return a.s
+}
+func (s *typedStatefulSets) Patch(_ context.Context, name string, typ types.PatchType, b []byte, options meta.PatchOptions, sub ...string) (*appsv1.StatefulSet, error) {
+	if name != "api" || typ != types.MergePatchType || options.FieldManager != "clusterium-console" || len(sub) != 0 {
+		panic("unexpected StatefulSet patch target")
+	}
+	s.patch = bytes.Clone(b)
+	return nil, nil
+}
+
+func TestStatefulSetRestartRequiresIndependentExactGrant(t *testing.T) {
+	for _, grant := range []string{
+		"*", "shop/api:restart", "shop/statefulset/*:restart", "shop/statefulset/api:scale",
+		"shop/deployment/api:restart", "other/statefulset/api:restart", "kube-system/statefulset/api:restart",
+		"shop/statefulset/clusterium-private-console:restart", statefulGrant + "," + statefulGrant,
+	} {
+		if _, err := scopedWithClient(nil, []string{"shop", "kube-system"}, "", grant, time.Now); err == nil {
+			t.Errorf("accepted invalid workload grant %q", grant)
+		}
+	}
+	for _, grant := range []string{"", scopeTestGrant} {
+		f := newWorkloadFixture(t, grant, "")
+		got := f.post("prepare", statefulRestartAction)
+		if got.Code != 403 || got.Header().Get("X-Clusterium-Action-Error") != "grant-required" || f.kube.getStatefulCount != 0 {
+			t.Fatal("absent StatefulSet grant must reject before Kubernetes", got.Code)
+		}
+	}
+	f := newWorkloadFixture(t, "", statefulGrant)
+	if r := f.post("prepare", restartAction); r.Code != 403 {
+		t.Fatal("StatefulSet grant did not reject same-named Deployment", r.Code)
+	}
+	for _, body := range []string{
+		strings.Replace(statefulRestartAction, "restart", "scale", 1),
+		strings.Replace(statefulRestartAction, `"kind":"statefulset"`, `"kind":"statefulset","kind":"deployment"`, 1),
+		strings.Replace(statefulRestartAction, `"kind":"statefulset"`, `"kind":"daemonset"`, 1),
+		strings.Replace(statefulRestartAction, `"kind":"statefulset"`, `"kind":"statefulset","replicas":2`, 1),
+	} {
+		if r := f.post("prepare", body); r.Code != 400 {
+			t.Fatal("invalid StatefulSet action accepted", r.Code)
+		}
+	}
+	for _, r := range []*httptest.ResponseRecorder{
+		f.req("POST", "actions/prepare", statefulRestartAction, "viewer", "https://test.invalid"),
+		f.req("POST", "actions/prepare", statefulRestartAction, "session", "https://other.invalid"),
+	} {
+		if r.Code != 403 {
+			t.Fatal("StatefulSet action escaped admin and origin gates", r.Code)
+		}
+	}
+	if f.kube.getCount != 0 || f.kube.getStatefulCount != 0 {
+		t.Fatal("denied request read Kubernetes")
+	}
+}
+
+func statefulConfirmation(t *testing.T, r *httptest.ResponseRecorder) string {
+	t.Helper()
+	var result struct{ Confirmation string }
+	if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &result) != nil || len(result.Confirmation) != 64 {
+		t.Fatalf("bad StatefulSet preview %d: %s", r.Code, r.Body)
+	}
+	return fmt.Sprintf(`{"confirmation":"%s"}`, result.Confirmation)
+}
+
+func TestStatefulSetRestartConfirmsKindAndConditionalPatch(t *testing.T) {
+	f := newWorkloadFixture(t, scopeTestGrant, statefulGrant)
+	preview := f.post("prepare", statefulRestartAction)
+	if len(f.kube.wrote) != 0 || f.kube.getStatefulCount != 1 {
+		t.Fatal("preview was not a single non-mutating StatefulSet read")
+	}
+	var p workloadPlan
+	if json.Unmarshal(preview.Body.Bytes(), &p) != nil || p.Kind != statefulSetKind || p.UID != "stateful-uid" ||
+		p.Version != "42" || p.Replicas != 2 || p.Current != 2 {
+		t.Fatal("invalid StatefulSet preview", preview.Body.String())
+	}
+	token := statefulConfirmation(t, preview)
+	result := f.post("confirm", token)
+	if result.Code != 200 || !strings.Contains(result.Body.String(), `"kind":"statefulset"`) || len(f.kube.wrote) != 1 ||
+		f.kube.wrote[0].Kind != statefulSetKind || f.kube.getCount != 0 || f.kube.getStatefulCount != 2 {
+		t.Fatal("confirmation did not reach named StatefulSet only", result.Code)
+	}
+	if got := f.post("confirm", token); got.Code != 409 {
+		t.Fatal("StatefulSet confirmation was reused", got.Code)
+	}
+	d, s := &typedDeployments{}, &typedStatefulSets{}
+	k := kubeScoped{apps: typedApps{d: d, s: s}}
+	if err := k.mutate(t.Context(), p, f.now); err != nil {
+		t.Fatal(err)
+	}
+	want := []byte(`{"metadata":{"resourceVersion":"42","uid":"stateful-uid"},"spec":{"template":{"metadata":{"annotations":{"kubectl.kubernetes.io/restartedAt":"2026-10-01T00:00:00Z"}}}}}`)
+	if !bytes.Equal(s.patch, want) || d.patch != nil || d.scale != nil {
+		t.Fatal("unexpected StatefulSet patch", string(s.patch))
+	}
+	p.Action = "scale"
+	if err := k.mutate(t.Context(), p, f.now); err == nil {
+		t.Fatal("StatefulSet adapter unexpectedly accepted scale")
+	}
+}
+
+func TestStatefulSetRestartRejectsChangedOrNonRollingTarget(t *testing.T) {
+	f := newWorkloadFixture(t, "", statefulGrant)
+	f.kube.stateful.Spec.UpdateStrategy.Type = appsv1.OnDeleteStatefulSetStrategyType
+	r := f.post("prepare", statefulRestartAction)
+	if r.Code != 409 || r.Header().Get("X-Clusterium-Action-Error") != "restart-strategy" {
+		t.Fatal("OnDelete rollout was not denied", r.Code)
+	}
+	f.kube.stateful.Spec.UpdateStrategy.Type = appsv1.RollingUpdateStatefulSetStrategyType
+	partition := int32(1)
+	f.kube.stateful.Spec.UpdateStrategy.RollingUpdate = &appsv1.RollingUpdateStatefulSetStrategy{Partition: &partition}
+	if r := f.post("prepare", statefulRestartAction); r.Code != 409 {
+		t.Fatal("partitioned rollout was not denied", r.Code)
+	}
+	partition = 0
+	token := statefulConfirmation(t, f.post("prepare", statefulRestartAction))
+	f.kube.stateful.UID = "replacement"
+	if r := f.post("confirm", token); r.Code != 409 || len(f.kube.wrote) != 0 {
+		t.Fatal("changed StatefulSet was not denied", r.Code)
+	}
+	f.kube.err = apierrors.NewForbidden(schema.GroupResource{Group: "apps", Resource: "statefulsets"}, "api", errors.New("fake RBAC"))
+	if r := f.post("prepare", statefulRestartAction); r.Code != 403 || r.Header().Get("X-Clusterium-Action-Error") != "rbac-denied" {
+		t.Fatal("Kubernetes denial lacks typed feedback", r.Code)
 	}
 }
 

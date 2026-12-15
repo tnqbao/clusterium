@@ -18,6 +18,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 	apps "k8s.io/client-go/kubernetes/typed/apps/v1"
 	client "k8s.io/client-go/kubernetes/typed/core/v1"
@@ -25,10 +26,12 @@ import (
 )
 
 const (
-	confirmTTL  = 30 * time.Second
-	maxPreviews = 32
-	maxReplicas = 10
-	scopePath   = "/private-console/v1/"
+	confirmTTL      = 30 * time.Second
+	maxPreviews     = 32
+	maxReplicas     = 10
+	scopePath       = "/private-console/v1/"
+	deploymentKind  = "deployment"
+	statefulSetKind = "statefulset"
 )
 
 type scopedKube interface {
@@ -36,19 +39,25 @@ type scopedKube interface {
 	services(context.Context, string) (*core.ServiceList, error)
 	events(context.Context, string) (*core.EventList, error)
 	getDeployment(context.Context, string, string) (*appsv1.Deployment, error)
-	mutate(context.Context, deployPlan, time.Time) error
+	getStatefulSet(context.Context, string, string) (*appsv1.StatefulSet, error)
+	mutate(context.Context, workloadPlan, time.Time) error
 }
 
 type scopedOps struct {
 	src        scopedKube
 	now        func() time.Time
 	namespaces []string
-	grants     map[string]bool
+	grants     map[workloadGrant]bool
 	mu         sync.Mutex
-	pending    map[[32]byte]deployPlan
+	pending    map[[32]byte]workloadPlan
 }
 
-type deployPlan struct {
+type workloadGrant struct {
+	kind, namespace, name, action string
+}
+
+type workloadPlan struct {
+	Kind      string    `json:"kind"`
 	Action    string    `json:"action"`
 	Namespace string    `json:"namespace"`
 	Name      string    `json:"name"`
@@ -60,34 +69,62 @@ type deployPlan struct {
 	session   [32]byte
 }
 
-func newScopedOps(cfg *rest.Config, k client.CoreV1Interface, namespaces []string, allow string, now func() time.Time) (*scopedOps, error) {
+func newScopedOps(cfg *rest.Config, k client.CoreV1Interface, namespaces []string, deployments, workloads string, now func() time.Time) (*scopedOps, error) {
 	a, err := apps.NewForConfig(cfg)
 	if err != nil {
 		return nil, err
 	}
-	return scopedWithClient(kubeScoped{k, a}, namespaces, allow, now)
+	return scopedWithClient(kubeScoped{k, a}, namespaces, deployments, workloads, now)
 }
 
-func scopedWithClient(src scopedKube, ns []string, allow string, now func() time.Time) (*scopedOps, error) {
-	g := &scopedOps{src: src, now: now, namespaces: slices.Clone(ns), grants: make(map[string]bool), pending: make(map[[32]byte]deployPlan)}
-	if allow == "" {
-		return g, nil
-	}
-	if len(allow) > 8192 || strings.Count(allow, ",") >= 64 {
+func scopedWithClient(src scopedKube, ns []string, deployments, workloads string, now func() time.Time) (*scopedOps, error) {
+	g := &scopedOps{src: src, now: now, namespaces: slices.Clone(ns), grants: make(map[workloadGrant]bool), pending: make(map[[32]byte]workloadPlan)}
+	if len(deployments)+len(workloads) > 8192 {
 		return nil, errors.New("too many console grants")
 	}
-	for _, row := range strings.Split(allow, ",") {
-		space, rest, _ := strings.Cut(row, "/")
-		name, action, _ := strings.Cut(rest, ":")
-		if !slices.Contains(ns, space) || strings.HasPrefix(space, "kube-") || name == "clusterium-private-console" || len(validation.IsDNS1123Subdomain(name)) != 0 || (action != "restart" && action != "scale") || g.grants[row] {
-			return nil, errors.New("expected distinct configured namespace/deployment:action grants")
+	for _, row := range grantRows(deployments) {
+		space, target, _ := strings.Cut(row, "/")
+		name, action, _ := strings.Cut(target, ":")
+		if !g.addGrant(workloadGrant{deploymentKind, space, name, action}) {
+			return nil, errors.New("expected distinct configured namespace/deployment:action grants in CONSOLE_WRITE_DEPLOYMENTS")
 		}
-		g.grants[row] = true
+	}
+	for _, row := range grantRows(workloads) {
+		space, target, _ := strings.Cut(row, "/")
+		kind, operation, _ := strings.Cut(target, "/")
+		name, action, _ := strings.Cut(operation, ":")
+		if kind != statefulSetKind || !g.addGrant(workloadGrant{kind, space, name, action}) {
+			return nil, errors.New("expected distinct configured namespace/statefulset/name:restart grants in CONSOLE_WRITE_WORKLOADS")
+		}
 	}
 	return g, nil
 }
 
-func (g *scopedOps) allowed(ns, name, action string) bool { return g.grants[ns+"/"+name+":"+action] }
+func grantRows(raw string) []string {
+	if raw == "" {
+		return nil
+	}
+	return strings.Split(raw, ",")
+}
+
+func (g *scopedOps) addGrant(grant workloadGrant) bool {
+	if len(g.grants) >= 64 || g.grants[grant] ||
+		!slices.Contains(g.namespaces, grant.namespace) || strings.HasPrefix(grant.namespace, "kube-") ||
+		grant.name == "clusterium-private-console" || len(validation.IsDNS1123Subdomain(grant.name)) != 0 ||
+		!supportedWorkloadAction(grant.kind, grant.action) {
+		return false
+	}
+	g.grants[grant] = true
+	return true
+}
+
+func supportedWorkloadAction(kind, action string) bool {
+	return (kind == deploymentKind && (action == "restart" || action == "scale")) || (kind == statefulSetKind && action == "restart")
+}
+
+func (g *scopedOps) allowed(kind, ns, name, action string) bool {
+	return g.grants[workloadGrant{kind, ns, name, action}]
+}
 
 type actionGate interface {
 	hasAdmin(*http.Request) bool
@@ -173,28 +210,24 @@ func actionFields(w http.ResponseWriter, r *http.Request, fields map[string]any)
 }
 
 func (g *scopedOps) prepare(w http.ResponseWriter, r *http.Request, session [32]byte) {
-	p := deployPlan{session: session}
-	fields := map[string]any{"action": &p.Action, "name": &p.Name, "namespace": &p.Namespace, "replicas": &p.Replicas}
+	p := workloadPlan{session: session, Kind: deploymentKind}
+	fields := map[string]any{"kind": &p.Kind, "action": &p.Action, "name": &p.Name, "namespace": &p.Namespace, "replicas": &p.Replicas}
 	if !actionFields(w, r, fields) || len(validation.IsDNS1123Label(p.Namespace)) != 0 || len(validation.IsDNS1123Subdomain(p.Name)) != 0 ||
-		(p.Action != "scale" && p.Action != "restart") || (p.Action == "restart" && fields["replicas"] == nil) ||
+		!supportedWorkloadAction(p.Kind, p.Action) || (p.Action == "restart" && fields["replicas"] == nil) ||
 		(p.Action == "scale" && (p.Replicas < 1 || p.Replicas > maxReplicas)) {
-		problem(w, "Invalid Deployment action", 400)
+		problem(w, "Invalid workload action", 400)
 		return
 	}
-	if !g.allowed(p.Namespace, p.Name, p.Action) {
-		problem(w, "Action not permitted", 403)
+	if !g.allowed(p.Kind, p.Namespace, p.Name, p.Action) {
+		actionProblem(w, "grant-required", "Action not enabled for this workload", 403)
 		return
 	}
-	dep, err := g.src.getDeployment(r.Context(), p.Namespace, p.Name)
+	revision, err := g.getRevision(r.Context(), p)
 	if err != nil {
 		actionFailure(w, err)
 		return
 	}
-	if !targetUsable(dep, p) {
-		problem(w, "Deployment unavailable", 409)
-		return
-	}
-	p.UID, p.Version, p.Current = string(dep.UID), dep.ResourceVersion, *dep.Spec.Replicas
+	p.UID, p.Version, p.Current = revision.uid, revision.version, revision.replicas
 	if p.Action == "restart" {
 		p.Replicas = p.Current
 	}
@@ -210,16 +243,64 @@ func (g *scopedOps) prepare(w http.ResponseWriter, r *http.Request, session [32]
 		return
 	}
 	reply(w, struct {
-		deployPlan
+		workloadPlan
 		Confirmation string `json:"confirmation"`
 	}{p, raw})
 }
 
-func targetUsable(d *appsv1.Deployment, p deployPlan) bool {
-	return d != nil && d.Namespace == p.Namespace && d.Name == p.Name && d.DeletionTimestamp == nil && d.UID != "" && d.ResourceVersion != "" && d.Spec.Replicas != nil && (p.Action != "restart" || !d.Spec.Paused)
+var (
+	errWorkloadChanged = errors.New("workload unavailable or changed")
+	errRestartStrategy = errors.New("StatefulSet restart requires nonpartitioned RollingUpdate")
+)
+
+type workloadRevision struct {
+	uid, version string
+	replicas     int32
 }
 
-func (g *scopedOps) remember(key [32]byte, p deployPlan) bool {
+func revisionOf(d meta.Object, p workloadPlan, replicas *int32) (workloadRevision, error) {
+	if d.GetNamespace() != p.Namespace || d.GetName() != p.Name || d.GetDeletionTimestamp() != nil ||
+		d.GetUID() == "" || d.GetResourceVersion() == "" || replicas == nil || *replicas < 0 {
+		return workloadRevision{}, errWorkloadChanged
+	}
+	return workloadRevision{string(d.GetUID()), d.GetResourceVersion(), *replicas}, nil
+}
+
+func (g *scopedOps) getRevision(ctx context.Context, p workloadPlan) (workloadRevision, error) {
+	switch p.Kind {
+	case deploymentKind:
+		d, err := g.src.getDeployment(ctx, p.Namespace, p.Name)
+		if err != nil {
+			return workloadRevision{}, err
+		}
+		if d == nil || (p.Action == "restart" && d.Spec.Paused) {
+			return workloadRevision{}, errWorkloadChanged
+		}
+		return revisionOf(d, p, d.Spec.Replicas)
+	case statefulSetKind:
+		d, err := g.src.getStatefulSet(ctx, p.Namespace, p.Name)
+		if err != nil {
+			return workloadRevision{}, err
+		}
+		if d == nil {
+			return workloadRevision{}, errWorkloadChanged
+		}
+		revision, err := revisionOf(d, p, d.Spec.Replicas)
+		if err != nil {
+			return workloadRevision{}, err
+		}
+		strategy := d.Spec.UpdateStrategy
+		if strategy.Type != appsv1.RollingUpdateStatefulSetStrategyType ||
+			(strategy.RollingUpdate != nil && strategy.RollingUpdate.Partition != nil && *strategy.RollingUpdate.Partition != 0) {
+			return workloadRevision{}, errRestartStrategy
+		}
+		return revision, nil
+	default:
+		return workloadRevision{}, errWorkloadChanged
+	}
+}
+
+func (g *scopedOps) remember(key [32]byte, p workloadPlan) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	now := g.now()
@@ -235,12 +316,12 @@ func (g *scopedOps) remember(key [32]byte, p deployPlan) bool {
 	return true
 }
 
-func (g *scopedOps) take(key, session [32]byte) (deployPlan, bool) {
+func (g *scopedOps) take(key, session [32]byte) (workloadPlan, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	p, ok := g.pending[key]
 	if !ok || p.session != session {
-		return deployPlan{}, false
+		return workloadPlan{}, false
 	}
 	delete(g.pending, key)
 	return p, g.now().Before(p.Expires)
@@ -253,17 +334,17 @@ func (g *scopedOps) confirm(w http.ResponseWriter, r *http.Request, session [32]
 		return
 	}
 	p, ok := g.take(sha256.Sum256([]byte(nonce)), session)
-	if !ok || !g.allowed(p.Namespace, p.Name, p.Action) {
+	if !ok || !g.allowed(p.Kind, p.Namespace, p.Name, p.Action) {
 		problem(w, "Confirmation stale or unavailable", 409)
 		return
 	}
-	dep, err := g.src.getDeployment(r.Context(), p.Namespace, p.Name)
+	revision, err := g.getRevision(r.Context(), p)
 	if err != nil {
 		actionFailure(w, err)
 		return
 	}
-	if !targetUsable(dep, p) || string(dep.UID) != p.UID || dep.ResourceVersion != p.Version || *dep.Spec.Replicas != p.Current || !g.now().Before(p.Expires) {
-		problem(w, "Deployment changed; review again", 409)
+	if revision.uid != p.UID || revision.version != p.Version || revision.replicas != p.Current || !g.now().Before(p.Expires) {
+		problem(w, "Workload changed; review again", 409)
 		return
 	}
 	// Serialize final admission with logout, re-login and key rotation. No
@@ -292,21 +373,28 @@ func (g *scopedOps) confirm(w http.ResponseWriter, r *http.Request, session [32]
 		return
 	}
 
-	slog.InfoContext(r.Context(), "console deployment request", "action", p.Action, "namespace", p.Namespace, "name", p.Name, "requestedReplicas", p.Replicas, "accepted", err == nil)
+	slog.InfoContext(r.Context(), "console workload request", "kind", p.Kind, "action", p.Action, "namespace", p.Namespace, "name", p.Name, "requestedReplicas", p.Replicas, "accepted", err == nil)
 	if err != nil {
 		actionFailure(w, err)
 		return
 	}
-	reply(w, map[string]any{"accepted": true, "action": p.Action, "namespace": p.Namespace, "name": p.Name, "replicas": p.Replicas})
+	reply(w, map[string]any{"accepted": true, "kind": p.Kind, "action": p.Action, "namespace": p.Namespace, "name": p.Name, "replicas": p.Replicas})
+}
+
+func actionProblem(w http.ResponseWriter, code, message string, status int) {
+	w.Header().Set("X-Clusterium-Action-Error", code)
+	problem(w, message, status)
 }
 
 func actionFailure(w http.ResponseWriter, err error) {
 	switch {
 	case apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err):
-		problem(w, "Action not permitted", 403)
-	case apierrors.IsNotFound(err) || apierrors.IsConflict(err) || apierrors.IsInvalid(err):
-		problem(w, "Deployment changed; review again", 409)
+		actionProblem(w, "rbac-denied", "Kubernetes denied the console operation", 403)
+	case errors.Is(err, errRestartStrategy):
+		actionProblem(w, "restart-strategy", "StatefulSet restart requires nonpartitioned RollingUpdate", 409)
+	case errors.Is(err, errWorkloadChanged) || apierrors.IsNotFound(err) || apierrors.IsConflict(err) || apierrors.IsInvalid(err):
+		problem(w, "Workload changed; review again", 409)
 	default:
-		problem(w, "Operation not confirmed; check the Deployment before retrying", 502)
+		problem(w, "Operation not confirmed; check the workload before retrying", 502)
 	}
 }

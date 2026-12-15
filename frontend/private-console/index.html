@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="/ops/style.css">
   <script src="/ops/app.js" defer></script>
 </head>
-<body>
+<body class="console-workspace">
   <header class="topbar">
     <a class="brand" href="/" aria-label="Clusterium home">
       <img src="/clusterium-icon.png" width="32" height="32" alt="">
@@ -20,7 +20,10 @@
       <select id="namespace" hidden aria-hidden="true"><option value="">All namespaces</option></select>
       <div class="viewer-tools" id="viewer-tools" hidden>
         <details id="account">
-          <summary aria-label="Viewer menu">Viewer <span aria-hidden="true">⌄</span></summary>
+          <summary data-label="Viewer menu" aria-label="Viewer menu">
+            <span>Viewer</span>
+            <span class="disclosure-icon" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="m4 6 4 4 4-4"/></svg></span>
+          </summary>
           <div class="account-menu">
             <span id="identity" role="status">Viewer</span>
             <span id="mode" class="lock">View mode</span>
@@ -151,37 +154,46 @@
       </div>
     </aside>
   </main>
-  <footer class="bottom-dock">
+  <dialog id="terminal-command-guide" aria-labelledby="terminal-command-title">
+    <h2 id="terminal-command-title" data-copy="Terminal commands">Terminal commands</h2>
+    <pre id="terminal-command-list" tabindex="0"></pre>
+    <div class="actions"><button id="close-command-guide" type="button" data-copy="Close">Close</button></div>
+  </dialog>
+  <footer class="bottom-dock" id="terminal-dock" data-mode="closed">
     <div class="dock-bar">
-      <button class="dock-tab" id="toggle" type="button" aria-controls="dock" aria-expanded="false"><b aria-hidden="true">&gt;_</b> <span>Terminal</span> <svg class="terminal-chevron" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m4 10 4-4 4 4"/></svg></button>
+      <button class="dock-tab" id="toggle" type="button" aria-controls="dock" aria-expanded="false"><b aria-hidden="true">&gt;_</b> <span>Terminal</span> <span class="disclosure-icon" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="m4 10 4-4 4 4"/></svg></span></button>
       <span id="log-dock-slot"></span>
       <span id="terminal-scope" class="terminal-scope" title="Map namespace" hidden></span>
       <span class="dock-note" id="terminal-role" role="status">Read-only</span>
       <div id="terminal-tools" class="terminal-tools" hidden>
-        <button id="terminal-clear" type="button" data-label="Clear output" aria-label="Clear output" title="Ctrl+L">⌫</button>
+        <button id="open-command-guide" type="button" data-label="Terminal commands" aria-label="Terminal commands" title="Terminal commands" aria-haspopup="dialog" aria-controls="terminal-command-guide"><b aria-hidden="true">?</b></button>
         <button id="terminal-expand" type="button" aria-pressed="false">
-          <span aria-hidden="true">⤢</span> <span class="sr-only" data-copy="Expand">Expand</span>
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 3H3v3m7-3h3v3m0 4v3h-3m-4 0H3v-3"/></svg>
+          <span class="sr-only" data-copy="Expand">Expand</span>
         </button>
-        <button id="close-terminal" type="button" data-label="Close terminal" aria-label="Close terminal" title="Esc">×</button>
+        <button id="close-terminal" type="button" data-label="Close terminal" aria-label="Close terminal" title="Esc"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m4 4 8 8m0-8-8 8"/></svg></button>
       </div>
     </div>
-    <section id="dock" hidden aria-label="Read-only terminal" data-label="Read-only terminal">
-      <div id="output" role="log" aria-live="polite" tabindex="0" aria-label="Command output" data-label="Command output"></div>
-      <form id="query-form" autocomplete="off">
-        <span id="prompt" aria-hidden="true"></span>
-        <div class="terminal-input">
-          <div id="query-mirror" aria-hidden="true"><span id="query-prefix"></span><span id="query-ghost"></span></div>
-          <input type="text" id="query" aria-label="Terminal command" data-label="Terminal command" aria-autocomplete="inline" aria-describedby="terminal-help" maxlength="384" autocorrect="off" spellcheck="false" autocapitalize="off" enterkeyhint="go">
-        </div>
-        <span id="terminal-help" class="sr-only" data-copy="Tab completes kubectl. Enter runs. Up and Down browse history. Control+C cancels. Control+L clears. Type help for more.">Tab completes kubectl. Enter runs. Up and Down browse history. Control+C cancels. Control+L clears. Type help for more.</span>
-        <span id="query-completion" class="sr-only" role="status"></span>
-      </form>
-      <form id="admin-auth" autocomplete="off" hidden>
-        <label for="admin-key" data-copy="Security key:">Security key:</label>
-        <input type="password" id="admin-key" maxlength="66" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" enterkeyhint="go" aria-describedby="admin-auth-help">
-        <span id="admin-auth-help" class="sr-only" data-copy="Enter submits. Escape cancels.">Enter submits. Escape cancels.</span>
-      </form>
-    </section>
+    <div id="terminal-inset" aria-hidden="true"></div>
+    <div id="terminal-tray">
+      <section id="dock" inert aria-hidden="true" aria-label="Read-only terminal" data-label="Read-only terminal">
+        <div id="output" role="log" aria-live="polite" tabindex="0" aria-label="Command output" data-label="Command output"></div>
+        <form id="query-form" autocomplete="off">
+          <span id="prompt" aria-hidden="true"></span>
+          <div class="terminal-input">
+            <div id="query-mirror" aria-hidden="true"><span id="query-prefix"></span><span id="query-ghost"></span></div>
+            <input type="text" id="query" aria-label="Terminal command" data-label="Terminal command" aria-autocomplete="inline" aria-describedby="terminal-help" maxlength="384" autocorrect="off" spellcheck="false" autocapitalize="off" enterkeyhint="go">
+          </div>
+          <span id="terminal-help" class="sr-only" data-copy="Tab completes kubectl. Enter runs. Up and Down browse history. Control+C cancels. Control+L clears. Type help for more.">Tab completes kubectl. Enter runs. Up and Down browse history. Control+C cancels. Control+L clears. Type help for more.</span>
+          <span id="query-completion" class="sr-only" role="status"></span>
+        </form>
+        <form id="admin-auth" autocomplete="off" hidden>
+          <label for="admin-key" data-copy="Security key:">Security key:</label>
+          <input type="password" id="admin-key" maxlength="66" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" enterkeyhint="go" aria-describedby="admin-auth-help">
+          <span id="admin-auth-help" class="sr-only" data-copy="Enter submits. Escape cancels.">Enter submits. Escape cancels.</span>
+        </form>
+      </section>
+    </div>
   </footer>
 </body>
 </html>

@@ -18,7 +18,7 @@ is limited to 100 lines and 64 KiB. Logs can contain secrets from applications:
 grant access only to trusted viewers. Console does not persist logs, stream
 them through Core, execute a shell, or fetch Kubernetes Secrets. See the
 [scoped admin operations](SCOPED_OPS.md) guide for optional read permissions
-and separately authorized Deployment actions. A key alone grants no additional
+and separately authorized workload actions. A key alone grants no additional
 Kubernetes privileges.
 
 ## Prepare one trusted Linux/amd64 node
