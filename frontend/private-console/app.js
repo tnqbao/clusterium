@@ -1,0 +1,1041 @@
+"use strict";
+
+// The shell is public; inventory and logs require an authenticated session.
+const el = id => document.getElementById(id);
+const urlParams = new URLSearchParams(location.search);
+const privateView = urlParams.get("mode") === "private" && !urlParams.has("share");
+
+const copyVI = {
+  "Map display": "Hiển thị bản đồ",
+  "Asset detail": "Chi tiết mô hình",
+  "Simple": "Gọn",
+  "Detailed": "Chi tiết",
+  "Edit mapping JSON": "Chỉnh mapping JSON",
+  "Starts with the registered mappings and objects in the current map view. Changes are local to this browser.": "Mở sẵn mapping mặc định và các object trong góc nhìn hiện tại. Thay đổi chỉ áp dụng cho trình duyệt này.",
+  "Edit asset, add hidden: true, or use hiddenKinds and hiddenTypes. AutoAsset is the original model.": "Đổi asset, đặt hidden: true hoặc dùng hiddenKinds và hiddenTypes. autoAsset là mẫu tự động ban đầu.",
+  "Mapping JSON": "JSON mapping",
+  "Open JSON file": "Mở file JSON",
+  "Download JSON": "Tải JSON",
+  "Reset draft": "Đặt lại bản nháp",
+  "Apply": "Áp dụng",
+  "Loading current mapping…": "Đang tải mapping hiện tại…",
+  "Map settings are unavailable. Close and reopen Settings to retry.": "Chưa lấy được cài đặt bản đồ. Đóng rồi mở lại Settings để thử lại.",
+  "Display settings applied.": "Đã áp dụng cài đặt hiển thị.",
+  "Applied for this tab; browser storage is unavailable.": "Đã áp dụng cho tab này; không lưu được vào trình duyệt.",
+  "Configuration is too large": "File cấu hình quá lớn",
+  "Could not read the JSON file.": "Không đọc được file JSON.",
+  "Read-only terminal": "Terminal chỉ đọc",
+  "Clear output": "Xóa kết quả",
+  "Expand": "Mở rộng",
+  "Restore": "Thu gọn",
+  "Suggested commands": "Lệnh gợi ý",
+  "List Pods": "Xem Pod",
+  "Inspect Pod": "Chi tiết Pod",
+  "History": "Lịch sử",
+  "Help": "Trợ giúp",
+  "Run": "Chạy",
+  "Running…": "Đang chạy…",
+  "Command output": "Kết quả lệnh",
+  "Start with List Pods, or type a command below.": "Chọn Xem Pod hoặc nhập lệnh ở dưới.",
+  "Replace POD with a Pod name, or select one on the map.": "Thay POD bằng tên Pod, hoặc chọn một Pod trên bản đồ.",
+  "That command is not supported here. Try a suggested command above, or run help.": "Terminal không hỗ trợ lệnh này. Chọn lệnh gợi ý ở trên hoặc chạy help.",
+  "Could not run this command. Try again.": "Không chạy được lệnh. Thử lại nhé.",
+  "Sharing and access": "Chia sẻ và truy cập",
+  "Access mode": "Chế độ truy cập",
+  "Guest · public map": "Guest · Bản đồ công khai",
+  "Viewer · Pod logs": "Viewer · Log Pod",
+  "Editor · not configured": "Editor · Chưa cấu hình",
+  "Editor needs a separate write policy. Sharing never grants access.": "Editor cần quyền ghi riêng. Link chia sẻ không cấp quyền.",
+  "Open mode": "Mở chế độ",
+  "Sign in with an approved Viewer account to read Pod logs. This link does not grant permission.": "Đăng nhập bằng tài khoản Viewer được cấp quyền để đọc log Pod. Link này không cấp quyền.",
+  "Suggestions": "Gợi ý",
+  "↑ ↓ History": "↑ ↓ Lịch sử",
+  "Share": "Chia sẻ",
+  "Share read-only map": "Chia sẻ bản đồ chỉ xem",
+  "Anyone with this link can view the public map. No logs or control.": "Ai có link đều xem được bản đồ công khai, không có log hay Control.",
+  "Link": "Đường dẫn",
+  "Close": "Đóng",
+  "Copy link": "Sao chép link",
+  "Link copied.": "Đã sao chép link.",
+  "Select and copy the link above.": "Chọn và sao chép link ở trên.",
+  "Pod logs are not available in the shared view.": "Bản chia sẻ không có log Pod.",
+  "Waiting for the public inventory. Try again shortly.": "Đang chờ danh sách công khai. Hãy thử lại sau.",
+  "Public inventory": "Danh sách công khai",
+  "Settings": "Cài đặt",
+  "Close settings": "Đóng cài đặt",
+  "Language": "Ngôn ngữ",
+  "Monitoring": "Giám sát",
+  "Live traffic (eBPF)": "Traffic trực tiếp (eBPF)",
+  "On": "Bật",
+  "Off": "Tắt",
+  "When off, the map still updates resources but hides traffic lines and vehicles.": "Khi tắt, bản đồ vẫn cập nhật tài nguyên nhưng ẩn đường và xe.",
+  "Changes this browser only. It does not turn off node agents.": "Chỉ đổi cách hiển thị trên trình duyệt này, không tắt agent trên node.",
+  "Cluster connection": "Kết nối cluster",
+  "Server-managed": "Quản lý trên máy chủ",
+  "Change credentials in the deployment, not in this public dashboard.": "Đổi thông tin xác thực trong cấu hình triển khai, không nhập vào dashboard công khai.",
+  "All namespaces": "Tất cả namespace",
+  "View mode": "Chế độ xem",
+  "Refresh Pods": "Làm mới Pod",
+  "Unlock control": "Mở khóa Control",
+  "Sign out": "Đăng xuất",
+  "Sign in as Viewer": "Đăng nhập Viewer",
+  "The map is public. Sign in to use the terminal and view Pod logs.": "Bản đồ xem tự do. Đăng nhập để dùng terminal và đọc log Pod.",
+  "Username": "Tên đăng nhập",
+  "Password": "Mật khẩu",
+  "Cancel": "Hủy",
+  "Sign in": "Đăng nhập",
+  "Unlock control mode": "Xác thực chế độ Control",
+  "Sign in to confirm Control mode. Cluster writes are disabled.": "Đăng nhập để xác thực chế độ Control. Quyền sửa cluster vẫn tắt.",
+  "Verify": "Xác thực",
+  "Pod inspector": "Chi tiết Pod",
+  "No Pod selected": "Chưa chọn Pod",
+  "Pick one on the map to see its details and logs here.": "Chọn Pod trên bản đồ để xem chi tiết và log.",
+  "Overview": "Tổng quan",
+  "Logs": "Log",
+  "Containers": "Container",
+  "Previous instance": "Phiên trước",
+  "Load logs": "Tải log",
+  "Clear": "Xóa",
+  "Read-only": "Chỉ đọc",
+  "read-only": "chỉ đọc",
+  "Close terminal": "Đóng terminal",
+  "Show logs": "Mở log",
+  "Hide logs": "Ẩn log",
+  "Terminal command": "Lệnh terminal",
+  "Clusterium terminal • type help for available commands.": "Terminal Clusterium • gõ help để xem lệnh.",
+  "Lock": "Khóa",
+  "Invalid username or password.": "Tên đăng nhập hoặc mật khẩu không đúng.",
+  "Loading…": "Đang tải…",
+  "On demand · up to 100 lines / 64 KiB. No streaming or auto-refresh.": "Đọc theo yêu cầu · tối đa 100 dòng / 64 KiB. Không phát liên tục hay tự làm mới.",
+  "Previous": "Phiên trước",
+  "Current": "Hiện tại",
+  "No log lines returned.": "Không có dòng log nào.",
+  "No container details available.": "Không có thông tin container.",
+  "Select a Pod on the map to see its logs and details.": "Chọn Pod trên bản đồ để xem log và chi tiết.",
+  "Updated ": "Cập nhật ",
+  "Public view": "Bản đồ công khai",
+  "Sign in to view Pod logs.": "Đăng nhập để xem log Pod.",
+  "Access not verified": "Chưa xác thực quyền",
+  "Status": "Trạng thái",
+  "Ready": "Sẵn sàng",
+  "Restarts": "Lần khởi động lại",
+  "Created": "Ngày tạo",
+  "Yes": "Có",
+  "No": "Không",
+  "Unknown": "Không rõ",
+  "Control verified until ": "Control đã xác thực tới ",
+  " · writes disabled": " · không có quyền sửa",
+  "Request timed out.": "Yêu cầu hết thời gian chờ.",
+  "Request failed. Check your connection and retry.": "Yêu cầu thất bại. Kiểm tra kết nối rồi thử lại.",
+  "No Pods in this namespace.": "Không có Pod trong namespace này.",
+  "Too many attempts. Try again later.": "Thử quá nhiều lần. Hãy thử lại sau.",
+  "Sign-in failed. Check your username and password.": "Không đăng nhập được. Kiểm tra tên đăng nhập và mật khẩu.",
+  "Sign-out failed. Try again.": "Không đăng xuất được. Hãy thử lại.",
+  "Sign-in required for cluster commands.": "Cần đăng nhập để chạy lệnh truy vấn cluster.",
+  "No matching Pods.": "Không có Pod phù hợp.",
+  "Pod name is ambiguous. Add -n NAMESPACE.": "Trùng tên Pod. Thêm -n NAMESPACE.",
+  "Log output is shown in the Pod inspector.": "Log hiển thị trong bảng Chi tiết Pod."
+};
+const prefs = (() => {
+  try {
+    const value = JSON.parse(localStorage.getItem("clusterium.display.v1") || "{}");
+    return {language: value.language === "vi" ? "vi" : "en", traffic: value.resourcesOnly !== true && value.traffic !== false};
+  } catch { return {language: "en", traffic: true}; }
+})();
+const tr = text => prefs.language === "vi" && Object.hasOwn(copyVI, text) ? copyVI[text] : text;
+const staticCopy = [...document.querySelectorAll("button, strong, span, h2, h3, p, [data-copy]")].flatMap(node => {
+  if (node.matches("#mode,#control") || node.children.length > 0 || node.closest("#output") && !node.classList.contains("terminal-hint")) return [];
+  const key = node.dataset.copy || node.textContent.trim();
+  return Object.hasOwn(copyVI, key) ? [[node, key]] : [];
+});
+function syncMapPreferences() {
+  el("map").contentWindow?.postMessage({type:"clusterium:display", language:prefs.language,
+    showTraffic:prefs.traffic, mapSettings:true}, location.origin);
+}
+function updatePreferences() {
+  document.documentElement.lang = prefs.language;
+  for (const [node, key] of staticCopy) node.textContent = tr(key);
+  for (const node of document.querySelectorAll("[data-label]")) node.setAttribute("aria-label", tr(node.dataset.label));
+  el("open-settings").title = tr("Settings");
+  el("show-traffic").setAttribute("aria-checked", String(prefs.traffic));
+  el("traffic-state").textContent = tr(prefs.traffic ? "On" : "Off");
+  try { localStorage.setItem("clusterium.display.v1", JSON.stringify(prefs)); } catch {}
+  syncMapPreferences();
+  if (el("terminal-scope").textContent) { syncPrompt(); syncComposer(); }
+}
+let settingRequestID = 0, settingRequest, settingTimer, settingReady = false, settingDraftDirty = false;
+function settingStatus(message, error = false) {
+  const node = el("settings-map-status");
+  node.textContent = tr(message);
+  node.dataset.error = String(error);
+}
+function mapSettingControls(enabled) {
+  el("settings-map-draft").disabled = !enabled;
+  for (const button of el("settings").querySelectorAll("[data-map-style], #settings-map-open, #settings-map-download, #settings-map-defaults, #settings-map-apply")) {
+    button.disabled = !enabled;
+  }
+}
+function requestMapSetting(action, payload = {}) {
+  clearTimeout(settingTimer);
+  const id = ++settingRequestID;
+  settingRequest = { id, action };
+  if (action === "read") settingStatus("Loading current mapping…");
+  el("map").contentWindow?.postMessage({type:"clusterium:map-settings", id, action, ...payload}, location.origin);
+  settingTimer = setTimeout(() => {
+    if (settingRequest?.id !== id) return;
+    settingRequest = undefined;
+    mapSettingControls(settingReady);
+    settingStatus("Map settings are unavailable. Close and reopen Settings to retry.", true);
+  }, 4000);
+}
+function receiveMapSetting(data) {
+  if (!settingRequest || settingRequest.id !== data.id) return;
+  const action = settingRequest.action;
+  settingRequest = undefined;
+  clearTimeout(settingTimer);
+  if (data.error && typeof data.error === "string") {
+    settingStatus(data.error.slice(0, 250), true);
+    mapSettingControls(settingReady);
+    return;
+  }
+  if (data.style === "simple" || data.style === "detailed") {
+    for (const button of el("settings").querySelectorAll("[data-map-style]")) {
+      button.setAttribute("aria-pressed", String(button.dataset.mapStyle === data.style));
+    }
+  }
+  if ((action !== "style" || !settingDraftDirty) && typeof data.text === "string" && data.text.length <= 48000) {
+    el("settings-map-draft").value = data.text;
+    settingReady = true;
+    settingDraftDirty = action === "defaults";
+  }
+  mapSettingControls(settingReady);
+  settingStatus(action === "apply" ?
+    (data.saved === false ? "Applied for this tab; browser storage is unavailable." : "Display settings applied.") : "");
+}
+el("open-settings").onclick = () => {
+  settingReady = false;
+  settingDraftDirty = false;
+  mapSettingControls(false);
+  el("settings").showModal();
+  requestMapSetting("read");
+};
+el("settings").addEventListener("close", () => {
+  clearTimeout(settingTimer);
+  settingRequest = undefined;
+});
+for (const button of el("settings").querySelectorAll("[data-map-style]")) {
+  button.onclick = () => requestMapSetting("style", {style:button.dataset.mapStyle});
+}
+el("settings-map-defaults").onclick = () => requestMapSetting("defaults");
+el("settings-map-apply").onclick = () => {
+  mapSettingControls(false);
+  requestMapSetting("apply", {text:el("settings-map-draft").value});
+};
+el("settings-map-draft").oninput = () => { settingDraftDirty = true; };
+el("settings-map-open").onclick = () => el("settings-map-file").click();
+el("settings-map-file").onchange = async () => {
+  const file = el("settings-map-file").files[0];
+  el("settings-map-file").value = "";
+  if (!file) return;
+  if (file.size > 48000) { settingStatus("Configuration is too large", true); return; }
+  try {
+    const body = await file.text();
+    if (el("settings").open) { el("settings-map-draft").value = body; settingDraftDirty = true; }
+  } catch { settingStatus("Could not read the JSON file.", true); }
+};
+el("settings-map-download").onclick = () => {
+  const url = URL.createObjectURL(new Blob([el("settings-map-draft").value], {type:"application/json"}));
+  const anchor = node("a", "");
+  anchor.href = url;
+  anchor.download = "clusterium-display.json";
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+el("close-settings").onclick = () => el("settings").close();
+el("language").value = prefs.language;
+el("language").onchange = () => {
+  prefs.language = el("language").value === "vi" ? "vi" : "en";
+  updatePreferences();
+  updateShareMode();
+  renderNamespaceOptions();
+  if (logAccess) installLogControls(logAccess);
+  updateMode(expiry ? new Date(expiry).toISOString() : undefined);
+};
+el("show-traffic").onclick = () => { prefs.traffic = !prefs.traffic; updatePreferences(); };
+
+const shareDialog = el("share-dialog");
+function updateShareMode() {
+  const viewLogs = el("share-mode").value === "viewer";
+  const link = new URL("/", location.origin);
+  if (viewLogs) link.pathname = "/ops/";
+  else link.searchParams.set("share", "view");
+  el("share-url").value = link.href;
+  el("open-selected-mode").href = link.href;
+  el("share-description").textContent = tr(viewLogs
+    ? "Sign in with an approved Viewer account to read Pod logs. This link does not grant permission."
+    : "Anyone with this link can view the public map. No logs or control.");
+  el("share-status").textContent = "";
+}
+el("share-mode").onchange = updateShareMode;
+el("open-share").onclick = () => {
+  el("share-mode").value = privateView ? "viewer" : "guest";
+  updateShareMode();
+  shareDialog.showModal();
+};
+el("close-share").onclick = () => shareDialog.close();
+el("copy-share").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(el("share-url").value);
+    el("share-status").textContent = tr("Link copied.");
+  } catch {
+    el("share-url").focus();
+    el("share-url").select();
+    el("share-status").textContent = tr("Select and copy the link above.");
+  }
+};
+
+const node = (tag, text) => {
+  const element = document.createElement(tag);
+  element.textContent = text;
+  return element;
+};
+const segment = encodeURIComponent;
+const fmtTime = timestamp => new Date(timestamp).toLocaleTimeString(prefs.language === "vi" ? "vi-VN" : "en");
+const statusOf = pod => pod.pod_failure || pod.phase || tr("Unknown");
+const ready = pod => pod.ready === true ? tr("Yes") : pod.ready === false ? tr("No") : tr("Unknown");
+const containers = pod => Array.isArray(pod.containers) ? pod.containers : [];
+const readyCount = pod => {
+  const list = containers(pod);
+  return list.length ? list.filter(c => c.ready).length + "/" + list.length : "—";
+};
+const restarts = pod => {
+  const list = containers(pod);
+  return list.length && list.every(c => Number.isSafeInteger(c.restarts)) ? list.reduce((n,c) => n + c.restarts, 0) : "—";
+};
+const podPath = ns => "/namespaces/" + segment(ns) + "/pods";
+const namespaceName = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const scope = () => mapNamespace;
+let mapNamespace = "", publicNamespaces = [], viewerNamespaces = [];
+let items = [];
+let current, inventoryRequest, logRequest, challengeRequest;
+let viewer = false, logAccess, viewerTimer;
+let expiry = 0, expiryTimer, canUnlock = false, truncated = false;
+
+function setNotice(message, error = false) {
+  el("notice").textContent = message;
+  el("notice").dataset.error = String(error);
+}
+
+function errorMessage(error) {
+  switch (error.status) {
+    case 401: return "Authentication required. Sign in again if the session expired.";
+    case 403: return "Access denied for this identity or namespace.";
+    case 404: return "Resource not found. Refresh the inventory.";
+    case 409: return "Pod changed. Refresh and select it again.";
+    case 429: return "Rate limit reached. Try again later.";
+    default: return error.name === "TimeoutError" ? tr("Request timed out.") : tr("Request failed. Check your connection and retry.");
+  }
+}
+
+async function request(path, signal, method = "GET", body) {
+  const headers = { "X-Clusterium-Console": "1" };
+  if (body) headers["Content-Type"] = "application/json";
+  const api = "/ops/private-console/v1";
+  const response = await fetch(api + path, {
+    method, signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+    headers, cache: "no-store", credentials: "same-origin", redirect: "error",
+    mode: "same-origin", referrerPolicy: "same-origin", body,
+  });
+  if (!response.ok) {
+    const error = new Error("Request failed");
+    error.status = response.status;
+    throw error;
+  }
+  return response;
+}
+
+function updateMode(until) {
+  clearTimeout(expiryTimer);
+  const end = Date.parse(until);
+  expiry = Number.isFinite(end) && end > Date.now() ? end : 0;
+  el("mode").dataset.unlocked = String(Boolean(expiry));
+  el("mode").textContent = expiry ? tr("Control verified until ") + fmtTime(expiry) + tr(" · writes disabled") : tr("View mode");
+  el("control").disabled = !canUnlock && !expiry;
+  el("control").textContent = expiry ? tr("Lock") : tr("Unlock control");
+  el("control").title = canUnlock || expiry ? "No cluster write actions are enabled." : "Control mode has not been configured.";
+  if (expiry) expiryTimer = setTimeout(() => updateMode(), Math.max(1, expiry - Date.now()));
+}
+
+function dismissChallenge() {
+  el("control-password").value = "";
+  el("control-error").textContent = "";
+  el("challenge").close();
+}
+el("cancel").onclick = dismissChallenge;
+el("challenge").oncancel = event => {
+  event.preventDefault();
+  if (!challengeRequest) dismissChallenge();
+};
+el("control").onclick = async () => {
+  if (!expiry) {
+    el("challenge").showModal();
+    el("control-user").focus();
+    return;
+  }
+  el("control").disabled = true;
+  try {
+    await request("/control", new AbortController().signal, "DELETE");
+    updateMode();
+  } catch {
+    el("control").disabled = false;
+    setNotice("Could not confirm lock. Retry or wait for session expiry.", true);
+  }
+};
+el("unlock").onsubmit = async event => {
+  event.preventDefault();
+  const username = el("control-user").value;
+  const password = el("control-password").value;
+  el("control-password").value = "";
+  if (!canUnlock || !username || !password || challengeRequest) return;
+  const active = new AbortController();
+  challengeRequest = active;
+  for (const id of ["cancel","verify","control-user","control-password"]) el(id).disabled = true;
+  el("control-error").textContent = "";
+  try {
+    const response = await request("/control", active.signal, "POST", JSON.stringify({ username, password }));
+    const result = await response.json();
+    if (result.authenticated !== true || !(Date.parse(result.expiresAt) > Date.now())) throw new Error("Invalid expiry");
+    updateMode(result.expiresAt);
+    dismissChallenge();
+  } catch (error) {
+    el("control-error").textContent = error.status === 401 ? tr("Invalid username or password.") : errorMessage(error);
+  } finally {
+    challengeRequest = undefined;
+    for (const id of ["cancel","verify","control-user","control-password"]) el(id).disabled = false;
+    if (el("challenge").open) el("control-user").focus();
+  }
+};
+
+function clearLog() {
+  logRequest?.abort();
+  logRequest = undefined;
+  el("lines").textContent = "";
+  el("lines").hidden = true;
+  el("log-note").textContent = tr("On demand · up to 100 lines / 64 KiB. No streaming or auto-refresh.");
+  const load = el("load");
+  if (load) load.disabled = !current || !el("container").value;
+}
+el("previous").onchange = clearLog;
+el("container").onchange = () => { el("previous").checked = false; clearLog(); };
+el("clear-log").onclick = clearLog;
+async function loadPodLogs() {
+  const load = el("load");
+  if (!load || !logAccess) return;
+  clearLog();
+  const pod = current;
+  const container = el("container").value;
+  if (!pod || !container || !containers(pod).some(c => c.name === container)) return;
+  const active = new AbortController();
+  logRequest = active;
+  const previous = el("previous").checked;
+  const params = new URLSearchParams({ uid: pod.uid, container, previous: String(previous) });
+  const url = podPath(pod.namespace) + "/" + segment(pod.name) + "/logs?" + params;
+  load.disabled = true;
+  el("log-note").textContent = tr("Loading…");
+  try {
+    const response = await request(url, active.signal);
+    if (!/^text\/plain(?:;|$)/i.test(response.headers.get("Content-Type") || "")) throw new Error("Expected plain text");
+    if (Number(response.headers.get("Content-Length")) > 65536 || !response.body) throw new Error("Invalid response");
+    const reader = response.body.getReader();
+    const bytes = new Uint8Array(65536);
+    let size = 0;
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      if (size + chunk.value.length > bytes.length) {
+        await reader.cancel();
+        throw new Error("Oversize response");
+      }
+      bytes.set(chunk.value, size);
+      size += chunk.value.length;
+    }
+    if (active.signal.aborted || current !== pod) return;
+    el("lines").textContent = new TextDecoder().decode(bytes.subarray(0, size));
+    el("lines").hidden = size === 0;
+    el("lines").scrollTop = el("lines").scrollHeight;
+    const cut = response.headers.get("X-Clusterium-Truncated") === "true";
+    el("log-note").textContent = (size ? (previous ? tr("Previous") : tr("Current")) + " · " + fmtTime(Date.now()) : tr("No log lines returned.")) + (cut ? " · truncated" : "");
+  } catch (error) {
+    if (!active.signal.aborted && (error.status === 401 || error.status === 403)) loseViewer();
+    else if (!active.signal.aborted) el("log-note").textContent = errorMessage(error);
+  } finally {
+    if (logRequest === active) { logRequest = undefined; load.disabled = false; }
+  }
+};
+function installLogControls(granted) {
+  logAccess = Array.isArray(granted) && granted.includes("load") ? granted : undefined;
+  const button = (capability, slot, id, label, fn) => {
+    const root = el(slot);
+    root.replaceChildren();
+    if (!logAccess?.includes(capability)) return null;
+    const control = node("button", tr(label));
+    control.type = "button";
+    control.id = id;
+    control.onclick = fn;
+    root.append(control);
+    return control;
+  };
+  const dock = button("dock", "log-dock-slot", "toggle-side", "Logs", () => {
+    const open = el("side").hidden;
+    if (open && smallViewport() && !el("dock").hidden) setConsole(false);
+    setInspector(open);
+  });
+  if (dock) {
+    dock.className = "dock-tab";
+    dock.setAttribute("aria-controls", "side");
+    dock.setAttribute("aria-label", tr(el("side").hidden ? "Show logs" : "Hide logs"));
+    dock.setAttribute("aria-expanded", String(!el("side").hidden));
+  }
+  const tab = button("inspector", "log-tab-slot", "show-logs", "Logs", () => showLogs(true));
+  if (tab) {
+    tab.disabled = !current || !containers(current).length;
+    tab.setAttribute("aria-pressed", String(!el("logs").hidden));
+  }
+  const load = button("load", "log-load-slot", "load", "Load logs", loadPodLogs);
+  if (load) {
+    load.className = "primary";
+    load.disabled = Boolean(logRequest) || !current || !el("container").value;
+  }
+  button("quick", "log-quick-slot", "suggest-logs", "logs", () => fillCommand("kubectl logs POD"));
+}
+function setInspector(open) {
+  open = open && viewer;
+  if (!open) clearLog();
+  el("side").hidden = !open;
+  document.querySelector("main").classList.toggle("collapsed", !open);
+  el("toggle-side")?.setAttribute("aria-label", open ? tr("Hide logs") : tr("Show logs"));
+  el("toggle-side")?.setAttribute("aria-expanded", String(open));
+}
+el("close-side").onclick = () => { setInspector(false); (el("toggle-side") || el("toggle")).focus(); };
+el("side").onkeydown = event => { if (event.key === "Escape") el("close-side").click(); };
+const smallViewport = () => window.matchMedia("(max-width:720px)").matches;
+
+function showLogs(logs) {
+  logs = logs && Boolean(logAccess);
+  clearLog();
+  el("info").hidden = logs;
+  el("logs").hidden = !logs;
+  el("show-info").setAttribute("aria-pressed", String(!logs));
+  el("show-logs")?.setAttribute("aria-pressed", String(logs));
+}
+el("show-info").onclick = () => showLogs(false);
+
+function choose(pod, manual = true) {
+  current = pod;
+  el("blank").hidden = Boolean(pod);
+  el("selected").hidden = !pod;
+  el("previous").checked = false;
+  for (const id of ["details", "containers", "container", "scope", "name"]) el(id).replaceChildren();
+  showLogs(false);
+  if (!pod) return;
+  el("name").textContent = pod.name;
+  el("scope").textContent = pod.namespace + " / Pod";
+  const details = [
+    [tr("Status"), statusOf(pod)], [tr("Ready"), ready(pod)], [tr("Restarts"), restarts(pod)],
+    ["Node", pod.node_name || "Unscheduled"], ["Pod IP", pod.ips?.join(", ")], [tr("Created"), pod.created], ["UID", pod.uid],
+  ];
+  for (const [key, value] of details) {
+    if (value !== undefined && value !== "") el("details").append(node("dt", key), node("dd", value));
+  }
+  for (const c of containers(pod)) {
+    const article = document.createElement("article");
+    if (logAccess) {
+      const logs = node("button", tr("Logs"));
+      logs.onclick = () => { el("container").value = c.name; el("previous").checked = false; showLogs(true); };
+      article.append(logs);
+    }
+    const info = [c.state, c.ready == null ? "" : c.ready ? tr("Ready") : "Not ready", "Restarts: " + (c.restarts ?? "—")].filter(Boolean);
+    article.append(node("strong", c.name), node("small", info.join(" · ")), node("small", c.image || ""));
+    el("containers").append(article);
+    el("container").add(new Option(c.name, c.name));
+  }
+  if (!containers(pod).length) el("containers").textContent = tr("No container details available.");
+  if (el("show-logs")) el("show-logs").disabled = !containers(pod).length;
+  if (manual) {
+    if (smallViewport() && !el("dock").hidden) setConsole(false);
+    setInspector(true);
+  }
+}
+
+function renderNamespaceOptions() {
+  const names = Array.from(new Set([...publicNamespaces, ...viewerNamespaces, scope()].filter(Boolean))).sort();
+  el("namespace").replaceChildren(new Option(tr("All namespaces"), ""), ...names.map(ns => new Option(ns, ns)));
+  el("namespace").value = scope();
+}
+function setMapNamespace(namespace, podsOnly = false) {
+  if (scope() === namespace && !podsOnly) return;
+  mapNamespace = namespace;
+  renderNamespaceOptions();
+  syncMapNamespace(podsOnly);
+  syncPrompt();
+}
+function syncMapNamespace(podsOnly = false) {
+  el("map").contentWindow?.postMessage({ type: "clusterium:namespace", namespace: scope(), resourceKind: podsOnly ? "pod" : undefined }, location.origin);
+}
+window.addEventListener("message", event => {
+  if (event.origin !== location.origin || event.source !== el("map").contentWindow) return;
+  if (event.data?.type === "clusterium:map-ready") { syncMapNamespace(); syncMapPreferences(); }
+  if (event.data?.type === "clusterium:map-settings-result") { receiveMapSetting(event.data); return; }
+  if (event.data?.type === "clusterium:map-namespaces" && Array.isArray(event.data.namespaces)) {
+    const names = event.data.namespaces.slice(0, 512).filter(ns => typeof ns === "string" && namespaceName.test(ns));
+    if (names.join("/") !== publicNamespaces.join("/")) {
+      publicNamespaces = names;
+      renderNamespaceOptions();
+    }
+  }
+  if (event.data?.type === "clusterium:choose-namespace" &&
+      typeof event.data.namespace === "string" && (event.data.namespace === "" || namespaceName.test(event.data.namespace))) {
+    setMapNamespace(event.data.namespace);
+    if (viewer) refresh();
+    return;
+  }
+  if (event.data?.type === "clusterium:public-pods-result" && pendingPublic && pendingPublic.id === event.data.id) {
+    pendingPublic.finish(event.data);
+    return;
+  }
+  if (!privateView || event.data?.type !== "clusterium:pod-selected") return;
+  const pod = items.find(item => item.uid === event.data.uid && item.namespace === event.data.namespace
+    && (!scope() || scope() === item.namespace));
+  if (!pod) return;
+  choose(pod);
+  showLogs(true);
+});
+function resetInventory() {
+  items = [];
+  truncated = false;
+  choose(undefined);
+  el("stamp").textContent = "";
+}
+function busy(isBusy) {
+  el("refresh").disabled = isBusy;
+}
+function loseViewer() {
+  inventoryRequest?.abort();
+  inventoryRequest = undefined;
+  clearTimeout(viewerTimer);
+  if (viewer) clearTerminal();
+  viewer = false;
+  setInspector(false);
+  installLogControls(undefined);
+  resetInventory();
+  syncPrompt();
+  el("viewer-tools").hidden = true;
+  el("account").open = false;
+  el("viewer-logout").hidden = true;
+  viewerNamespaces = [];
+  renderNamespaceOptions();
+  canUnlock = false;
+  updateMode();
+  busy(false);
+  setNotice("");
+}
+async function refresh(session = false, inventory = true) {
+  inventoryRequest?.abort();
+  const active = new AbortController();
+  inventoryRequest = active;
+  const selected = current?.uid;
+  busy(true);
+  resetInventory();
+  setNotice(tr("Loading…"));
+  try {
+    if (session || !viewer) {
+      const identity = await (await request("/session", active.signal)).json();
+      if (active.signal.aborted) return;
+      if (!identity.login || !Array.isArray(identity.namespaces) || identity.namespaces.length === 0) throw new Error("No namespace");
+      viewer = true;
+      installLogControls(identity.logControls);
+      clearTimeout(viewerTimer);
+      const remaining = Date.parse(identity.viewExpiresAt) - Date.now();
+      if (Number.isFinite(remaining)) viewerTimer = setTimeout(loseViewer, Math.max(0, remaining));
+      el("identity").textContent = identity.login;
+      el("viewer-tools").hidden = false;
+      el("viewer-logout").hidden = false;
+      el("blank").querySelector("p").textContent = tr("Select a Pod on the map to see its logs and details.");
+      canUnlock = identity.controlAvailable === true;
+      updateMode(identity.controlExpiresAt);
+      viewerNamespaces = Array.from(new Set(identity.namespaces.slice(0, 12).filter(ns => typeof ns === "string" && namespaceName.test(ns))));
+      renderNamespaceOptions();
+    }
+    syncMapNamespace();
+    const ns = scope();
+    const namespaces = ns ? viewerNamespaces.filter(candidate => candidate === ns) : viewerNamespaces;
+    const next = [];
+    let partial = false;
+    const signal = AbortSignal.any([active.signal, AbortSignal.timeout(12000)]);
+    if (inventory) for (const name of namespaces) {
+      const data = await (await request(podPath(name), signal)).json();
+      if (!Array.isArray(data.items) || data.items.some(p => !p.uid || !p.name || (p.namespace && p.namespace !== name))) throw new Error("Unexpected inventory");
+      next.push(...data.items.map(p => ({ ...p, namespace: name })));
+      partial ||= Boolean(data.truncated);
+    }
+    if (active.signal.aborted || scope() !== ns) return;
+    items = next;
+    truncated = partial;
+    if (selected) choose(items.find(p => p.uid === selected), false);
+    syncPrompt();
+    setNotice(!inventory || !namespaces.length || items.length ? "" : tr("No Pods in this namespace."));
+    el("stamp").textContent = tr("Updated ") + fmtTime(Date.now());
+    busy(false);
+    return true;
+  } catch (error) {
+    if (active.signal.aborted) return;
+    if (error.status === 401 || error.status === 403) {
+      loseViewer();
+      return false;
+    }
+    if (!el("namespace").value) {
+      el("identity").textContent = tr("Access not verified");
+      canUnlock = false;
+      updateMode();
+    }
+    setNotice(errorMessage(error), true);
+    el("refresh").disabled = false;
+    return false;
+  }
+}
+el("refresh").onclick = () => { el("account").open = false; refresh(); };
+document.addEventListener("pointerdown", event => {
+  if (!el("account").contains(event.target)) el("account").open = false;
+});
+el("account").onkeydown = event => {
+  if (event.key === "Escape") {
+    el("account").open = false;
+    el("account").querySelector("summary").focus();
+  }
+};
+el("namespace").onchange = () => {
+  setMapNamespace(el("namespace").value);
+  if (viewer) refresh();
+};
+
+const readCommand = /^(get|describe) +(pods?|po)(?: +([a-z0-9][a-z0-9.-]{0,252}))?$/;
+function parseNamespaceFlags(input) {
+  const tokens = input.split(/\s+/);
+  const command = [];
+  let namespace, all = false;
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token === "-A" || token === "--all-namespaces") { all = true; continue; }
+    if (token === "-n" || token === "--namespace" || /^(?:-n|--namespace)=/.test(token)) {
+      const value = token.includes("=") ? token.slice(token.indexOf("=") + 1) : tokens[++i];
+      if (!value || !namespaceName.test(value) || namespace !== undefined) return null;
+      namespace = value;
+      continue;
+    }
+    command.push(token);
+  }
+  return { input: command.join(" "), target: namespace ?? (all ? "" : undefined) };
+}
+const logCommand = /^logs +([a-z0-9][a-z0-9.-]{0,252})(?: +-c +([a-z0-9][a-z0-9-]{0,62}))?(?: +(--previous|-p))?$/;
+const commandHistory = [];
+let historyIndex = 0, historyDraft = "", running = false, submitting = false, expanded = false;
+function prompt() {
+  return (viewer ? "viewer@clusterium:" + (scope() || "all") : "guest@clusterium:~") + "$";
+}
+function syncPrompt() {
+  el("prompt").textContent = prompt();
+  el("terminal-scope").textContent = scope() || tr("All namespaces");
+}
+function syncComposer() {
+  el("query-run").disabled = submitting || !el("query").value.trim();
+  el("terminal-run-label").textContent = tr(submitting ? "Running…" : "Run");
+  el("query-form").setAttribute("aria-busy", String(submitting));
+  el("terminal-expand").setAttribute("aria-pressed", String(expanded));
+  el("terminal-expand").lastElementChild.textContent = tr(expanded ? "Restore" : "Expand");
+}
+function appendTerminal(command, content) {
+  const output = el("output");
+  output.querySelector(".terminal-hint")?.remove();
+  const entry = document.createElement("div");
+  entry.className = "terminal-entry";
+  if (command) {
+    const commandLine = node("div", "");
+    commandLine.className = "terminal-command-line";
+    const prefix = node("span", prompt() + " ");
+    prefix.className = "terminal-prompt";
+    commandLine.append(prefix, document.createTextNode(command));
+    entry.append(commandLine);
+  }
+  entry.append(content);
+  output.append(entry);
+  while (output.childElementCount > 20) output.firstElementChild.remove();
+  output.scrollTop = output.scrollHeight;
+}
+function printTerminal(text, command) {
+  appendTerminal(command, node("pre", text || ""));
+}
+function printPodTable(summary, headings, rows, command) {
+  const item = node("div", "");
+  const caption = node("div", summary);
+  caption.className = "terminal-summary";
+  const table = node("table", "");
+  const head = table.createTHead().insertRow();
+  headings.forEach(label => {
+    const th = node("th", label);
+    th.scope = "col";
+    head.append(th);
+  });
+  const body = table.createTBody();
+  for (const values of rows) {
+    const row = body.insertRow();
+    for (const value of values) row.append(node("td", value));
+  }
+  item.append(caption, table);
+  appendTerminal(command, item);
+}
+function clearTerminal() {
+  el("output").replaceChildren();
+  commandHistory.length = 0;
+  historyIndex = 0;
+  historyDraft = "";
+}
+function setConsole(open) {
+  el("dock").hidden = !open;
+  el("toggle").setAttribute("aria-expanded", String(open));
+  el("caret").textContent = open ? "⌄" : "⌃";
+  if (open) {
+    syncPrompt();
+    syncComposer();
+    el("query").focus();
+  } else {
+    el("toggle").focus();
+  }
+}
+el("toggle").onclick = () => {
+  const open = el("dock").hidden;
+  if (open && smallViewport()) setInspector(false);
+  setConsole(open);
+};
+el("close-terminal").onclick = () => setConsole(false);
+el("terminal-clear").onclick = () => {
+  el("output").replaceChildren();
+  el("query").focus();
+};
+el("terminal-expand").onclick = () => {
+  expanded = !expanded;
+  el("dock").classList.toggle("terminal-expanded", expanded);
+  syncComposer();
+};
+const cmdInput = el("query");
+function rememberCommand(command) {
+  if (commandHistory.at(-1) !== command) {
+    commandHistory.push(command);
+    if (commandHistory.length > 32) commandHistory.shift();
+  }
+  historyIndex = commandHistory.length;
+  historyDraft = "";
+}
+function fillCommand(template) {
+  const offset = template.indexOf("POD");
+  cmdInput.value = offset >= 0 && current ? template.replace("POD", current.name) : template;
+  cmdInput.focus();
+  if (offset >= 0 && !current) cmdInput.setSelectionRange(offset, offset + 3);
+  else cmdInput.setSelectionRange(cmdInput.value.length, cmdInput.value.length);
+  historyIndex = commandHistory.length;
+  syncComposer();
+}
+for (const button of el("dock").querySelectorAll("[data-command]")) {
+  button.onclick = () => fillCommand(button.dataset.command);
+}
+cmdInput.oninput = () => { historyIndex = commandHistory.length; syncComposer(); };
+el("dock").onkeydown = event => {
+  if (event.key === "Escape") { setConsole(false); return; }
+  if (event.target !== cmdInput) return;
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "l") {
+    event.preventDefault();
+    el("output").replaceChildren();
+  } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+    if (!commandHistory.length) return;
+    event.preventDefault();
+    if (historyIndex === commandHistory.length && event.key === "ArrowUp") historyDraft = cmdInput.value;
+    historyIndex = Math.max(0, Math.min(commandHistory.length, historyIndex + (event.key === "ArrowUp" ? -1 : 1)));
+    cmdInput.value = historyIndex === commandHistory.length ? historyDraft : commandHistory[historyIndex];
+    cmdInput.setSelectionRange(cmdInput.value.length, cmdInput.value.length);
+    syncComposer();
+  }
+};
+let publicReq = 0, pendingPublic;
+function publicInventory(name) {
+  const id = ++publicReq;
+  return new Promise(resolve => {
+    const finish = value => { clearTimeout(timer); pendingPublic = undefined; resolve(value); };
+    const timer = setTimeout(() => finish(null), 2200);
+    pendingPublic = {id, finish};
+    el("map").contentWindow?.postMessage({
+      type: "clusterium:public-pods", id, namespace: scope(), name: name || "",
+    }, location.origin);
+  });
+}
+async function queryPublic(match, logs, command) {
+  if (logs) {
+    printTerminal(tr("Pod logs are not available in the shared view."), command);
+    return;
+  }
+  running = true;
+  try {
+    const data = await publicInventory(match[3]);
+    if (!data || !data.ready || !Array.isArray(data.items)) {
+      printTerminal(tr("Waiting for the public inventory. Try again shortly."), command);
+      return;
+    }
+    const items = data.items.slice(0, 200);
+    if (!items.length) { printTerminal(tr("No matching Pods."), command); return; }
+    if (match[1] === "describe") {
+      if (items.length > 1) { printTerminal(tr("Pod name is ambiguous. Add -n NAMESPACE."), command); return; }
+      const p = items[0];
+      printTerminal([p.namespace + "/" + p.name, tr("Status") + ": " + p.status, "Node: " + (p.node || "—")].join("\n"), command);
+      return;
+    }
+    printPodTable(tr("Public inventory") + " · " + items.length + (data.truncated ? " (partial)" : ""),
+      ["NAMESPACE", "NAME", "STATUS", "NODE"],
+      items.map(p => [p.namespace, p.name, p.status, p.node || "—"]), command);
+  } finally { running = false; }
+}
+async function query(line) {
+  if (running) return;
+  const entered = line.trim();
+  if (!entered) return;
+  if (/\bPOD\b/.test(entered)) {
+    printTerminal(tr("Replace POD with a Pod name, or select one on the map."));
+    return;
+  }
+  el("query").value = "";
+  const input = entered.replace(/^kubectl +/, "");
+  if (input === "clear") { rememberCommand("clear"); el("output").replaceChildren(); return; }
+  if (input === "help") {
+    rememberCommand("help");
+    const commands = ["Available commands (read-only):", "  kubectl get pods [-A | -n NAMESPACE]", "  kubectl describe pod NAME [-n NAMESPACE]"];
+    if (logAccess) commands.push("  kubectl logs NAME [-n NAMESPACE] [-c CONTAINER] [--previous]");
+    commands.push("  whoami · clear · help");
+    printTerminal(commands.join("\n"), "help");
+    return;
+  }
+  if (input === "whoami") { rememberCommand("whoami"); printTerminal(viewer ? "viewer" : "guest", "whoami"); return; }
+  const parsed = parseNamespaceFlags(input);
+  const logs = parsed && logCommand.exec(parsed.input);
+  const match = parsed && readCommand.exec(parsed.input);
+  if (!logs && (!match || (match[1] === "describe" && !match[3]))) {
+    el("query").value = entered;
+    printTerminal(tr("That command is not supported here. Try a suggested command above, or run help."));
+    return;
+  }
+  const command = "kubectl " + input;
+  if (parsed.target !== undefined) setMapNamespace(parsed.target, true);
+  rememberCommand(command);
+  if (!privateView || !viewer || (logs && !logAccess)) {
+    await queryPublic(match, logs, command);
+    return;
+  }
+  if (scope() && !viewerNamespaces.includes(scope())) {
+    resetInventory();
+    printTerminal("Access denied: the map is public, but Viewer cannot query Pods in " + scope() + ".", command);
+    return;
+  }
+  running = true;
+  try {
+    if (!await refresh()) {
+      printTerminal("Could not refresh private Pods. Reopen Viewer mode if the session expired.", command);
+      return;
+    }
+    if (logs) {
+      const matching = items.filter(p => p.name === logs[1]);
+      if (matching.length > 1) {
+        printTerminal(tr("Pod name is ambiguous. Add -n NAMESPACE."), command);
+        return;
+      }
+      const pod = matching[0];
+      if (!pod || (logs[2] && !containers(pod).some(c => c.name === logs[2]))) {
+        printTerminal("pod or container not found in this namespace.", command);
+        return;
+      }
+      choose(pod);
+      if (logs[2]) el("container").value = logs[2];
+      el("previous").checked = Boolean(logs[3]);
+      showLogs(true);
+      el("load")?.click();
+      printTerminal(tr("Log output is shown in the Pod inspector."), command);
+      return;
+    }
+    const name = match[3];
+    const visible = items.filter(p => !name || p.name === name);
+    if (!visible.length) {
+      printTerminal(truncated ? "No match in this partial list." : tr("No matching Pods."), command);
+    } else if (match[1] === "describe") {
+      if (visible.length > 1) {
+        printTerminal(tr("Pod name is ambiguous. Add -n NAMESPACE."), command);
+        return;
+      }
+      const pod = visible[0];
+      choose(pod);
+      printTerminal([pod.namespace + "/" + pod.name, "Status: " + statusOf(pod), "Node: " + (pod.node_name || "Unscheduled"),
+        "Ready: " + readyCount(pod), "Restarts: " + restarts(pod)].join("\n"), command);
+    } else {
+      const rows = visible.slice(0, 500);
+      printPodTable((scope() || "Authorized namespaces") + " · " + rows.length + (truncated || visible.length > rows.length ? " (partial)" : ""),
+        [...(scope() ? [] : ["NAMESPACE"]), "NAME", "STATUS", "READY", "RESTARTS", "NODE"],
+        rows.map(p => [...(scope() ? [] : [p.namespace]), p.name, statusOf(p), readyCount(p), restarts(p), p.node_name || "—"]), command);
+    }
+  } finally {
+    running = false;
+  }
+}
+el("query-form").onsubmit = async event => {
+  event.preventDefault();
+  if (submitting || !cmdInput.value.trim()) return;
+  submitting = true;
+  syncComposer();
+  try { await query(cmdInput.value); }
+  catch { printTerminal(tr("Could not run this command. Try again.")); }
+  finally {
+    submitting = false;
+    syncComposer();
+    if (!el("dock").hidden && (document.activeElement === document.body || document.activeElement === el("query-run"))) cmdInput.focus();
+  }
+};
+window.addEventListener("pagehide", () => {
+  inventoryRequest?.abort();
+  clearLog();
+  el("control-password").value = "";
+  el("query").value = "";
+});
+window.addEventListener("pageshow", e => { if (e.persisted && privateView) refresh(true); });
+el("viewer-logout").onclick = async () => {
+  el("viewer-logout").disabled = true;
+  try {
+    await fetchViewer("DELETE");
+    // Clear retained Pod details and restore the public map.
+    location.replace("/");
+  } catch {
+    setNotice(tr("Sign-out failed. Try again."), true);
+    el("viewer-logout").disabled = false;
+  }
+};
+updatePreferences();
+renderNamespaceOptions();
+if (privateView) refresh(true);
+
+async function fetchViewer(method, body) {
+  const headers = { "X-Clusterium-Console": "1" };
+  if (body) headers["Content-Type"] = "application/json";
+  const response = await fetch("/ops/auth/view", {
+    method, headers, body, credentials: "same-origin", redirect: "error",
+    cache: "no-store", signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) {
+    const error = new Error("Viewer authentication failed");
+    error.status = response.status;
+    throw error;
+  }
+}

@@ -1,0 +1,131 @@
+# Optional operator console
+
+The v1 quick start installs neither this workload nor its permissions. The
+console is separate from Core and the Agent. Choose **one** transport:
+
+| Mode | Listener | Interface |
+| --- | --- | --- |
+| `tailscale` (default) | Private `view.sock` behind Tailscale Serve | Authenticated API only |
+| `cloudflare` | Private `view.sock` behind Cloudflare Access | Authenticated API only |
+| `browser-password` | Internal HTTP on port 8080 behind a trusted HTTPS gateway | Map, terminal and authenticated log inspector |
+
+All modes are **read-only**. The sample namespaced Role grants only Pod
+`get/list` and `pods/log` `get` in `clusterium`. To add a namespace, deliberately
+add its Role and RoleBinding to the same ServiceAccount and include the name
+in `CONSOLE_NAMESPACES` (comma-separated, up to 12). Console lists up to 100
+Pods per namespace. Each requested current or previous container log snapshot
+is limited to 100 lines and 64 KiB. Logs can contain secrets from applications:
+grant access only to trusted viewers. Console does not persist logs, stream
+them through Core, execute a shell, fetch Kubernetes Secrets or enable writes.
+
+## Prepare one trusted Linux/amd64 node
+
+1. Review [manifest.yaml](manifest.yaml). Use a dedicated directory on the
+   selected node: `sudo install -d -m 0700 -o 65532 -g 65532 /var/lib/clusterium-console`.
+   It holds credential digests and private sockets (0600). Host root, the
+   connector and anyone able to mount this directory are trusted. Never
+   proxy `admin.sock` or mount the directory into another workload.
+2. From the repository root, build with
+   `deploy/private-console/build.sh /absolute/staging/path console-1`.
+   Import `console.oci.tar` on the selected node with your container runtime.
+   The OCI reference annotation is only `console-1`; make sure the image is
+   tagged **`localhost/clusterium-private-console:console-1`** and visible to
+   Kubernetes on that node. The sample uses `imagePullPolicy: Never`.
+3. In a local copy of the manifest replace `IMAGE_TAG`, `CONSOLE_NODE_PLACEHOLDER`,
+   `CONSOLE_ORIGIN_PLACEHOLDER` and `CONSOLE_LOGIN_PLACEHOLDER`. Set the
+   transport-specific environment below **before** applying that copy.
+   The external origin is an exact HTTPS origin, including a non-default
+   port if used, without a trailing slash. Keep a single replica.
+
+## Option A: API over a private socket
+
+Do **not** apply either web route, create a Kubernetes Service, use Funnel
+or expose TCP in this mode. In both variants preserve the exact Host header
+and forward only to `/var/lib/clusterium-console/view.sock`. Authorized clients
+use the header `X-Clusterium-Console: 1` and `GET /private-console/v1/session`.
+The document root and UI assets are not served on this socket.
+
+### Tailscale Serve
+
+Set `CONSOLE_AUTH=tailscale` (or leave it unset), `CONSOLE_LOGIN` to the
+allowed Tailnet login and `CONSOLE_ORIGIN` to the Serve HTTPS origin. Leave
+Access variables unset. Trust only the local Serve connector to inject and
+replace identity headers. Inspect existing routes first; use an unused port:
+
+```sh
+sudo tailscale serve --bg --https=8443 unix:/var/lib/clusterium-console/view.sock
+```
+
+This requires Tailnet HTTPS. Remove only this route with
+`sudo tailscale serve --https=8443 off`, not `serve reset`.
+
+### Cloudflare Access
+
+Use a dedicated host and an owner-only self-hosted Access policy for **all**
+paths before routing a tunnel. No bypass policies, edge caching, or script
+injection. Never point the tunnel at a Tailscale-mode listener.
+
+- `CONSOLE_AUTH=cloudflare`
+- `CONSOLE_ORIGIN=https://console.example.org`
+- `CONSOLE_LOGIN=owner@example.org` (exact verified email)
+- `CONSOLE_ACCESS_ISSUER=https://example.cloudflareaccess.com`
+- `CONSOLE_ACCESS_AUDIENCE` set to the application's single 64-hex AUD tag
+
+The API verifies the [signed application assertion](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/application-token/).
+Service and organization tokens are rejected. Permit DNS and HTTPS to the
+[team signing keys](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/).
+Key sets expire after five minutes. A missing signed assertion must return 403.
+The scratch build uses the enabled Mozilla roots on Debian-family systems;
+otherwise supply a trusted public PEM bundle as `CONSOLE_PUBLIC_CA_BUNDLE`
+at build time. Rebuild when roots change. Missing roots disable Access startup.
+
+## Option B: browser workspace
+
+Use a **dedicated, access-restricted HTTPS host**. Anyone who can reach the
+host can see the map and topology, even without a Viewer session. Keep Core
+and the internal HTTP hop private, restrict upstream access to the trusted
+gateway, disable proxy caching and request-body logging, and preserve Host,
+Origin and WebSocket upgrades. Do not serve this host over plain HTTP.
+
+1. Set `CONSOLE_AUTH=browser-password`, `CONSOLE_LOGIN=viewer`,
+   `CONSOLE_ORIGIN=https://clusterium.example.com` (replace the host), and
+   leave Access variables unset. Apply the configured manifest. Confirm the
+   console starts. Before exposing a route, verify an unauthenticated
+   `GET /ops/private-console/v1/session` with the configured Host returns 401.
+2. The examples assume the standard Core Service in namespace `clusterium`,
+   Traefik with its Middleware CRD, HTTPS entrypoint `websecure` and an
+   existing TLS Secret named `clusterium-console-tls`. Substitute the real
+   hostname and TLS Secret in **both** [web-route.yaml](web-route.yaml) and
+   [root-map-route.yaml](root-map-route.yaml), then apply the reviewed copies.
+   Do not overlap existing host routes. Exact `/` and prefix `/ops` go to the
+   console. Exact `/__map` rewrites to Core `/`; static assets, models and
+   topology/stream requests go directly to Core. Keep access restrictions
+   consistent across both routes.
+3. On the selected host, from an authorized private terminal, issue a single-use
+   Viewer enrollment link. Treat the output as a credential; do not share or
+   log it. Issuing a new invite replaces the previous one.
+
+   ```sh
+   sudo curl --fail --silent --show-error --unix-socket /var/lib/clusterium-console/admin.sock -X POST http://localhost/view-invite
+   ```
+
+4. Open the returned HTTPS link within 15 minutes. Use username `viewer`,
+   set a unique password (15–128 UTF-8 bytes), then sign in at `/ops/`.
+   A Viewer session lasts up to ten minutes and grants scoped Pod logs.
+   Check the logged-out map has no log controls and the signed-in terminal
+   can list authorized Pods. Signing in again replaces the prior session.
+
+The guest terminal uses only the existing map snapshot. A share link
+`/?share=view` contains no credentials. The private presentation
+`/?mode=private` does not itself grant permissions: the server checks each
+session, log and Control request. Browser cookies are Secure, HttpOnly,
+SameSite=Strict and scoped to `/ops/`.
+
+## Optional Control verification
+
+Control is an additional identity check, **not** write access. Install
+`set-password.py` root-owned as `/usr/local/sbin/clusterium-console-password`
+and run it with sudo from an authorized interactive terminal. Only the username
+and salted PBKDF2 digest persist. Five failed attempts within a 15-minute window
+block further attempts for the rest of that window. Control expires after ten
+minutes or on lock, credential rotation or restart.

@@ -1,195 +1,90 @@
-# Clusterium
+<h1 align="center">
+  <img src="docs/images/clusterium-icon.png" width="46" alt="" />
+  Clusterium
+</h1>
 
-![Clusterium](docs/images/clusterium-readme.png)
-
-<p align="left">
-  <img src="docs/images/clusterium-icon.png" alt="Clusterium Icon" width="48" />
+<p align="center">
+  <strong>Explore Kubernetes as a 3D city.</strong><br>
+  <a href="#quick-start">Quick start</a> ·
+  <a href="docs/images/clusterium-v1-demo.gif">Watch the demo</a> ·
+  <a href="docs/install.md">Installation guide</a> ·
+  <a href="docs/architecture.md">Architecture</a>
 </p>
 
-**Clusterium** (`github.com/tnqbao/clusterium`) is a Go Kubernetes topology discovery and passive eBPF flow observation system. It consists of a modular monolith control-plane service (`cmd/clusterium-core`) and a lightweight Linux node daemon (`cmd/clusterium-agent`), with bounded in-memory state and no external database or message broker dependencies.
+**Did your replicas land on three nodes or just one?** Clusterium turns Kubernetes topology into a live, read-only map. Group Pods by node and each node becomes an island, each Pod a building. Pick a namespace to see where its workloads run.
 
-## Status
+[![Clusterium showing Pods grouped by node on a sample Kubernetes cluster](docs/images/clusterium-v1.png)](docs/images/clusterium-v1-demo.gif)
 
-- **Implemented and locally checked on the integrated backend (develop `c91b77f`, 2026-12-14):** Go formatting, vet, build, race suite, 15 API route contract checks, static Linux binaries, OCI image layout generation, Helm lint/template, and local in-process benchmarks. CI on the reviewed head of PR #25 also passed.
-- **Features:** bounded Kubernetes list/watch discovery, indexed topology and replay, deterministic 97-entry asset classification, TLS/OIDC/JWKS gRPC ingestion, read-only HTTP/REST and WebSocket streaming, Prometheus operational metrics, and passive Linux eBPF capture with discovery-only fallback.
-- **Read-only dashboard:** Clusterium shows bounded topology, inventory, Pod flow aggregates and recent Agent reports. The frontend was tested in a browser using fixture data; see the open gates below for live validation.
-- **Historical evidence only:** the earlier single-node Kind tests and eBPF/Helm observations recorded in [telemetry limitations](docs/telemetry-limitations.md#7-verification-scope) used a different source tree. They do not establish live verification of the current integrated backend.
-- **Open gates:** live discovery/resync, real traffic, token rotation and multi-node soak on the integrated revision, clean Helm lifecycle, production performance, optional API/RBAC behavior, live fail-closed authorization during interrupted discovery. See [TODO.md](TODO.md).
+[Download the 13-second demo video](docs/images/clusterium-v1-demo.mp4).
 
-## Repository layout
+*Click the screenshot to see how to filter a sample cluster by namespace and inspect a Pod.*
 
-- `backend/`: Go module, components, API contracts, and tests.
-- `frontend/`: Next.js app, models, and frontend tests.
-- `deploy/`: Helm chart. Run Makefile targets from the repository root. Go package paths such as cmd/, internal/, assets/, tests/, and bpf/ in the project docs are relative to backend/.
+## Read the map
 
-## Contracts & Documentation
+- **Recognize workloads.** Look for the PostgreSQL warehouse, the RabbitMQ sorting depot or the globe on the CoreDNS directory. Switch between **Simple** and **Detailed** in **Settings**, or [customize the mapping](docs/asset-catalog.md#map-display-preferences-and-service-visuals) in your browser.
+- **Find a stuck Pod.** A yellow clock marks a Pending Pod. A red exclamation point marks a failure such as CrashLoopBackOff. Select either to inspect the Pod.
+- **Follow observed traffic.** With the optional eBPF Agent, vehicles show the direction of new traffic between visible Pods. If only the Service IP is known, Clusterium won’t guess the backend.
 
-- [Engineering Rules](RULE_MUST_FOLLOW.md) — Go, concurrency, security, testing, and Git Flow standards
-- [Architecture](docs/architecture.md) — system design for `clusterium-core` and `clusterium-agent`
-- [OpenAPI v1 Specification](backend/api/openapi/clusterium.yaml) — HTTP/REST `/api/v1/...` schema
-- [WebSocket Stream Protocol](docs/stream.md) — `/api/v1/stream` handshake, `epoch`/`after` resume, message formats, and backpressure
-- [Telemetry Limitations](docs/telemetry-limitations.md) — eBPF, kernel, sampling, attribution, TLS/CA rotation, and verification boundaries
-- [Local Microbenchmarks](docs/performance.md) — measured in-process benchmark results and exclusions
-- [Implementation Checklist](TODO.md) — tracked build and verification gates
-- [Asset Manifest](backend/assets/manifest.json) — embedded 97-entry asset catalog for deterministic classification
-- [Telemetry Protobuf v1](backend/api/proto/v1/telemetry.proto) — agent-to-core gRPC batch contract
+## Quick start
 
-## Building (Go 1.26 and Node 22 for the UI)
+Choose **one** method to install v1.0.0 without node agents. You need `kubectl`, Linux/amd64 nodes and permission to install workloads and [cluster-wide read-only RBAC](deploy/helm/clusterium/templates/rbac.yaml). Verify your target with `kubectl config current-context`.
 
-Requires Go `1.26.0` (as declared in [go.mod](backend/go.mod)). The embedded dashboard also requires Node 22 and npm.
+### Helm
 
-```bash
-# Build static Linux binaries into bin/clusterium-core and bin/clusterium-agent
-make build
+```sh
+helm upgrade --install clusterium \
+  https://github.com/tnqbao/clusterium/releases/download/v1.0.0/clusterium-1.0.0.tgz \
+  --namespace clusterium --create-namespace --set agent.enabled=false --wait
+```
 
-# Build the embedded dashboard into bin/clusterium-core-webui
+### Plain YAML
+
+```sh
+kubectl apply -f https://github.com/tnqbao/clusterium/releases/download/v1.0.0/install.yaml
+```
+
+### Argo CD
+
+For an existing Argo CD installation in `argocd`, apply the [Application](deploy/argocd/application.yaml), then sync it in the UI or with the Argo CD CLI:
+
+```sh
+kubectl apply -f https://github.com/tnqbao/clusterium/releases/download/v1.0.0/application.yaml
+argocd app sync clusterium
+```
+
+### Open the map
+
+```sh
+kubectl -n clusterium rollout status deployment/clusterium-core
+kubectl -n clusterium port-forward --address 127.0.0.1 svc/clusterium-core 8080:8080
+```
+
+Open [localhost:8080](http://127.0.0.1:8080/). Choose **Pods → By node**, then pick a namespace. The map shows up to 120 models at a time. Use **Inventory** to page through the rest or browse without WebGL.
+
+> [!IMPORTANT]
+> Core has no built-in user authentication. Keep the dashboard and API private or put them behind an authenticated proxy. Read-only access still reveals cluster topology.
+
+## Observe network traffic
+
+If you installed with Helm, rerun the command with `--set agent.enabled=true` instead of `false`. The Agent DaemonSet needs cgroup v2, Linux 5.8+ with eBPF ring buffers, and the `BPF` and `NET_ADMIN` capabilities. With the Agent enabled, the chart generates fresh TLS certificates on each render. Keep the YAML and Argo CD examples in discovery-only mode.
+
+The Agent observes outbound TCP/UDP metadata, not packet payloads. A trip shows traffic direction, not a SQL query, message delivery or latency measurement. See [capture limits](docs/telemetry-limitations.md) and the [installation guide](docs/install.md) for details.
+
+## Run locally
+
+From the repository root on Linux, with Go 1.26, Node.js 22, npm, Make and a trusted kubeconfig:
+
+```sh
 make build-webui
-
-# Or build all Go packages for the host platform without the dashboard
-go -C backend build ./...
+KUBECONFIG="$HOME/.kube/config" ./bin/clusterium-core-webui
 ```
 
-## Local Read-Only Run (`KUBECONFIG`)
+Open [localhost:8080](http://127.0.0.1:8080/). Core uses `get`, `list` and `watch` in your current context without installing anything in the cluster. It never requests Kubernetes Secrets. State lives in memory, with no external database or message broker.
 
-`clusterium-core` can run locally against the current `KUBECONFIG` context in discovery-only mode (`GRPC_ADDR` unset disables gRPC ingest; discovery uses read-only `get`/`list`/`watch` and never accesses `Secret` resources):
+## Project resources
 
-```bash
-KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config}" ./bin/clusterium-core
-```
+- **Operate:** [Installation guide](docs/install.md) · [Chart values](deploy/helm/clusterium/values.yaml) · [Configuration](docs/configuration.md) · [Release files and checksums](https://github.com/tnqbao/clusterium/releases/tag/v1.0.0)
+- **Integrate:** [REST API](backend/api/openapi/clusterium.yaml) · [WebSocket stream](docs/stream.md) · [Agent protocol](backend/api/proto/v1/telemetry.proto)
+- **Contribute:** [Engineering rules](RULE_MUST_FOLLOW.md) · [Verification checklist](TODO.md) · [Local benchmarks](docs/performance.md)
 
-By default, `HTTP_ADDR` binds to `127.0.0.1:8080` and `WATCH_NAMESPACE` watches all namespaces.
-
-To run with the dashboard, use `./bin/clusterium-core-webui` in the same command and open `http://127.0.0.1:8080/`. The dashboard uses same-origin WebSocket streaming with REST fallback and an inventory view when WebGL is unavailable. It shows at most 120 buildings and 180 links per view. Inventory lists have 120 rows per page.
-
-## HTTP Verification (`curl`) & WebSocket Stream
-
-The HTTP API has no user authentication; keep it on loopback or a trusted private network and use an authenticated reverse proxy before exposing it. Both `clusterium-core` and `clusterium-agent` expose `GET /healthz`, `GET /readyz`, and `GET /metrics` (plus `/debug/pprof/` when `PPROF_ADDR` is set to a loopback IP).
-
-```bash
-# Health, readiness, and metrics
-curl -s http://127.0.0.1:8080/healthz
-curl -s http://127.0.0.1:8080/readyz
-curl -s http://127.0.0.1:8080/metrics | head -n 30
-
-# Cluster summary, inventory, topology, flows, agents, capabilities, and asset manifest
-curl -s http://127.0.0.1:8080/api/v1/cluster
-curl -s "http://127.0.0.1:8080/api/v1/pods?limit=10&offset=0"
-curl -s "http://127.0.0.1:8080/api/v1/services?limit=10&offset=0"
-curl -s http://127.0.0.1:8080/api/v1/topology
-curl -s http://127.0.0.1:8080/api/v1/flows
-curl -s http://127.0.0.1:8080/api/v1/agents
-curl -s http://127.0.0.1:8080/api/v1/capabilities
-curl -s http://127.0.0.1:8080/api/v1/assets/manifest
-```
-
-Additional inventory endpoints: `GET /api/v1/nodes`, `GET /api/v1/namespaces`, `GET /api/v1/workloads`.
-
-### WebSocket (`/api/v1/stream`)
-
-`GET /api/v1/stream` upgrades to WebSocket (`101 Switching Protocols`), sends an initial `snapshot` frame, and streams sequenced `deltas` frames every `BATCH_INTERVAL`. Reconnecting clients can pass `?epoch=<epoch>&after=<seq>` to resume from the retained replay buffer, falling back to a fresh `snapshot` if out of range. Non-empty `Origin` headers must match `Request.Host`, and active subscribers are capped at `64`. See [docs/stream.md](docs/stream.md) for the full protocol.
-
-## Configuration (Environment Variables)
-
-Both binaries are configured exclusively via environment variables (no CLI flags).
-
-### `cmd/clusterium-core`
-
-| Variable | Default | Notes |
-| --- | --- | --- |
-| `HTTP_ADDR` | `127.0.0.1:8080` | HTTP REST/WS/metrics listen address (Helm chart sets `:8080`) |
-| `GRPC_ADDR` | `""` (disabled) | gRPC ingest listen address (Helm chart sets `:9090`) |
-| `TLS_CERT_FILE` | `""` | Server TLS certificate PEM (required if `GRPC_ADDR` is set) |
-| `TLS_KEY_FILE` | `""` | Server TLS private key PEM (required if `GRPC_ADDR` is set) |
-| `AGENT_NAMESPACE` | `""` | Allowed agent Pod/SA namespace (required if `GRPC_ADDR` is set) |
-| `AGENT_SERVICE_ACCOUNT` | `""` | Allowed agent ServiceAccount name (required if `GRPC_ADDR` is set) |
-| `DISCOVER_GATEWAY_API` | `false` | Enable allowlisted Gateway resources when both installed and granted by RBAC |
-| `DISCOVER_ROLLOUTS` | `false` | Enable Argo Rollouts when both installed and granted by RBAC |
-| `WATCH_NAMESPACE` | `""` (all) | Restrict namespaced discovery controllers to a single namespace |
-| `FLOW_TTL` | `5m` | Expiration TTL for flows, observed edges, and stale agents |
-| `BATCH_INTERVAL` | `500ms` | WebSocket delta flush interval |
-| `KUBECONFIG` | `""` | Local kubeconfig path used for discovery |
-| `KUBE_CONTEXT` | `""` | Use a named kubeconfig context without changing the current context; errors if the named context has no API server |
-| `ASSET_OVERRIDES` | `""` | Optional JSON file path (`map[string]string`) for asset classification overrides |
-| `MAX_ENTITIES` | `50000` | Maximum entities retained in the in-memory store |
-| `MAX_FLOWS` | `150000` | Maximum aggregated flows retained in the in-memory store |
-| `REPLAY_SIZE` | `8192` | Maximum deltas retained in the replay ring buffer |
-| `PPROF_ADDR` | `""` (disabled) | Optional pprof server address; must be a loopback IP (`127.0.0.1:port` / `[::1]:port`) |
-
-### `cmd/clusterium-agent`
-
-| Variable | Default | Notes |
-| --- | --- | --- |
-| `HTTP_ADDR` | `:8081` | HTTP `/healthz`, `/readyz`, `/metrics` listen address |
-| `CORE_ADDR` | *(required)* | Core gRPC `host:port` (Helm chart sets `<core-service-dns>:9090`) |
-| `CA_FILE` | *(required)* | Core TLS CA certificate PEM path |
-| `TOKEN_FILE` | *(required)* | Projected ServiceAccount JWT token path (`audience: clusterium`) |
-| `POD_UID` | *(required)* | Agent Pod UID (used for JWT/Pod binding) |
-| `NODE_NAME` | *(required)* | Kubernetes node name |
-| `CGROUP_ROOT` | `/sys/fs/cgroup` | Host cgroup v2 mount path |
-| `SAMPLE_EVERY` | `1` | Sample 1 out of every N egress packets (`>= 1`) |
-| `BATCH_INTERVAL` | `500ms` | Batch flush interval to Core |
-| `MAX_KEYS` | `4096` | Maximum distinct flow keys aggregated per batch window |
-| `PPROF_ADDR` | `""` (disabled) | Optional pprof server address; must be a loopback IP |
-
-## Packaging & Helm Chart
-
-### OCI Image Layouts (`make images`)
-
-Clusterium does **not** publish or claim prebuilt images on any public container registry. `make images` builds the embedded Core and Go-only Agent binaries and runs `go -C backend run ./build` to write local scratch OCI image layouts to `bin/oci-core` and `bin/oci-agent`:
-
-```bash
-make images IMAGE_TAG=local-$(git rev-parse --short HEAD)
-```
-
-Before installing the Helm chart on a cluster, use the same unique tag in the image layouts and chart values. Import those OCI layouts into your node runtime / local registry or push them to a registry accessible by your cluster, and set `core.image.repository`/`core.image.tag` and `agent.image.repository`/`agent.image.tag` accordingly.
-
-### Helm Installation (`deploy/helm/clusterium`)
-
-- **Discovery-only** (`clusterium-core` only; no DaemonSet, TLS secret, or gRPC ingest):
-
-```bash
-helm install clusterium ./deploy/helm/clusterium \
-  --namespace clusterium --create-namespace \
-  --set agent.enabled=false
-```
-
-- **Full** (`clusterium-core` + Linux eBPF `clusterium-agent` DaemonSet):
-
-```bash
-helm install clusterium ./deploy/helm/clusterium \
-  --namespace clusterium --create-namespace
-```
-
-Optional RBAC toggles in `values.yaml` (enable only for installed APIs you intend to observe; the chart sets the matching ConfigMap flags. For manual deployments upgrading from implicit discovery, set the appropriate opt-in only when the API is installed and permissions are granted. Disabled groups are not probed. An enabled advertised API with forbidden list/watch keeps readiness false.): `--set rbac.gatewayAPI.enabled=true` and `--set rbac.rollouts.enabled=true`.
-
-For local access without exposing topology externally, port-forward the existing ClusterIP Service and open `http://127.0.0.1:18080/`. Replace `YOUR_CONTEXT` with an approved test cluster context.
-
-```bash
-kubectl --context YOUR_CONTEXT -n clusterium port-forward --address 127.0.0.1 svc/clusterium-core 18080:8080
-```
-
-## Testing & Performance
-
-```bash
-# Format check, go vet, static Linux build, and race-enabled unit tests
-make check
-
-# Go tests, Helm lint/template, and frontend checks
-make test
-make race
-make helm
-npm --prefix frontend ci --ignore-scripts --no-audit --no-fund
-npm --prefix frontend run typecheck
-npm --prefix frontend test
-
-# In-memory store and sender benchmarks (100 nodes / 1,000 services / 5,000 pods / 100,000 flows)
-go -C backend test -bench=. -benchmem ./tests/integration/...
-```
-
-Gated live tests (skipped by default):
-- `CLUSTERIUM_LIVE_URL=http://127.0.0.1:8080 go -C backend test -v ./tests/e2e/...` — verifies live discovery and WebSocket sync against a running Core instance.
-- `CLUSTERIUM_LIVE_BPF=1 go -C backend test -v ./internal/capture -run TestLiveLoopbackSmoke` — requires Linux with cgroup v2 and `CAP_BPF`/`CAP_NET_ADMIN` (or root).
-
-### Performance & Memory Bounds
-
-Clusterium bounds its store, replay, agent aggregation, WebSocket, and gRPC ingest structures (`MAX_ENTITIES=50000`, `MAX_FLOWS=150000`, `REPLAY_SIZE=8192`, `MAX_KEYS=4096`, 64 WebSocket subscribers, four shared snapshot/replay work slots, and 4096 gRPC ingest sessions). The main discovery engine uses paginated bounded list/watch controllers, with a shared 128 MiB estimated inventory budget; see [architecture](docs/architecture.md). These are not process RSS limits. A dedicated agent identity controller, when needed, shares the same inventory budget and keeps its projection out of public topology. Its count limit is the smaller of MAX_ENTITIES and 10,000 Pods, applied across the configured agent namespace; a capacity failure is logged and stops Core instead of accepting from a partial inventory. `backend/tests/integration/benchmark_test.go` measures in-process inventory ingestion, flow aggregation, and delta propagation (see [docs/performance.md](docs/performance.md) for measured numbers and exclusions); live traffic and idle targets on the integrated revision, and concurrent end-to-end benchmarks, remain unverified.
+Which workload deserves its own building? [Suggest one](https://github.com/tnqbao/clusterium/issues/new) with its public container image name and an idea for the design.

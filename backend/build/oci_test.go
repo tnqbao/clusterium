@@ -110,6 +110,10 @@ func TestBuildOCIImageLayoutDigestsAndTarExecutable(t *testing.T) {
 	if len(imgCfg.Config.Entrypoint) != 1 || imgCfg.Config.Entrypoint[0] != "/clusterium-core" {
 		t.Fatalf("unexpected entrypoint: %v", imgCfg.Config.Entrypoint)
 	}
+	if imgCfg.Config.Labels["org.opencontainers.image.source"] != "https://github.com/tnqbao/clusterium" ||
+		imgCfg.Config.Labels["org.opencontainers.image.version"] != "dev" {
+		t.Fatalf("missing image provenance: %v", imgCfg.Config.Labels)
+	}
 	if imgCfg.RootFS.Type != "layers" || len(imgCfg.RootFS.DiffIDs) != 1 {
 		t.Fatalf("unexpected rootfs: %+v", imgCfg.RootFS)
 	}

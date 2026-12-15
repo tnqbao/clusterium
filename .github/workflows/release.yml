@@ -1,0 +1,177 @@
+name: Stable release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions: {}
+
+concurrency:
+  group: stable-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'tnqbao/clusterium' && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a master release commit
+        id: source
+        run: |
+          git merge-base --is-ancestor HEAD origin/master
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.22.1
+      - name: Build and verify Linux/amd64 release
+        run: |
+          make check helm
+          make images ARCH=amd64 IMAGE_TAG="$GITHUB_REF_NAME"
+          go -C backend test -race -tags webui ./internal/webui ./internal/httpapi ./cmd/clusterium-core
+          /usr/bin/python3 -c 'import yaml' || (sudo apt-get update && sudo apt-get install -y python3-yaml)
+          PYTHON=/usr/bin/python3 bash deploy/release/package.sh "$GITHUB_REF_NAME"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: release
+          path: bin/release/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+          overwrite: true
+
+  draft:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: release
+      - name: Stage checksummed assets without publishing the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum -c SHA256SUMS
+          marker="<!-- clusterium-release:$(sha256sum SHA256SUMS | cut -d' ' -f1) -->"
+          if ! gh release view "$GITHUB_REF_NAME" --json tagName >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --generate-notes \
+              --title "Clusterium $GITHUB_REF_NAME" --notes "$marker"
+          fi
+          # Resume only this build's draft. Never overwrite a public release or another draft.
+          metadata=$(gh release view "$GITHUB_REF_NAME" --json tagName,isDraft,isPrerelease,body,assets)
+          jq -e --arg tag "$GITHUB_REF_NAME" --arg marker "$marker" \
+            '.tagName == $tag and .isDraft and (.isPrerelease | not) and (.body | contains($marker))' <<< "$metadata"
+          for file in *; do
+            if ! jq -e --arg file "$file" 'any(.assets[]; .name == $file)' <<< "$metadata" >/dev/null; then
+              gh release upload "$GITHUB_REF_NAME" "$file"
+            fi
+          done
+
+  images:
+    needs: draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: release
+      - name: Install Skopeo
+        run: sudo apt-get update && sudo apt-get install -y skopeo
+      - name: Push the exact archived manifests to GHCR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c SHA256SUMS
+          printf '%s' "$GH_TOKEN" | skopeo login --username "$GITHUB_ACTOR" --password-stdin ghcr.io
+          for image in clusterium-core clusterium-agent; do
+            mkdir "$image"
+            tar -xf "$image-linux-amd64.oci.tar" -C "$image"
+            expected=$(jq -er '.manifests[0].digest' "$image/index.json")
+            skopeo copy --digestfile "$image.digest" \
+              "oci:$image:$GITHUB_REF_NAME" "docker://ghcr.io/tnqbao/$image:$GITHUB_REF_NAME"
+            test "$(cat "$image.digest")" = "$expected"
+          done
+
+  anonymous-pull:
+    needs: images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: release
+      - name: Require anonymous access to both images before publication
+        run: |
+          sudo apt-get update && sudo apt-get install -y skopeo
+          sha256sum -c SHA256SUMS
+          for image in clusterium-core clusterium-agent; do
+            expected=$(tar -xOf "$image-linux-amd64.oci.tar" index.json | jq -er '.manifests[0].digest')
+            skopeo copy --src-no-creds --digestfile "$image.digest" \
+              "docker://ghcr.io/tnqbao/$image:$GITHUB_REF_NAME" "oci:$image:verified" || {
+                echo "::error::Check GHCR package visibility for $image. Set both packages to Public and re-run failed jobs."
+                exit 1
+              }
+            test "$(cat "$image.digest")" = "$expected"
+          done
+
+  publish:
+    needs: [build, anonymous-pull]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: release
+          path: verified
+      - name: Publish the verified stable draft and check its public state
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EXPECTED_COMMIT: ${{ needs.build.outputs.commit }}
+        run: |
+          set -euo pipefail
+          tag_commit() {
+            local ref
+            ref=$(gh api "repos/$GH_REPO/git/ref/tags/$GITHUB_REF_NAME")
+            if jq -e '.object.type == "tag"' <<< "$ref" >/dev/null; then
+              ref=$(gh api "repos/$GH_REPO/git/tags/$(jq -er '.object.sha' <<< "$ref")")
+            fi
+            jq -er 'select(.object.type == "commit") | .object.sha' <<< "$ref"
+          }
+          test "$(tag_commit)" = "$EXPECTED_COMMIT"
+          gh release view "$GITHUB_REF_NAME" --json tagName,isDraft,isPrerelease |
+            jq -e --arg tag "$GITHUB_REF_NAME" '.tagName == $tag and .isDraft and (.isPrerelease | not)'
+          gh release download "$GITHUB_REF_NAME" --dir staged
+          diff -qr verified staged
+          (cd staged && sha256sum -c SHA256SUMS)
+          test "$(tag_commit)" = "$EXPECTED_COMMIT"
+          gh release edit "$GITHUB_REF_NAME" --tag "$GITHUB_REF_NAME" --verify-tag \
+            --draft=false --prerelease=false --latest
+          gh api "repos/$GH_REPO/releases/latest" |
+            jq -e --arg tag "$GITHUB_REF_NAME" '.tag_name == $tag and (.draft | not) and (.prerelease | not)'
+          echo "Published https://github.com/$GH_REPO/releases/tag/$GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"
