@@ -33,7 +33,18 @@ const copyVI = {
   "The Kubernetes controller applies this change asynchronously.": "Kubernetes controller thực hiện thay đổi sau khi chấp nhận yêu cầu.",
   "Confirm change": "Xác nhận thay đổi",
   "Read-only terminal": "Terminal chỉ đọc",
-  "Clear output": "Xóa kết quả",
+  "Viewer menu": "Menu Viewer",
+  "Terminal commands": "Lệnh terminal",
+  "Kubernetes commands": "Lệnh Kubernetes",
+  "Clusterium commands": "Lệnh Clusterium",
+  "Keyboard shortcuts": "Phím tắt",
+  "Scoped admin commands": "Lệnh admin theo phạm vi",
+  "Namespace and Kubernetes permissions still apply.": "Vẫn áp dụng phạm vi namespace và quyền Kubernetes.",
+  "Optional: the server must allow the target and you must confirm.": "Tùy chọn: máy chủ phải cho phép tài nguyên đích và bạn phải xác nhận.",
+  "StatefulSet restart requires an exact per-object grant.": "Khởi động lại StatefulSet cần quyền cấp riêng cho đúng tài nguyên.",
+  "update-key shows how to rotate the key on the trusted console host.": "update-key hướng dẫn xoay khóa trên máy chủ console tin cậy.",
+  "Tab: Complete · ↑/↓: History · Ctrl+C: Cancel · Ctrl+L: Clear screen": "Tab: Điền lệnh · ↑/↓: Lịch sử · Ctrl+C: Hủy · Ctrl+L: Xóa màn hình",
+  "Ctrl+A/E: Start/end of line · Ctrl+U: Delete before cursor": "Ctrl+A/E: Đầu/cuối dòng · Ctrl+U: Xóa trước con trỏ",
   "Expand": "Mở rộng",
   "Restore": "Thu gọn",
   "Help": "Trợ giúp",
@@ -158,6 +169,7 @@ function updatePreferences() {
   for (const [node, key] of staticCopy) node.textContent = tr(key);
   for (const node of document.querySelectorAll("[data-label]")) node.setAttribute("aria-label", tr(node.dataset.label));
   el("open-settings").title = tr("Settings");
+  el("open-command-guide").title = tr("Terminal commands");
   el("show-traffic").setAttribute("aria-checked", String(prefs.traffic));
   el("traffic-state").textContent = tr(prefs.traffic ? "On" : "Off");
   try { localStorage.setItem("clusterium.display.v1", JSON.stringify(prefs)); } catch {}
@@ -770,6 +782,7 @@ function syncPrompt() {
   role.textContent = tr(admin ? "Admin" : "Read-only");
   role.dataset.admin = String(admin);
   el("dock").setAttribute("aria-label", tr(admin ? "Terminal with admin access" : "Read-only terminal"));
+  if (el("terminal-command-guide").open) el("terminal-command-list").textContent = terminalHelpText();
   syncCompletion();
 }
 function syncComposer() {
@@ -883,10 +896,11 @@ function setDock(mode, focusToggle = true) {
 }
 el("toggle").onclick = () => setDock(dockOpen() ? "closed" : lastDockMode);
 el("close-terminal").onclick = () => setDock("closed");
-el("terminal-clear").onclick = () => {
-  el("output").replaceChildren();
-  el("query").focus({preventScroll: true});
+el("open-command-guide").onclick = () => {
+  el("terminal-command-list").textContent = terminalHelpText();
+  el("terminal-command-guide").showModal();
 };
+el("close-command-guide").onclick = () => el("terminal-command-guide").close();
 el("terminal-expand").onclick = () => setDock(dockMode === "expanded" ? "compact" : "expanded");
 el("terminal-tray").addEventListener("transitionend", event => {
   if (event.target === el("terminal-tray") && event.propertyName === "height" && dockOpen() &&
@@ -987,7 +1001,16 @@ document.addEventListener("selectionchange", () => {
   if (document.activeElement === cmdInput) syncCompletion();
 });
 el("dock").onclick = event => {
-  if (event.target === el("dock") && !window.getSelection()?.toString()) cmdInput.focus();
+  if (!dockOpen() || event.button !== 0 || event.detail > 1 ||
+      event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
+      event.target.closest?.("a, button, input, select, textarea, label, [contenteditable], [role='button']") ||
+      window.getSelection()?.toString()) return;
+  // A plain click in the transcript or prompt refocuses the active composer.
+  // Native text selection and the masked login input remain independent.
+  const input = el("admin-auth").hidden ? cmdInput : el("admin-key");
+  input.focus({preventScroll: true});
+  // Don't move old output away from the pointer between native double-clicks.
+  if (!el("output").contains(event.target)) scrollToPrompt();
 };
 el("dock").onkeydown = event => {
   if (event.isComposing || composing) return;
@@ -1100,6 +1123,33 @@ async function queryPublic(match, logs, command, signal) {
     ["NAMESPACE", "NAME", "STATUS", "NODE"],
     items.map(p => [p.namespace, p.name, p.status, p.node || "—"]), command);
 }
+function terminalHelpText() {
+  const commands = [
+    tr("Kubernetes commands"),
+    "  kubectl get pods [-A | -n NAMESPACE]",
+    "  kubectl describe pod NAME [-n NAMESPACE]",
+  ];
+  if (viewer && logAccess) commands.push("  kubectl logs NAME [-n NAMESPACE] [-c CONTAINER] [--previous]");
+  if (!urlParams.has("share")) {
+    commands.push("", tr("Clusterium commands"));
+    if (admin) commands.push("  clusterium logout · clusterium update-key",
+      tr("update-key shows how to rotate the key on the trusted console host."));
+    else commands.push("  clusterium login");
+  }
+  if (admin) commands.push("", tr("Scoped admin commands"),
+    "  kubectl get deployments|services|events -n NAMESPACE",
+    tr("Namespace and Kubernetes permissions still apply."),
+    tr("Optional: the server must allow the target and you must confirm."),
+    "  kubectl rollout restart deployment/NAME -n NAMESPACE",
+    "  kubectl rollout restart statefulset/NAME -n NAMESPACE",
+    tr("StatefulSet restart requires an exact per-object grant."),
+    "  kubectl scale deployment NAME --replicas=N -n NAMESPACE (1–10)",
+  );
+  commands.push("", "  whoami · clear · help", "", tr("Keyboard shortcuts"),
+    tr("Tab: Complete · ↑/↓: History · Ctrl+C: Cancel · Ctrl+L: Clear screen"),
+    tr("Ctrl+A/E: Start/end of line · Ctrl+U: Delete before cursor"));
+  return commands.join("\n");
+}
 async function query(line, signal) {
   const entered = line.trim();
   if (!entered) return;
@@ -1116,19 +1166,7 @@ async function query(line, signal) {
   if (input === "clear") { rememberCommand("clear"); el("output").replaceChildren(); return; }
   if (input === "help") {
     rememberCommand("help");
-    const commands = [admin ? "Available commands (changes require confirmation):" : "Available commands (read-only):", "  kubectl get pods [-A | -n NAMESPACE]", "  kubectl describe pod NAME [-n NAMESPACE]"];
-    if (logAccess) commands.push("  kubectl logs NAME [-n NAMESPACE] [-c CONTAINER] [--previous]");
-    if (!urlParams.has("share")) commands.push("  clusterium login · clusterium logout · clusterium update-key");
-    if (admin) commands.push(
-      "  kubectl get deployments|services|events -n NAMESPACE",
-      "  kubectl rollout restart deployment/NAME -n NAMESPACE",
-      "  kubectl rollout restart statefulset/NAME -n NAMESPACE (requires a per-object grant)",
-      "  kubectl scale deployment NAME --replicas=N -n NAMESPACE (1–10)",
-    );
-    commands.push("  whoami · clear · help", "",
-      "Tab: Complete · ↑/↓: History · Ctrl+C: Cancel · Ctrl+L: Clear screen",
-      "Ctrl+A/E: Start/end of line · Ctrl+U: Delete before cursor");
-    printTerminal(commands.join("\n"), "help");
+    printTerminal(terminalHelpText(), "help");
     return;
   }
   if (input === "whoami") { rememberCommand("whoami"); printTerminal(terminalIdentity(), "whoami"); return; }

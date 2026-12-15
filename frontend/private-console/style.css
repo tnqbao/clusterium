@@ -30,7 +30,7 @@ button:disabled, select:disabled, input:disabled { opacity: .6; cursor: default;
 .scope-picker { min-width: 0; font-size: 12px; gap: 7px; color: var(--muted); }
 .scope-picker select { max-width: min(23vw, 180px); color: var(--text); padding: 5px 8px; }
 #account { position: relative; }
-#account summary { list-style: none; white-space: nowrap; cursor: pointer; border: 1px solid var(--line); border-radius: 7px; padding: 5px 9px; color: var(--muted); }
+#account summary { display: flex; align-items: center; gap: 6px; list-style: none; white-space: nowrap; cursor: pointer; border: 1px solid var(--line); border-radius: 7px; padding: 5px 8px; color: var(--text); }
 #account summary::-webkit-details-marker { display: none; }
 .account-menu { display: grid; gap: 7px; position: absolute; z-index: 4; top: calc(100% + 7px); right: 0; min-width: 182px; max-width: min(300px, 80vw); padding: 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); box-shadow: 0 8px 26px #0710188c; }
 #identity, #stamp, .lock { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
@@ -148,14 +148,20 @@ dialog .actions { justify-content: flex-end; margin-bottom: 0; }
 .dock-bar:has(#toggle[aria-expanded=true]) { background: #14242c; }
 .dock-tab#toggle { gap: 7px; font-weight: 600; }
 .dock-tab#toggle[aria-expanded=true] { background: #1d313a; border-color: #3a535d; color: #e8f3f4; }
-.terminal-chevron { flex: none; color: var(--mint); transition: transform 200ms ease; }
-#toggle[aria-expanded=true] .terminal-chevron { transform: rotate(180deg); }
+.disclosure-icon { display: grid; place-items: center; flex: none; width: 18px; height: 18px; border-radius: 4px; background: #203840; color: var(--mint); }
+.disclosure-icon svg { width: 15px; height: 15px; transition: transform 160ms ease; }
+#toggle[aria-expanded=true] .disclosure-icon svg, #account[open] .disclosure-icon svg { transform: rotate(180deg); }
 .terminal-scope {
   color: #b7d2d7; padding: 1px 6px; background: #1d313a; border: 1px solid #354e58; border-radius: 5px;
   max-width: min(26vw, 215px); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
 }
 .terminal-tools { display: flex; gap: 3px; }
-.terminal-tools button { background: transparent; border: 1px solid transparent; border-radius: 5px; padding: 0; width: 30px; height: 30px; color: #bcd1d8; font: 18px/1 system-ui, sans-serif; }
+.terminal-tools button { display: grid; place-items: center; background: transparent; border: 1px solid transparent; border-radius: 5px; padding: 0; width: 30px; height: 30px; color: #bcd1d8; }
+.terminal-tools button svg { width: 17px; height: 17px; }
+#open-command-guide { color: var(--mint); font: 700 16px/1 var(--mono); }
+#terminal-command-guide { width: min(560px, calc(100% - 24px)); max-height: calc(100dvh - 24px); }
+#terminal-command-title { font-size: 16px; }
+#terminal-command-list { max-height: min(54dvh, 26rem); margin: 12px 0; padding: 11px; border: 1px solid var(--line); border-radius: 6px; background: #0e171d; white-space: pre-wrap; overflow-wrap: anywhere; }
 .terminal-tools button:hover, .terminal-tools button:focus-visible { background: #203744; border-color: #365461; }
 .terminal-tools button[aria-pressed=true] { border-color: #568a83; color: #bdf2e9; }
 .terminal-tools #close-terminal:hover { color: #ffb9c7; }
@@ -165,7 +171,7 @@ dialog .actions { justify-content: flex-end; margin-bottom: 0; }
   transition: height var(--dock-motion);
 }
 @media (prefers-reduced-motion: reduce) {
-  #terminal-tray, .terminal-chevron, #notice:not(:empty) { transition: none; }
+  #terminal-tray, .disclosure-icon svg, #notice:not(:empty) { transition: none; }
 }
 #dock {
   height: 100%; overflow: auto; overscroll-behavior: contain;
@@ -209,6 +215,17 @@ dialog .actions { justify-content: flex-end; margin-bottom: 0; }
   .dock-bar { padding-inline: 4px; gap: 2px; }
   .dock-tab { padding-inline: 4px; }
   .dock-note { font-size: 10px; }
+}
+
+@media (max-width: 360px) {
+  .topbar { gap: 6px; }
+  .brand { gap: 5px; }
+  .brand img { width: 26px; height: 26px; }
+  .brand strong { font-size: 15px; }
+  .toolbar { gap: 5px; }
+  .viewer-tools { flex-shrink: 0; }
+  #account summary { gap: 4px; padding-inline: 6px; font-size: 12px; }
+  #open-share { padding-inline: 6px; white-space: nowrap; }
 }
 
 #settings { max-height: calc(100dvh - 24px); overflow: auto; }
