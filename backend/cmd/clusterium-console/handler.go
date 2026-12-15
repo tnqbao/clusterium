@@ -47,14 +47,11 @@ func securityHeaders(w http.ResponseWriter) {
 
 func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	securityHeaders(w)
-	// Access redirects from the team domain back to the authenticated
-	// document. Permit only that top-level navigation, never cross-site API calls.
-	navigation := c.access != nil && r.Method == http.MethodGet && (r.URL.Path == "/" || r.URL.Path == "/index.html") &&
-		r.Header.Get("Sec-Fetch-Mode") == "navigate" && r.Header.Get("Sec-Fetch-Dest") == "document"
-	if r.Host != c.origin.Host || (r.Header.Get("Sec-Fetch-Site") == "cross-site" && !navigation) {
+	if r.Host != c.origin.Host {
 		problem(w, "Forbidden", 403)
 		return
 	}
+	// Bound the browser login/enrollment queue as well as API and JWKS work.
 	if c.requests != nil {
 		select {
 		case c.requests <- struct{}{}:
@@ -64,21 +61,22 @@ func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if !c.authorized(r) {
+	if c.web != nil {
+		c.browserHandler(w, r)
+		return
+	}
+	c.servePrivate(w, r)
+}
+
+// The socket transports expose only authenticated APIs. The optional browser
+// gateway owns the workspace and strips /ops from its authenticated requests.
+func (c *console) servePrivate(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Sec-Fetch-Site") == "cross-site" || !c.authorized(r) {
 		problem(w, "Forbidden", 403)
 		return
 	}
 	if !strings.HasPrefix(r.URL.Path, "/private-console/") {
-		if r.Method != http.MethodGet {
-			problem(w, "Method not allowed", 405)
-			return
-		}
-		switch r.URL.Path {
-		case "/", "/index.html", "/app.js", "/style.css":
-			c.ui.ServeHTTP(w, r)
-		default:
-			problem(w, "Not found", 404)
-		}
+		problem(w, "Not found", 404)
 		return
 	}
 	if r.Header.Get("X-Clusterium-Console") != "1" {

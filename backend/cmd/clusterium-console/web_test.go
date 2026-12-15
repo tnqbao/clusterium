@@ -18,7 +18,7 @@ func TestBrowserGateDoesNotExposeInventory(t *testing.T) {
 		r.Header.Set("Cf-Access-Authenticated-User-Email", c.login)
 		r.Header.Set("X-Clusterium-Console", "1")
 		w := httptest.NewRecorder()
-		c.browserHandler(w, r)
+		c.ServeHTTP(w, r)
 		if w.Code != 401 {
 			t.Fatalf("%s: %d", path, w.Code)
 		}
@@ -35,7 +35,7 @@ func TestBrowserGateDoesNotExposeInventory(t *testing.T) {
 			r.AddCookie(cookie)
 		}
 		w := httptest.NewRecorder()
-		c.browserHandler(w, r)
+		c.ServeHTTP(w, r)
 		return w
 	}
 	if w := req("POST", "/ops/auth/view", "https://other.example", `{"username":"viewer","password":"test password only"}`, nil); w.Code != 403 {
@@ -77,5 +77,21 @@ func TestBrowserGateDoesNotExposeInventory(t *testing.T) {
 	}
 	if w := req("GET", "/ops/private-console/v1/session", "", "", cookies[0]); w.Code != 401 {
 		t.Fatal(w.Code)
+	}
+}
+
+func TestBrowserAdmissionIncludesAuthentication(t *testing.T) {
+	c := testConsole(&fakePods{}, "https", time.Now)
+	c.web = &browserGate{}
+	c.requests = make(chan struct{}, 1)
+	c.requests <- struct{}{}
+	for _, path := range []string{"/ops/auth/view", "/ops/auth/enroll", "/ops/private-console/v1/session"} {
+		if w := call(c, "POST", path, "", c.origin.String(), "", nil); w.Code != 429 {
+			t.Errorf("%s not bounded: %d", path, w.Code)
+		}
+	}
+	<-c.requests
+	if w := call(c, "GET", "/ops/private-console/v1/session", "", "", "", nil); w.Code != 401 || len(c.requests) != 0 {
+		t.Errorf("admission did not recover: %d", w.Code)
 	}
 }

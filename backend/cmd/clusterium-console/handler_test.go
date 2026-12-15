@@ -63,6 +63,12 @@ func call(c *console, method, path, login, origin, body string, cookie *http.Coo
 func TestPrivateBoundaries(t *testing.T) {
 	f := &fakePods{}
 	c := testConsole(f, "https", time.Now)
+	c.ui = http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("socket routed to browser UI") })
+	for _, path := range []string{"/", "/index.html", "/app.js", "/ops/app.js", "/access-roots.pem"} {
+		if w := call(c, "GET", path, "allowed", "", "", nil); w.Code != 404 {
+			t.Errorf("Tailscale transport served non-API %s: %d", path, w.Code)
+		}
+	}
 	target := "/private-console/v1/namespaces/production/pods/app-0/logs?container=api&uid=id-1&previous=true"
 	for _, tc := range []struct {
 		method, path, login, origin string

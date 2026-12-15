@@ -70,11 +70,6 @@ func (g *browserGate) enroll(token string, input loginInput, now time.Time) int 
 }
 
 func (c *console) browserHandler(w http.ResponseWriter, r *http.Request) {
-	securityHeaders(w)
-	if r.Host != c.origin.Host {
-		problem(w, "Forbidden", 403)
-		return
-	}
 	if r.URL.Path == "/" && r.Method == http.MethodGet {
 		// The workspace shell is public; its data and control APIs still require
 		// a scoped Viewer session below. Never put credentials or Pod data here.
@@ -111,7 +106,7 @@ func (c *console) browserHandler(w http.ResponseWriter, r *http.Request) {
 		problem(w, "Sign in to Clusterium Ops", 401)
 		return
 	}
-	http.StripPrefix(webPrefix, c).ServeHTTP(w, r)
+	http.StripPrefix(webPrefix, http.HandlerFunc(c.servePrivate)).ServeHTTP(w, r)
 }
 
 func (c *console) webAuth(w http.ResponseWriter, r *http.Request, path string) {

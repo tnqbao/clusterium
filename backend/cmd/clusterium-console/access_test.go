@@ -194,8 +194,13 @@ func TestAccessBoundary(t *testing.T) {
 		t.Fatal("bad signature accepted")
 	}
 	auth := []string{token}
-	for _, path := range []string{"/", "/app.js", session, pods, logs} {
-		if w := accessCall(c, "GET", path, "", auth, nil, path == "/"); w.Code != 200 {
+	for _, path := range []string{"/", "/app.js", "/style.css", "/ops/app.js", "/access-roots.pem"} {
+		if w := accessCall(c, "GET", path, "", auth, nil, false); w.Code != 404 {
+			t.Errorf("Access transport served non-API %s: %d", path, w.Code)
+		}
+	}
+	for _, path := range []string{session, pods, logs} {
+		if w := accessCall(c, "GET", path, "", auth, nil, false); w.Code != 200 {
 			t.Errorf("failed authorized %s: %d", path, w.Code)
 		}
 	}

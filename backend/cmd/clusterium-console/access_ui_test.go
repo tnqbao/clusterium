@@ -3,31 +3,41 @@
 package main
 
 import (
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 )
 
-func TestEmbeddedAccessUI(t *testing.T) {
-	now := time.Now()
-	key, body := testAccessKey(t, "current")
-	c := testAccess(t, &now, func() (int, string) { return 200, body })
+func TestEmbeddedBrowserWorkspace(t *testing.T) {
+	c := testConsole(&fakePods{}, "https", time.Now)
+	c.web = &browserGate{}
 	ui, err := consoleUI()
 	if err != nil {
 		t.Fatal(err)
 	}
 	c.ui = ui
-	headers := []string{testToken(t, now, key, "current", nil)}
-	for _, path := range []string{"/", "/app.js", "/style.css"} {
-		if w := accessCall(c, "GET", path, "", nil, nil, false); w.Code != 403 {
-			t.Errorf("unguarded resource %s", path)
-		}
-		w := accessCall(c, "GET", path, "", headers, nil, path == "/")
-		if w.Code != 200 || w.Body.Len() == 0 || (path == "/" && !strings.Contains(w.Body.String(), `id="query-form"`)) {
-			t.Errorf("missing resource %s: status %d", path, w.Code)
+	// Exercise the actual browser routes, not just the underlying file server.
+	for path, want := range map[string]string{
+		"/":                 `src="/ops/app.js"`,
+		"/ops/style.css":    ".topbar",
+		"/ops/app.js":       "/ops/private-console/v1",
+		"/ops/sign-in.html": `src="sign-in.js"`,
+		"/ops/sign-in.js":   "auth/view",
+	} {
+		r := httptest.NewRequest("GET", c.origin.String()+path, nil)
+		w := httptest.NewRecorder()
+		c.ServeHTTP(w, r)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), want) || w.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("browser resource %s: status %d, expected %q with no-store", path, w.Code, want)
 		}
 	}
-	if w := accessCall(c, "GET", "/access-roots.pem", "", headers, nil, false); w.Code != 404 {
-		t.Fatal("unexpected static route")
+	for _, path := range []string{"/access-roots.pem", "/ops/access-roots.pem", "/ops/private-console/v1/session", "/private-console/v1/session"} {
+		r := httptest.NewRequest("GET", c.origin.String()+path, nil)
+		w := httptest.NewRecorder()
+		c.ServeHTTP(w, r)
+		if w.Code != 401 && w.Code != 404 {
+			t.Errorf("unexpected public route %s: %d", path, w.Code)
+		}
 	}
 }

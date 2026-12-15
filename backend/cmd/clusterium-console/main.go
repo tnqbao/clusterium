@@ -87,9 +87,12 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	ui, err := consoleUI()
-	if err != nil {
-		return err
+	var ui http.Handler
+	if web != nil {
+		ui, err = consoleUI()
+		if err != nil {
+			return err
+		}
 	}
 	ops := &console{web: web, origin: origin, login: login, access: access, namespaces: namespaces, src: kubePods{k}, ui: ui, now: time.Now, requests: make(chan struct{}, 8)}
 	var view net.Listener
@@ -128,9 +131,7 @@ func run(ctx context.Context) error {
 		}
 		w.WriteHeader(204)
 	})
-	var viewHandler http.Handler = ops
 	if web != nil {
-		viewHandler = http.HandlerFunc(ops.browserHandler)
 		mux.HandleFunc("POST /view-invite", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
 			link, err := web.issue(ops.now())
@@ -141,7 +142,7 @@ func run(ctx context.Context) error {
 			reply(w, map[string]string{"invite": origin.String() + webPrefix + "/sign-in.html#" + link})
 		})
 	}
-	ws, as := server(viewHandler), server(mux)
+	ws, as := server(ops), server(mux)
 	errs := make(chan error, 2)
 	go func() { errs <- ws.Serve(view) }()
 	go func() { errs <- as.Serve(admin) }()

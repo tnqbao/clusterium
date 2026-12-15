@@ -985,7 +985,7 @@ async function query(line) {
       const rows = visible.slice(0, 500);
       printPodTable((scope() || "Authorized namespaces") + " · " + rows.length + (truncated || visible.length > rows.length ? " (partial)" : ""),
         [...(scope() ? [] : ["NAMESPACE"]), "NAME", "STATUS", "READY", "RESTARTS", "NODE"],
-        rows.map(p => [...(scope() ? [] : [p.namespace]), p.name, statusOf(p), readyCount(p), restartsOf(p), p.node_name || "—"]), command);
+        rows.map(p => [...(scope() ? [] : [p.namespace]), p.name, statusOf(p), readyCount(p), restarts(p), p.node_name || "—"]), command);
     }
   } finally {
     running = false;

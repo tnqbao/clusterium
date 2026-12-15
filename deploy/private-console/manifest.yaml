@@ -1,5 +1,6 @@
-# Apply only for the optional private operator console. Never attach an Ingress,
-# Service, Funnel or TCP listener; tailscaled proxies the protected Unix socket.
+# Optional operator console. Default Tailscale and optional Cloudflare modes
+# are API-only over a Unix socket. Only browser-password uses web-route.yaml.
+# See README.md before choosing a mode. Never expose the admin socket.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
