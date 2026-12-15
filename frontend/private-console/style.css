@@ -217,6 +217,17 @@ dialog .actions { justify-content: flex-end; margin-bottom: 0; }
   .dock-note { font-size: 10px; }
 }
 
+@media (max-width: 360px) {
+  .topbar { gap: 6px; }
+  .brand { gap: 5px; }
+  .brand img { width: 26px; height: 26px; }
+  .brand strong { font-size: 15px; }
+  .toolbar { gap: 5px; }
+  .viewer-tools { flex-shrink: 0; }
+  #account summary { gap: 4px; padding-inline: 6px; font-size: 12px; }
+  #open-share { padding-inline: 6px; white-space: nowrap; }
+}
+
 #settings { max-height: calc(100dvh - 24px); overflow: auto; }
 #settings:has(#settings-map-json[open]) { width: min(690px, calc(100% - 24px)); }
 .settings-map-style { display: flex; flex-wrap: wrap; gap: 5px; }
