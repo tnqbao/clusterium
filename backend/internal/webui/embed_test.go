@@ -30,8 +30,12 @@ func TestDistFSWebUI(t *testing.T) {
 		File  string `json:"file"`
 		Bytes int    `json:"bytes"`
 	}
-	if err := json.Unmarshal(raw, &manifest); err != nil || len(manifest) != 59 {
-		t.Fatalf("expected 59 manifest entries: got %d (%v)", len(manifest), err)
+	if err := json.Unmarshal(raw, &manifest); err != nil || len(manifest) == 0 {
+		t.Fatalf("expected a nonempty asset manifest: got %d entries (%v)", len(manifest), err)
+	}
+	sourceModels, err := os.ReadDir("../../../frontend/public/models")
+	if err != nil || len(sourceModels) != len(manifest) {
+		t.Fatalf("expected exactly %d source models: got %d (%v)", len(manifest), len(sourceModels), err)
 	}
 	models, err := fs.ReadDir(dist, "models")
 	if err != nil || len(models) != len(manifest) {

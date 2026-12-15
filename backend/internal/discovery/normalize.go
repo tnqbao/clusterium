@@ -182,6 +182,49 @@ func normalizePod(u *unstructured.Unstructured, e *model.Entity) {
 	}
 
 	e.Containers = extractPodContainers(u.Object)
+	if !e.Terminating && e.Phase != "Succeeded" {
+		e.PodFailure = currentPodFailure(u.Object)
+	}
+}
+
+// Retain only a fixed category, never a raw reason, message or lastState.
+// A Pod can still be Running when one of its containers is in backoff.
+func currentPodFailure(obj map[string]any) string {
+	failure := ""
+	for _, key := range []string{"initContainerStatuses", "containerStatuses"} {
+		raw, _, _ := unstructured.NestedFieldNoCopy(obj, "status", key)
+		statuses, _ := raw.([]any)
+		for _, item := range statuses {
+			status, _ := item.(map[string]any)
+			switch currentContainerFailure(status) {
+			case "CrashLoopBackOff":
+				return "CrashLoopBackOff"
+			case "OOMKilled":
+				failure = "OOMKilled"
+			case "ContainerError":
+				if failure == "" {
+					failure = "ContainerError"
+				}
+			}
+		}
+	}
+	return failure
+}
+
+func currentContainerFailure(status map[string]any) string {
+	waiting, _, _ := unstructured.NestedString(status, "state", "waiting", "reason")
+	if waiting == "CrashLoopBackOff" {
+		return "CrashLoopBackOff"
+	}
+	reason, _, _ := unstructured.NestedString(status, "state", "terminated", "reason")
+	if reason == "OOMKilled" {
+		return "OOMKilled"
+	}
+	code, _, _ := unstructured.NestedInt64(status, "state", "terminated", "exitCode")
+	if code != 0 || reason == "Error" {
+		return "ContainerError"
+	}
+	return ""
 }
 
 func extractPodContainers(obj map[string]any) []model.Container {

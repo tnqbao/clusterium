@@ -1,0 +1,82 @@
+# Apply only after the browser-password gate has been verified at the origin.
+apiVersion: v1
+kind: Service
+metadata:
+  name: clusterium-private-console
+  namespace: clusterium
+spec:
+  selector:
+    app: clusterium-private-console
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: clusterium-ops
+  namespace: clusterium
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [clusterium.example.com]
+      secretName: clusterium-console-tls
+  rules:
+    - host: clusterium.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Exact
+            backend:
+              service:
+                name: clusterium-private-console
+                port:
+                  name: http
+          - path: /ops
+            pathType: Prefix
+            backend:
+              service:
+                name: clusterium-private-console
+                port:
+                  name: http
+          # Only the resources needed by the embedded map. Core has no
+          # end-user authentication: protect this entire host at the edge.
+          - path: /_next/static
+            pathType: Prefix
+            backend:
+              service:
+                name: clusterium-core
+                port:
+                  name: http
+          - path: /models
+            pathType: Prefix
+            backend:
+              service:
+                name: clusterium-core
+                port:
+                  name: http
+          - path: /clusterium-icon.png
+            pathType: Exact
+            backend:
+              service:
+                name: clusterium-core
+                port:
+                  name: http
+          - path: /api/v1/topology
+            pathType: Exact
+            backend:
+              service:
+                name: clusterium-core
+                port:
+                  name: http
+          - path: /api/v1/stream
+            pathType: Exact
+            backend:
+              service:
+                name: clusterium-core
+                port:
+                  name: http

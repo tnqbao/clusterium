@@ -900,3 +900,87 @@ select:focus-visible {
   .counts { justify-content:space-between; gap: 5px; }
   .inspector { padding: 16px; }
 }
+
+/* Each status pin is an independent click target; zoom never hides it with the name. */
+.pod-pin, .pod-status {
+  --signal: #ffcf38;
+  color: #482e00;
+  background: var(--signal);
+}
+[data-pod-alert="crash"] { --signal: #da233f; color: #fff; }
+.pod-status { margin-left: 6px; border-radius: 4px; padding: 2px 4px; }
+.pod-pin {
+  position: absolute;
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  z-index: 5;
+  pointer-events: auto;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1px #142d3273, 0 3px 7px #142d3266;
+}
+.pod-pin::after {
+  content: "";
+  position: absolute;
+  bottom: -6px;
+  width: 7px;
+  height: 7px;
+  transform: rotate(45deg);
+  background: var(--signal);
+  border: solid #fff;
+  border-width: 0 2px 2px 0;
+}
+.pod-pin:hover, .pod-pin:focus-visible { outline: 2px solid #10232c; outline-offset: 2px; }
+.workspace [data-pod-state="pending"] { color: #ffdc68; }
+.workspace [data-pod-state="crash"] { color: #ff8896; }
+
+.ops-link {
+  color: #bce5e2;
+  font-size: 0.78rem;
+  white-space: nowrap;
+  text-underline-offset: 3px;
+}
+.ops-link:hover, .ops-link:focus-visible { color: white; }
+.ops-embedded { height: 100dvh; min-height: 0; overflow: hidden; }
+.ops-embedded .topbar, .ops-embedded .inspector, .ops-embedded .counts { display: none; }
+.ops-embedded .toolbar { padding: 6px 10px; flex-wrap: wrap; }
+.ops-embedded .toolbar .namespace-select { flex: 1 1 100px; min-width: 0; }
+.ops-embedded .toolbar .search-input { flex: 2 1 140px; min-width: 0; }
+.ops-embedded .workspace { flex-direction: row; overflow: hidden; }
+.ops-embedded .map { flex: 1 1 auto; height: auto; min-height: 0; }
+
+.map-json-button { white-space: nowrap; cursor: pointer; }
+.map-json-notice { font-size: .8rem; }
+.map-json-dialog {
+  width: min(92vw, 660px); max-height: 90dvh; overflow: auto; margin: auto;
+  padding: 1rem; border: 1px solid #45636b; border-radius: 12px;
+  background: #10232c; color: #ecf7fa;
+}
+.map-json-dialog::backdrop { background: rgba(4, 13, 17, .7); }
+.map-json-dialog h2 { font-size: 1.1rem; margin: 0 0 .45rem; }
+.map-json-dialog p, .map-json-dialog details { font-size: .85rem; margin: .45rem 0 .8rem; }
+.map-json-dialog label { display: flex; flex-direction: column; gap: .35rem; }
+.map-json-dialog textarea {
+  min-height: 13rem; resize: vertical; width: 100%; padding: .65rem;
+  border-radius: 6px; border: 1px solid #587781; background: #07171f; color: #d7eff1;
+  font: .85rem/1.45 ui-monospace, monospace;
+}
+.map-json-dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.map-json-uid, .map-json-error { overflow-wrap: anywhere; }
+.map-json-error { color: #ffaaa4; }
+.map-json-actions { display: flex; gap: .45rem; flex-wrap: wrap; justify-content: flex-end; }
+.map-json-actions button {
+  padding: .4rem .55rem; color: #ecf7fa; background: #254550;
+  border: 1px solid #587781; border-radius: 5px; cursor: pointer;
+}
+.map-json-actions .map-json-apply { background: #087579; }
+.map-mode-setting { display: flex; gap: .5rem; margin: .75rem 0; }
+.map-mode-setting button { padding: .4rem .65rem; color: #ecf7fa; background: #254550; border: 1px solid #587781; border-radius: 5px; cursor: pointer; }
+.map-mode-setting button[aria-pressed=true] { background: #087579; border-color: #83dccc; }
