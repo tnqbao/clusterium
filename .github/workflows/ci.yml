@@ -74,6 +74,8 @@ jobs:
           cp frontend/private-console/{app.js,index.html,sign-in.html,sign-in.js,style.css} backend/cmd/clusterium-console/web/
           cp /etc/ssl/certs/ca-certificates.crt backend/cmd/clusterium-console/access-roots.pem
           go -C backend test -race -tags consoleui ./cmd/clusterium-console
+          python3 deploy/private-console/test_admin_key.py
+          bash -n deploy/private-console/apply-with-key.sh
 
       - name: Lint and template Helm chart
         run: make helm
