@@ -475,3 +475,39 @@ test("Admin asks for operator CLI rotation and logout uses an exact endpoint", a
   assert.equal(work.calls.at(-1)?.url, "/ops/auth/key");
   assert.deepEqual(work.navigations, ["/"]);
 });
+
+test("the command guide and typed help share the same role-scoped commands", async () => {
+  for (const [search, options, expected] of [
+    ["", {}, "guest"],
+    ["?share=view&mode=private", {}, "shared"],
+    ["?mode=private", {}, "viewer"],
+    ["?mode=private", {admin: true}, "admin"],
+  ] as const) {
+    const work = await workspace(search, options);
+    work.get("toggle").onclick!();
+    const requestCount = work.requests.length;
+    const draft = "kubectl get po";
+    work.type(draft);
+    const toggle = work.get("open-command-guide");
+    toggle.onclick!();
+    const guide = work.get("terminal-command-list").textContent;
+    assert.equal(work.get("terminal-command-guide").open, true);
+    assert.equal(work.get("query").value, draft, "opening the guide preserves the draft");
+    assert.equal(work.get("output").children.length, 0, "the guide does not change the transcript");
+    assert.match(guide, /kubectl get pods/);
+    assert.match(guide, /Ctrl\+L: Clear screen/);
+    assert.equal(guide.includes("kubectl logs"), expected === "viewer" || expected === "admin");
+    assert.equal(guide.includes("clusterium login"), expected === "guest" || expected === "viewer");
+    assert.equal(guide.includes("clusterium update-key"), expected === "admin");
+    assert.equal(guide.includes("kubectl scale deployment"), expected === "admin");
+    if (expected === "admin") assert.match(guide, /Optional: the server must allow the target and you must confirm/);
+    work.get("close-command-guide").onclick!();
+    assert.equal(work.get("terminal-command-guide").open, false);
+    const output = await work.submit("help");
+    assert.ok(output.includes(guide.replace(/\s+/g, " ")), "typed help prints the same guide");
+    assert.equal(work.requests.length, requestCount, "help does not fetch cluster data");
+    assert.equal(work.get("terminal-clear").onclick, undefined, "the toolbar no longer duplicates clear");
+    assert.equal(work.key("l", {ctrlKey: true}), true);
+    assert.equal(work.get("output").children.length, 0, "Ctrl+L still clears the terminal");
+  }
+});
