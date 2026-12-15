@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ClusterStore, type ClusterState, type Delta, type Entity } from "./live";
 import { publicPath } from "./public-path";
+import { ASSEMBLY_MS, DISMANTLE_MS } from "./pod-hoist";
 
 const EPOCH = "sample-rollout";
 const NS = "sample-storefront";
@@ -36,9 +37,9 @@ const events: ReadonlyArray<{
   {delay: 850, label: "Old Pod: CrashLoopBackOff", changes: [{uid: OLD, entity: failure}]},
   {delay: 1250, label: "Replacement Pending · awaiting node", changes: [{uid: NEXT, entity: pending}]},
   {delay: 950, label: "Replacement scheduled · assembling", changes: [{uid: NEXT, entity: {...pending, node_name: NODE}}]},
-  {delay: 1450, label: "Replacement Ready · both Pods present", changes: [{uid: NEXT, entity: pod(NEXT, NODE)}]},
-  {delay: 1200, label: "Old Pod Terminating · roof first", changes: [{uid: OLD, entity: {...failure, terminating: true}}]},
-  {delay: 1050, label: "Rollout complete · replacement Ready", changes: [{uid: OLD}]},
+  {delay: ASSEMBLY_MS + 540, label: "Replacement Ready · both Pods present", changes: [{uid: NEXT, entity: pod(NEXT, NODE)}]},
+  {delay: 1050, label: "Old Pod Terminating · roof first", changes: [{uid: OLD, entity: {...failure, terminating: true}}]},
+  {delay: DISMANTLE_MS + 370, label: "Rollout complete · replacement Ready", changes: [{uid: OLD}]},
 ];
 
 export function createRolloutSample(baseline = 0) {

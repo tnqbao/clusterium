@@ -49,10 +49,11 @@ Use `/test/?scenario=rollout` → **Run sample rollout** to see the synthetic
 replacement sequence. The sample sends scheduled, Ready, terminating and
 removed events to the normal map renderer. It does not restart workloads.
 In the Pod map, Pending Pods awaiting a node stay in Inventory. Once a node
-is assigned, a crane seats three sections of the actual building. Only an
-explicitly Ready, Running Pod lights green. Removal reverses the lift, roof
-first. Six visible sites share a motion budget; excess changes settle without
-a queue. The timings are illustrative, not rollout-duration measurements.
+is assigned, the foundation rises and a crane swings two prefabricated
+sections from a striped loading bay into place. Only an explicitly Ready,
+Running Pod lights green. Removal reverses the route to the same bay, roof
+first. Each rig stays in its lot; six sites share one motion budget, with no
+queue. The timings are illustrative, not rollout-duration measurements.
 
 The preview is opt-in. From the repository root, render its Deployment,
 Service, Middleware and Ingress with an explicit DNS name, e.g.

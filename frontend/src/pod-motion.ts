@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import { MAX_VISIBLE_MODELS, podAlert, type CityLayoutResult } from './city-layout';
 import type { Entity } from './live';
-import { ASSEMBLY_MS, DISMANTLE_MS, MAX_POD_MOTIONS, HoistPose, Hoists, Section } from './pod-hoist';
+import {
+  ASSEMBLY_MS, DISMANTLE_MS, MAX_POD_MOTIONS, MODEL_GRACE_MS, SITE_HALF_X, SITE_HALF_Z,
+  HoistPose, Hoists, Section,
+} from './pod-hoist';
 
 type Action = 'build' | 'remove';
 export interface PodVisual {
@@ -9,6 +12,7 @@ export interface PodVisual {
   instance?: THREE.Group;
   width: number;
   depth: number;
+  roadside: number;
   height: number;
 }
 
@@ -23,6 +27,7 @@ interface Job {
   height: number;
   width: number;
   depth: number;
+  roadside: number;
   detached: boolean;
   clearance: number;
 }
@@ -31,9 +36,9 @@ interface Job {
 function emptyLot(job: Job, layout: CityLayoutResult): boolean {
   const { x, z } = job.root.position;
   const island = layout.islands.find(item => item.key === job.island);
-  return !!island && x - 5 >= island.xMin && x + 5 <= island.xMax &&
-    z - 4.3 >= island.zMin && z + 4.3 <= island.zMax &&
-    !island.buildings.some(b => Math.abs(x - b.x) < 10 && Math.abs(z - b.z) < 8.6);
+  return !!island && x - SITE_HALF_X >= island.xMin && x + SITE_HALF_X <= island.xMax &&
+    z - SITE_HALF_Z >= island.zMin && z + SITE_HALF_Z <= island.zMax &&
+    !island.buildings.some(b => Math.abs(x - b.x) < 2 * SITE_HALF_X && Math.abs(z - b.z) < 2 * SITE_HALF_Z);
 }
 
 // An unready, failed or disappearing Pod never gets a green light from
@@ -85,7 +90,7 @@ export class PodMotion {
   start(uid: string, island: string, visual: PodVisual, action: Action, now: number): boolean {
     const current = this.jobs.get(uid);
     if (current) {
-      if (current.detached || current.action === action || current.root !== visual.root) return false;
+      if (current.detached || current.action === action || current.root !== visual.root || !current.model) return false;
       // A short-lived Pod can terminate while the crane is still lowering a floor.
       const assembled = progress(current, now);
       current.started = now - (action === 'remove' ? (1 - assembled) * DISMANTLE_MS : assembled * ASSEMBLY_MS);
@@ -93,22 +98,24 @@ export class PodMotion {
       return true;
     }
     if (this.size >= MAX_POD_MOTIONS || (!visual.instance && action === 'remove')) return false;
-    const { root, height, width, depth } = visual;
-    this.jobs.set(uid, { island, root, height, width, depth, action, started: now, detached: false, clearance: 0 });
+    const { root, height, width, depth, roadside } = visual;
+    this.jobs.set(uid, { island, root, height, width, depth, roadside, action, started: now, detached: false, clearance: 0 });
     this.bind(uid, visual, now);
     return true;
   }
 
-  // Cold GLB loading may overlap the first live delta. Start the rig on
-  // assignment; a late load after the bounded window must not replay it.
+  // Briefly wait for a cold GLB, without showing a crane or a mid-flight
+  // model. After the grace window the ordinary static model wins.
   bind(uid: string, visual: PodVisual, now: number) {
     const job = this.jobs.get(uid);
     const model = visual.instance;
     if (!job || !model || job.model || job.root !== visual.root || job.detached) return;
-    if (job.action === 'build' && now - job.started >= ASSEMBLY_MS) {
+    if (now - job.started > MODEL_GRACE_MS) {
       this.cancel(uid);
       return;
     }
+    job.started = now;
+    job.roadside = visual.roadside;
     job.height = visual.height;
     job.width = visual.width;
     job.depth = visual.depth;
@@ -157,17 +164,21 @@ export class PodMotion {
   tick(now: number): boolean {
     this.hoists.parts.count = 0;
     for (const [uid, job] of this.jobs) {
+      if (!job.model) {
+        if (now - job.started > MODEL_GRACE_MS) this.cancel(uid);
+        continue;
+      }
       const p = progress(job, now);
       if (job.action === 'build' ? p >= 1 : p <= 0) {
         this.cancel(uid, true);
         continue;
       }
-      const pose = this.pose.set(p, job.height);
-      job.clearance = pose.rig * 7.2;
+      const pose = this.pose.set(p, job.height, job.width, job.depth, job.roadside);
+      job.clearance = Math.max(0, pose.boom * pose.rig + 0.59 - job.height);
       const ground = job.root.position.y;
-      job.base?.show(ground, 0, pose.seated, 0);
-      job.load?.show(ground, pose.seated, pose.top, pose.lift);
-      this.hoists.draw(job.root.position, job.height, job.width, job.depth, pose);
+      job.base?.seat(ground, pose.seated);
+      job.load?.carry(ground, pose);
+      this.hoists.draw(job.root.position, job.width, job.depth, pose);
     }
     this.hoists.commit();
     return this.size > 0;

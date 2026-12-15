@@ -271,6 +271,7 @@ interface MountedBuilding {
   height: number;
   width: number;
   depth: number;
+  roadside: number;
   x: number;
   z: number;
   placement: BuildingPlacement;
@@ -1300,6 +1301,7 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
         existing.placement = b;
         existing.x = b.x;
         existing.z = b.z;
+        existing.roadside = b.z >= b.streetZ ? 1 : -1;
         existing.root.position.set(b.x, GROUND_Y, b.z);
         existing.ring.visible = isSelected;
         existing.pad.visible = isSelected || isTerm;
@@ -1332,6 +1334,7 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
           height: 4.2,
           width: 6.0,
           depth: 5.0,
+          roadside: b.z >= b.streetZ ? 1 : -1,
           x: b.x,
           z: b.z,
           placement: b,
