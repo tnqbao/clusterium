@@ -35,6 +35,8 @@ class Element {
   contains(other: Element | null): boolean { return other === this || this.children.some(child => child.contains(other)); }
   showModal() { this.open = true; }
   close() { this.open = false; }
+  download = "";
+  click() {}
   interactive = false;
   closest() { return this.interactive ? this : null; }
   onclick?: (event?: ClickEvent) => void;
@@ -74,7 +76,7 @@ async function workspace(search: string, options: {pathname?: string; admin?: bo
     return elements.get(id)!;
   }
   focused = get("query");
-  get("dock").append(get("query"), get("admin-key"), get("output"));
+  get("dock").append(get("query"), get("output"));
   get("dock").inert = true;
   get("terminal-dock").dataset = {mode: "closed"};
   const viewport = {
@@ -98,6 +100,8 @@ async function workspace(search: string, options: {pathname?: string; admin?: bo
     replace(url: string) { navigations.push(url); },
   };
   const settingsReads: number[] = [];
+  const downloads: Blob[] = [];
+  const downloadLinks: Element[] = [];
   const mapWindow = {
     postMessage(data: {type: string; id: number; mode: string; inset: number}) {
       if (data.type === "clusterium:map-settings") settingsReads.push(data.id);
@@ -110,7 +114,10 @@ async function workspace(search: string, options: {pathname?: string; admin?: bo
   const items = [{ uid: "id-1", namespace: "storefront", name: "api-0", phase: "Running",
     node_name: "worker-east", containers: [{ name: "api", ready: true, restarts: 7 }] }];
   runInNewContext(script, {
-    URLSearchParams, AbortController, AbortSignal, TextEncoder, clearTimeout, setTimeout, Option: Element,
+    URLSearchParams, Blob, URL: class extends URL {
+      static createObjectURL(blob: Blob) { downloads.push(blob); return "blob:test"; }
+      static revokeObjectURL() {}
+    }, AbortController, AbortSignal, TextEncoder, clearTimeout, setTimeout, Option: Element,
     location: route,
     history: {
       state: null as unknown,
@@ -136,6 +143,7 @@ async function workspace(search: string, options: {pathname?: string; admin?: bo
       get activeElement() { return focused; }, documentElement: {},
       getElementById: get, querySelector: get, querySelectorAll: () => [], addEventListener() {},
       createElement: focusable, createTextNode: () => new Element(),
+      body: {append: (anchor: Element) => { downloadLinks.push(anchor); }},
     },
     fetch: async (url: string, {signal, method, body, headers}: FixtureCall & {signal: AbortSignal}) => {
       requests.push(url);
@@ -155,7 +163,7 @@ async function workspace(search: string, options: {pathname?: string; admin?: bo
   });
   await new Promise<void>(resolve => setImmediate(resolve));
   return {
-    get, requests, calls, navigations, publicQueries, dockMessages, settingsReads,
+    get, requests, calls, navigations, publicQueries, dockMessages, settingsReads, downloads, downloadLinks,
     mapMessage(data: object) { onMessage({origin: route.origin, source: mapWindow, data}); },
     navigate(pathname: string) { route.pathname = pathname; popstate(); },
     focused: () => focused,
@@ -198,19 +206,16 @@ async function workspace(search: string, options: {pathname?: string; admin?: bo
   };
 }
 
-test("Settings is a separate route; Back and Forward preserve the terminal without retaining a typed key", async () => {
+test("Settings is a separate route; Back and Forward preserve the terminal", async () => {
   const work = await workspace("?mode=private");
   const get = work.get;
   get("toggle").onclick!();
-  await work.submit("clusterium login");
-  get("admin-key").value = "masked fixture";
   get("open-settings").onclick!();
   assert.deepEqual(work.navigations, ["/settings?mode=private"]);
   assert.equal(get("settings").hidden, false);
   assert.equal(get("settings").open, false);
   assert.equal(get("workspace").hidden, true);
   assert.equal(get("terminal-dock").hidden, true);
-  assert.equal(get("admin-key").value, "");
   assert.equal(work.focused(), get("settings-title"));
 
   get("close-settings").onclick!();
@@ -239,6 +244,150 @@ test("Settings deep links wait for the map, preserve shared mode and ignore stal
   assert.deepEqual(work.navigations, ["/?share=view"]);
   assert.equal(work.get("settings").hidden, true);
   assert.deepEqual(work.requests, []);
+});
+
+test("capture control is absent in public, shared and viewer settings, and never follows map visibility", async () => {
+  for (const search of ["", "?share=view&mode=private", "?mode=private"]) {
+    const work = await workspace(search, {pathname: "/settings"});
+    assert.equal(work.get("capture-control").hidden, true);
+    work.get("show-traffic").onclick!();
+    work.get("capture-refresh").onclick!();
+    assert.ok(!work.requests.some(url => url.includes("traffic-capture") || url.includes("/agents")));
+    work.navigate("/");
+  }
+});
+
+test("capture changes require inline confirmation and distinguish requested state from recent node reports", async () => {
+  const path = "/ops/private-console/v1/traffic-capture";
+  const work = await workspace("?mode=private", {admin: true, reply: ({url, method}) => {
+    if (url === path) return {status: 200, data: {enabled: method === "GET", resourceVersion: method === "GET" ? "v7" : "v8"}};
+    if (url === "/api/v1/agents?limit=100") {
+      const report = (node: string, capability: string, age: number) => ({
+        node, capability, last_seen: new Date(Date.now() - age).toISOString(),
+      });
+      const items = [
+        report("a", "paused", 4000), report("a", "ebpf:cgroup_skb", 100),
+        report("b", "draining", 100), report("c", "paused", 100),
+        report("gone", "paused", 80_000),
+      ];
+
+      return {status: 200, data: {items, total: items.length, offset: 0}};
+    }
+  }});
+  assert.ok(!work.requests.includes(path));
+  work.get("open-settings").onclick!();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(work.get("capture-target").textContent, "Requested: on");
+  assert.match(work.get("capture-observed").textContent, /1 capturing, 1 paused, 1 other/);
+  const writes = () => work.calls.filter(call => call.method === "PUT");
+  work.get("show-traffic").onclick!();
+  work.get("capture-change").onclick!();
+  assert.match(work.get("capture-question").textContent, /Pause/);
+  work.get("capture-cancel").onclick!();
+  work.get("capture-confirm").onclick!();
+  assert.equal(writes().length, 0);
+  work.get("capture-change").onclick!();
+  await work.get("capture-confirm").onclick!();
+  assert.equal(writes().length, 1);
+  assert.equal(writes()[0].url, path);
+  assert.equal(writes()[0].headers["X-Clusterium-Console"], "1");
+  assert.equal(writes()[0].headers["Content-Type"], "application/json");
+  assert.deepEqual(JSON.parse(writes()[0].body!), {enabled: false, resourceVersion: "v7"});
+  assert.equal(work.get("capture-target").textContent, "Requested: paused");
+  assert.match(work.get("capture-observed").textContent, /Cluster-wide status unverified/);
+  work.get("capture-change").onclick!();
+  work.navigate("/");
+  assert.equal(work.get("capture-control").hidden, true);
+  work.get("capture-confirm").onclick!();
+  assert.equal(writes().length, 1);
+});
+
+test("capture settings reject stale writes and hide the action when the control is unavailable", async () => {
+  let status = 200;
+  const work = await workspace("?mode=private", {pathname: "/settings", admin: true, reply: ({url, method}) => {
+    if (url.endsWith("/traffic-capture")) return {status: method === "PUT" ? 409 : status,
+      data: {enabled: false, resourceVersion: "opaque"}};
+    if (url.includes("/agents")) return {status: 503};
+  }});
+  assert.equal(work.get("capture-observed").textContent, "Cluster-wide status unverified.");
+  work.get("capture-change").onclick!();
+  await work.get("capture-confirm").onclick!();
+  const change = work.calls.find(call => call.method === "PUT");
+  assert.deepEqual(JSON.parse(change!.body!), {enabled: true, resourceVersion: "opaque"});
+  assert.match(work.get("capture-feedback").textContent, /Another change/);
+  assert.equal(work.get("capture-change").hidden, true);
+  status = 503;
+  await work.get("capture-refresh").onclick!();
+  assert.match(work.get("capture-feedback").textContent, /not configured/);
+  assert.equal(work.get("capture-change").hidden, true);
+  work.navigate("/");
+});
+
+test("Settings export suppresses uncommitted, unknown and credential fields", async () => {
+  const work = await workspace("?mode=private", {admin: true, pathname: "/settings", reply({url}) {
+    if (url.endsWith("/settings-export")) return {status: 200, data: {
+      version: 1, namespaces: ["storefront"], controlConfigured: true,
+      scopedReadsEnabled: true, viewerLogSupport: true, password: "SENSITIVE",
+      workloadGrants: [{kind: "deployment", namespace: "storefront", name: "api", action: "restart", token: "SENSITIVE"}],
+    }};
+    if (url.endsWith("/keys")) return {status: 200, data: {items: [{
+      id: "SENSITIVE", name: "auditor", namespaces: ["storefront"], permissions: ["pods", "logs", "SENSITIVE"],
+      key: "SENSITIVE", digest: "SENSITIVE",
+    }]}};
+    if (url.endsWith("/traffic-capture")) return {status: 200, data: {enabled: true, resourceVersion: "SENSITIVE"}};
+  }});
+  assert.equal(work.get("settings-export").hidden, false);
+  work.mapMessage({type: "clusterium:map-settings-result", id: work.settingsReads.at(-1), style: "simple", text: JSON.stringify({
+    version: 1, kubeconfig: "SENSITIVE", hiddenKinds: ["pod", "SENSITIVE"], hiddenTypes: ["database"],
+    hiddenAssets: ["database"], typeAssets: {application: "application", database: "warehouse"}, defaultTypes: ["application"],
+    objects: {
+      automatic: {name: "SENSITIVE", asset: "database", autoAsset: "database"},
+      customized: {name: "SENSITIVE", hidden: true, asset: "warehouse"},
+    },
+  })});
+  work.get("settings-map-draft").value = "SENSITIVE";
+  await work.get("settings-export-download").onclick!();
+  assert.equal(work.downloads.length, 1);
+  assert.equal(work.downloadLinks[0].download, "clusterium-settings.json");
+  const file = await work.downloads[0].text();
+  assert.doesNotMatch(file, /SENSITIVE|automatic|password|token|digest|kubeconfig/);
+  assert.deepEqual(JSON.parse(file), {
+    schema: "clusterium-settings",
+    version: 1,
+    console: {namespaces: ["storefront"], viewerLogSupport: true, controlConfigured: true, scopedReadsEnabled: true,
+      workloadGrants: [{kind: "deployment", namespace: "storefront", name: "api", action: "restart"}]},
+    browser: {language: "en", showTraffic: true, mappingAvailable: true, map: {style: "simple", config: {
+      version: 1, hiddenKinds: ["pod"], hiddenTypes: ["database"], hiddenAssets: ["database"],
+      typeAssets: {database: "warehouse"}, objects: {customized: {hidden: true, asset: "warehouse"}},
+    }}},
+    clusterCapture: {requestedEnabled: true},
+    delegatedGrants: [{name: "auditor", namespaces: ["storefront"], permissions: ["pods", "logs"]}],
+  });
+});
+
+test("Settings export requires server authorization and can omit an unavailable map", async () => {
+  const guest = await workspace("?share=view", {pathname: "/settings"});
+  await guest.get("settings-export-download").onclick!();
+  assert.equal(guest.get("settings-export").hidden, true);
+  assert.deepEqual(guest.requests, []);
+  guest.navigate("/");
+
+  let allowed = false;
+  const owner = await workspace("?mode=private", {admin: true, pathname: "/settings", reply({url}) {
+    if (url.endsWith("/settings-export")) return allowed
+      ? {status: 200, data: {version: 1, namespaces: ["storefront"], workloadGrants: []}} : {status: 403};
+    if (url.endsWith("/traffic-capture")) return {status: 403};
+    if (url.endsWith("/keys")) return {status: 404};
+  }});
+  await owner.get("settings-export-download").onclick!();
+  assert.equal(owner.downloads.length, 0);
+  allowed = true;
+  await owner.get("settings-export-download").onclick!();
+  const file = JSON.parse(await owner.downloads[0].text());
+  assert.equal(file.browser.mappingAvailable, false);
+  assert.equal(file.browser.map, undefined);
+  assert.equal(file.clusterCapture, undefined);
+  owner.navigate("/");
 });
 
 test("Viewer can list Pods and see readiness and restart counts in the actual terminal", async () => {
@@ -375,15 +524,11 @@ test("dock retargets rapidly, restores expanded mode and retains the transcript 
   assert.deepEqual(work.dockMessages.at(-1), {mode: "expanded", inset: 320});
 });
 
-test("closing the tray clears masked credentials and mobile logs do not steal focus", async () => {
+test("opening mobile logs closes the tray without stealing focus", async () => {
   const work = await workspace("?mode=private");
   const toggle = work.get("toggle");
   const sideButton = work.get("log-dock-slot").children[0];
   toggle.onclick!();
-  await work.submit("clusterium login");
-  const key = work.get("admin-key");
-  assert.equal(work.focused(), key);
-  key.value = "masked fixture";
   const mode = work.get("terminal-dock").dataset as {mode: string};
   work.setMobile(true);
   sideButton.focus();
@@ -391,8 +536,6 @@ test("closing the tray clears masked credentials and mobile logs do not steal fo
   assert.equal(mode.mode, "closed");
   assert.equal(work.get("side").hidden, false);
   assert.equal(work.focused(), sideButton);
-  assert.equal(key.value, "");
-  assert.equal(work.get("admin-auth").hidden, true);
   toggle.onclick!();
   assert.equal(mode.mode, "compact");
   assert.equal(work.get("side").hidden, true);
@@ -517,28 +660,20 @@ test("Ctrl+C releases a pending public query and drops the stale iframe reply", 
   assert.deepEqual(work.requests, []);
 });
 
-test("admin login never sends inline arguments and accepts only the masked form", async () => {
+test("terminal opens the key sign-in page without sending or retaining inline credentials", async () => {
+  const guest = await workspace("?mode=guest");
+  await guest.submit("clusterium login");
+  assert.deepEqual(guest.navigations, ["/sign-in?method=key"]);
+  assert.deepEqual(guest.requests, []);
+
   const key = "a".repeat(64);
-  const work = await workspace("", {reply: call => call.url === "/ops/auth/key" ? {status: 204} : undefined});
-  assert.equal(work.type("clusterium login " + key), "");
-  assert.equal(work.get("query").value, "");
-  assert.equal(work.get("admin-key").value, "");
-  assert.equal(work.get("admin-auth").hidden, false);
-  assert.equal(work.key("ArrowUp"), false);
-  assert.deepEqual(work.requests, []);
-  assert.doesNotMatch(work.get("output").content(), /a{64}/);
-  const submit = work.get("admin-auth").onsubmit!;
-  work.get("admin-key").value = key;
-  await submit({preventDefault() {}});
-  assert.equal(work.get("admin-key").value, "");
-  assert.equal(work.get("query").value, "");
-  assert.deepEqual(work.navigations, ["/?mode=private"]);
-  assert.equal(work.calls.length, 1);
-  assert.deepEqual(JSON.parse(work.calls[0].body!), {key});
-  assert.equal(work.calls[0].method, "POST");
-  assert.equal(work.calls[0].headers["X-Clusterium-Console"], "1");
-  assert.equal(work.calls[0].headers["Content-Type"], "application/json");
-  assert.doesNotMatch(work.get("output").content(), /a{64}/);
+  const accidentalPaste = await workspace("?mode=guest");
+  assert.equal(accidentalPaste.type("clusterium login " + key), "");
+  assert.equal(accidentalPaste.get("query").value, "");
+  assert.equal(accidentalPaste.key("ArrowUp"), false);
+  assert.deepEqual(accidentalPaste.requests, []);
+  assert.deepEqual(accidentalPaste.navigations, ["/sign-in?method=key"]);
+  assert.doesNotMatch(accidentalPaste.get("output").content(), /a{64}/);
 });
 
 test("guest, share and Viewer cannot open privileged resources or prepare writes", async () => {
@@ -552,7 +687,7 @@ test("guest, share and Viewer cannot open privileged resources or prepare writes
     assert.equal(work.requests.length, requests);
     if (search.includes("share")) {
       assert.match(await work.submit("clusterium login"), /unavailable in the shared view/);
-      assert.equal(work.get("admin-auth").hidden, true);
+      assert.deepEqual(work.navigations, []);
     }
   }
 });
@@ -683,7 +818,7 @@ test("Admin asks for operator CLI rotation and logout uses an exact endpoint", a
   await work.submit("clusterium logout");
   assert.equal(work.calls.at(-1)?.method, "DELETE");
   assert.equal(work.calls.at(-1)?.url, "/ops/auth/key");
-  assert.deepEqual(work.navigations, ["/"]);
+  assert.deepEqual(work.navigations, ["/sign-in"]);
 });
 
 
@@ -720,10 +855,6 @@ test("clicking terminal output focuses the active input without stealing selecti
   work.clickDock(control);
   assert.equal(work.focused(), output);
 
-  await work.submit("clusterium login");
-  output.focus();
-  work.clickDock(line);
-  assert.equal(work.focused(), work.get("admin-key"));
   work.get("toggle").onclick!();
   work.clickDock(line);
   assert.equal(work.focused(), work.get("toggle"));
@@ -751,6 +882,8 @@ test("the command guide and typed help share the same role-scoped commands", asy
     assert.match(guide, /Ctrl\+L: Clear screen/);
     assert.equal(guide.includes("kubectl logs"), expected === "viewer" || expected === "admin");
     assert.equal(guide.includes("clusterium login"), expected === "guest" || expected === "viewer");
+    assert.equal(guide.includes("sudo /usr/local/sbin/clusterium init-key"), expected === "guest" || expected === "viewer");
+    assert.equal(guide.includes("masked login prompt"), expected === "guest" || expected === "viewer");
     assert.equal(guide.includes("clusterium update-key"), expected === "admin");
     assert.equal(guide.includes("kubectl scale deployment"), expected === "admin");
     assert.equal(guide.includes("kubectl rollout restart statefulset/NAME -n NAMESPACE"), expected === "admin");
@@ -774,11 +907,11 @@ test("owner sets named user scope before receiving a code that clears on Back", 
   const work = await workspace("?mode=private", {pathname:"/settings", reply(call) {
     if (call.url.endsWith("/session")) return {status:200, data:{login:"admin", admin:true, userManagement:true, namespaces:["storefront"]}};
     if (!call.url.endsWith("/users")) return;
-    if (call.method === "GET") return {status:200, data:{items:created ? [{id:"1".repeat(32), ...account}] : [], namespaces:["storefront","billing"], permissions:["pods","logs"]}};
+    if (call.method === "GET") return {status:200, data:{items:created ? [{id:"1".repeat(64), role:"member", active:false, ...account}] : [], namespaces:["storefront","billing"], permissions:["pods","logs"]}};
     if (call.method === "POST") {
       assert.deepEqual(JSON.parse(call.body!), account);
       created = true;
-      return {status:200, data:{code, item:{id:"1".repeat(32), ...account}}};
+      return {status:200, data:{code, item:{id:"1".repeat(64), role:"member", active:false, ...account}}};
     }
   }});
 
@@ -802,7 +935,7 @@ test("owner sets named user scope before receiving a code that clears on Back", 
 test("personal account only displays its allowed controls and ends the account session at sign-out", async () => {
   const work = await workspace("?mode=private", {reply(call) {
     if (call.url.endsWith("/session")) return {status:200, data:{
-      login:"scoped", admin:false, username:"ops-member", userManagement:true, accountManagement:true,
+      login:"scoped", admin:false, accountId:"1".repeat(64), username:"ops-member", userManagement:true, accountManagement:true,
       namespaces:["storefront"], permissions:["pods","events"], logControls:["load","dock"],
     }};
     if (call.url.endsWith("/account/tokens")) return {status:200, data:{items:[]}};
@@ -826,19 +959,21 @@ test("personal account only displays its allowed controls and ends the account s
 });
 
 test("only a bootstrap owner can enroll the first named owner, never revoke one", async () => {
-  const namedOwner = {id:"1".repeat(32), username:"team-owner", owner:true, namespaces:["storefront"], permissions:["pods"]};
+  const namedOwner = {id:"1".repeat(64), username:"team-owner", role:"owner", active:true, namespaces:[], permissions:[]};
   for (const [passwordSession, existingOwner, offerOwner] of [[false,false,true],[false,true,false],[true,false,false]]) {
     const work = await workspace("?mode=private", {pathname:"/settings", reply(call) {
       if (call.url.endsWith("/session")) return {status:200, data:{
         login:"admin", admin:true, accountManagement:passwordSession, userManagement:true,
-        username:passwordSession ? namedOwner.username : undefined, namespaces:namedOwner.namespaces,
+        username:passwordSession ? namedOwner.username : undefined, accountId:passwordSession ? namedOwner.id : undefined, namespaces:["storefront"],
       }};
       if (call.url.endsWith("/users")) return {status:200, data:{
-        items:existingOwner ? [namedOwner] : [], namespaces:namedOwner.namespaces, permissions:namedOwner.permissions,
+        items:existingOwner ? [namedOwner] : [], namespaces:["storefront"], permissions:["pods"],
       }};
       if (call.url.endsWith("/account/tokens")) return {status:200, data:{items:[]}};
     }});
     assert.equal(!work.get("user-role-settings").hidden, offerOwner);
+    assert.equal(work.get("account-tokens").hidden, true);
+    assert.equal(work.calls.some(call => call.url.endsWith("/account/tokens")), false);
     assert.doesNotMatch(work.get("user-list").content(), /Confirm revocation/);
     work.navigate("/");
   }
@@ -848,7 +983,7 @@ test("a named session creates an inherited read token and changes its password v
   const key = "a".repeat(64);
   const work = await workspace("?mode=private", {pathname:"/settings", reply(call) {
     if (call.url.endsWith("/session")) return {status:200, data:{
-      login:"scoped", admin:false, accountManagement:true, username:"ops-member", namespaces:["storefront"], permissions:["pods"],
+      login:"scoped", admin:false, accountId:"2".repeat(64), accountManagement:true, username:"ops-member", namespaces:["storefront"], permissions:["pods"],
     }};
     if (call.url.endsWith("/account/tokens")) return call.method === "GET"
       ? {status:200, data:{items:[]}}
@@ -875,4 +1010,61 @@ test("a named session creates an inherited read token and changes its password v
   assert.deepEqual(JSON.parse(change.body!), {currentPassword:"current test fixture", password:"different test fixture"});
   assert.equal(get("current-password").value + get("new-password").value + get("account-secret").textContent, "");
   assert.equal(work.navigations.at(-1), "/sign-in?method=account");
+});
+
+test("owner can issue and revoke a token for an active member, never for owner or invited users", async () => {
+  const owner = {id:"1".repeat(64), username:"team-owner", role:"owner", active:true, namespaces:[], permissions:[]};
+  const invited = {id:"2".repeat(64), username:"not-ready", role:"member", active:false, namespaces:["storefront"], permissions:["pods"]};
+  const member = {id:"3".repeat(64), username:"ops-member", role:"member", active:true, namespaces:["storefront"], permissions:["pods","logs"]};
+  const path = "/ops/private-console/v1/users/" + member.id + "/tokens";
+  const key = "a".repeat(64);
+  const token = {id:"4".repeat(32), name:"monitor", namespaces:member.namespaces, permissions:member.permissions, expiresAt:"2031-01-01T00:00:00Z"};
+  let issued = false;
+
+  const work = await workspace("?mode=private", {pathname:"/settings", reply(call) {
+    if (call.url.endsWith("/session")) return {status:200, data:{
+      login:"admin", admin:true, username:owner.username, accountId:owner.id, accountManagement:true,
+      userManagement:true, namespaces:["storefront"],
+    }};
+    if (call.url.endsWith("/users")) return {status:200, data:{
+      items:[owner, invited, member], namespaces:["storefront"], permissions:["pods","logs"],
+    }};
+    if (call.url !== path) return;
+    if (call.method === "GET") return {status:200, data:{items:issued ? [token] : []}};
+    if (call.method === "POST") {
+      assert.deepEqual(JSON.parse(call.body!), {name:"monitor", ttlHours:4});
+      issued = true;
+      return {status:200, data:{item:token, key}};
+    }
+    assert.equal(call.method, "DELETE");
+    assert.deepEqual(JSON.parse(call.body!), {id:token.id});
+    issued = false;
+    return {status:204};
+  }});
+
+  const [ownerRow, invitedRow, memberRow] = work.get("user-list").children;
+  assert.doesNotMatch(ownerRow.content(), /Reset password|Confirm revocation|Manage tokens/);
+  assert.match(invitedRow.content(), /Awaiting password setup/);
+  assert.doesNotMatch(invitedRow.content(), /Manage tokens/);
+  assert.equal(work.get("account-access").hidden, false);
+  assert.equal(work.get("account-tokens").hidden, true);
+  assert.deepEqual(work.calls.filter(call => call.url.includes("/tokens")), []);
+  memberRow.children.find(child => child.textContent === "Manage tokens")!.onclick!();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(work.get("token-owner-name").textContent, member.username);
+  assert.equal(work.get("account-tokens").hidden, false);
+  work.get("app-token-name").value = "monitor";
+  Object.assign(work.get("app-token-hours"), {valueAsNumber:4});
+  await work.get("token-create").onsubmit!({preventDefault() {}});
+  assert.equal(work.get("account-secret").textContent, key);
+  assert.equal(work.get("account-tokens").hidden, true);
+  work.get("dismiss-account-secret").onclick!();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(work.get("account-secret").textContent, "");
+  assert.match(work.get("token-list").content(), /monitor/);
+  const revoke = work.get("token-list").children[0].children.at(-1)!;
+  await revoke.children[2].onclick!();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(issued, false);
+  assert.match(work.get("token-list").content(), /No app tokens/);
 });

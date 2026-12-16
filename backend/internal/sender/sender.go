@@ -24,6 +24,9 @@ import (
 )
 
 const (
+	// CapturePaused marks an agent which has detached its eBPF capture.
+	CapturePaused = "paused"
+
 	defaultMaxKeys        = 4096
 	defaultInterval       = 5 * time.Second
 	dialTimeout           = 5 * time.Second
@@ -622,6 +625,10 @@ func (s *Sender) buildBatch() *v1.Batch {
 	seq := s.sequence
 	capStr := s.capability
 	drained := s.flows
+	// Finish delivering pre-pause observations before acknowledging the pause.
+	if capStr == CapturePaused && len(drained) > 0 {
+		capStr = "draining"
+	}
 	s.flows = make(map[flowKey]*flowAgg)
 	s.mu.Unlock()
 

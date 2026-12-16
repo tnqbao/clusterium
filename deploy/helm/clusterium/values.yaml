@@ -56,6 +56,9 @@ agent:
   httpAddr: ":8081"
   cgroupRoot: "/sys/fs/cgroup"
   sampleEvery: 1
+  captureControl:
+    # Existing, dedicated ConfigMap in the release namespace. Empty = no switch.
+    configMapName: ""
   batchInterval: "500ms"
   maxKeys: 4096
   pprofAddr: ""

@@ -12,7 +12,7 @@
 </head>
 <body class="console-workspace">
   <header class="topbar">
-    <a class="brand" href="/" aria-label="Clusterium home">
+    <a class="brand" id="workspace-home" href="/?mode=guest" aria-label="Clusterium home">
       <img src="/clusterium-icon.png" width="32" height="32" alt="">
       <strong>Cluster<span>ium</span></strong>
     </a>
@@ -62,11 +62,29 @@
     <fieldset class="setting-group">
       <legend data-copy="Monitoring">Monitoring</legend>
       <div class="setting-switch">
-        <label id="traffic-label" data-copy="Live traffic (eBPF)">Live traffic (eBPF)</label>
+        <label id="traffic-label" data-copy="Show traffic on this map">Show traffic on this map</label>
         <button id="show-traffic" class="traffic-switch" type="button" role="switch" aria-checked="true" aria-labelledby="traffic-label" aria-describedby="traffic-help"><span class="switch-track" aria-hidden="true"></span><span id="traffic-state" aria-hidden="true">On</span></button>
       </div>
       <p id="traffic-help" data-copy="When off, the map still updates resources but hides traffic lines and vehicles.">When off, the map still updates resources but hides traffic lines and vehicles.</p>
       <p data-copy="Changes this browser only. It does not turn off node agents.">Changes this browser only. It does not turn off node agents.</p>
+    </fieldset>
+    <fieldset id="capture-control" class="setting-group" hidden>
+      <legend data-copy="Cluster-wide eBPF capture">Cluster-wide eBPF capture</legend>
+      <div class="setting-switch">
+        <strong id="capture-target"></strong>
+        <button id="capture-refresh" type="button" data-copy="Refresh status">Refresh status</button>
+      </div>
+      <p data-copy="Pausing stops traffic collection on configured nodes for everyone. Resource discovery continues. Changes can take a few minutes.">Pausing stops traffic collection on configured nodes for everyone. Resource discovery continues. Changes can take a few minutes.</p>
+      <p id="capture-feedback" role="status"></p>
+      <p id="capture-observed"></p>
+      <div id="capture-review" hidden>
+        <strong id="capture-question"></strong>
+        <div class="actions">
+          <button type="button" id="capture-cancel" data-copy="Cancel">Cancel</button>
+          <button type="button" id="capture-confirm" class="primary" data-copy="Confirm change">Confirm change</button>
+        </div>
+      </div>
+      <button id="capture-change" type="button" hidden></button>
     </fieldset>
     <fieldset class="setting-group">
       <legend data-copy="Map display">Map display</legend>
@@ -98,6 +116,12 @@
       <legend data-copy="Cluster connection">Cluster connection</legend>
       <strong>kubeconfig</strong><span class="server-badge" data-copy="Server-managed">Server-managed</span>
       <p data-copy="Change credentials in the deployment, not in this public dashboard.">Change credentials in the deployment, not in this public dashboard.</p>
+    </fieldset>
+    <fieldset class="setting-group" id="settings-export" hidden>
+      <legend data-copy="Export settings">Export settings</legend>
+      <p data-copy="Download configuration for review. Credentials and unsaved edits are not included.">Download configuration for review. Credentials and unsaved edits are not included.</p>
+      <div class="actions"><button id="settings-export-download" type="button" data-copy="Download settings JSON">Download settings JSON</button></div>
+      <p id="settings-export-status" role="status"></p>
     </fieldset>
     <fieldset class="setting-group" id="access-keys" hidden>
       <legend data-copy="Access keys">Access keys</legend>
@@ -154,8 +178,14 @@
           <button type="submit" data-copy="Change password">Change password</button>
         </form>
       </details>
-      <h2 data-copy="App tokens">App tokens</h2>
-      <p data-copy="App tokens inherit your read permissions. They are not Kubernetes credentials.">App tokens inherit your read permissions. They are not Kubernetes credentials.</p>
+    </fieldset>
+    <fieldset class="setting-group" id="account-tokens" hidden>
+      <legend data-copy="App tokens">App tokens</legend>
+      <div id="token-owner" class="setting-switch" hidden>
+        <p><span data-copy="Member">Member</span>: <strong id="token-owner-name"></strong></p>
+        <button type="button" id="close-member-tokens" data-copy="Close">Close</button>
+      </div>
+      <p data-copy="App tokens inherit the account’s read permissions. They are not Kubernetes credentials.">App tokens inherit the account’s read permissions. They are not Kubernetes credentials.</p>
       <form id="token-create" class="access-form" autocomplete="off" hidden>
         <div class="key-fields">
           <label><span data-copy="Token name">Token name</span><input id="app-token-name" required maxlength="48" spellcheck="false" autocapitalize="off"></label>
@@ -263,11 +293,6 @@
           </div>
           <span id="terminal-help" class="sr-only" data-copy="Tab completes kubectl. Enter runs. Up and Down browse history. Control+C cancels. Control+L clears. Type help for more.">Tab completes kubectl. Enter runs. Up and Down browse history. Control+C cancels. Control+L clears. Type help for more.</span>
           <span id="query-completion" class="sr-only" role="status"></span>
-        </form>
-        <form id="admin-auth" autocomplete="off" hidden>
-          <label for="admin-key" data-copy="Security key:">Security key:</label>
-          <input type="password" id="admin-key" maxlength="66" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" enterkeyhint="go" aria-describedby="admin-auth-help">
-          <span id="admin-auth-help" class="sr-only" data-copy="Enter submits. Escape cancels.">Enter submits. Escape cancels.</span>
         </form>
       </section>
     </div>

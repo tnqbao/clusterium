@@ -4,6 +4,7 @@
 const el = id => document.getElementById(id);
 const urlParams = new URLSearchParams(location.search);
 const privateView = urlParams.get("mode") === "private" && !urlParams.has("share");
+el("workspace-home").href = privateView ? "/?mode=private" : urlParams.get("share") === "view" ? "/?share=view" : "/?mode=guest";
 
 const copyVI = {
   "Users & Access": "Người dùng và quyền truy cập",
@@ -20,7 +21,13 @@ const copyVI = {
   "Current password": "Mật khẩu hiện tại",
   "New password": "Mật khẩu mới",
   "App tokens": "Token ứng dụng",
-  "App tokens inherit your read permissions. They are not Kubernetes credentials.": "Token ứng dụng kế thừa quyền đọc của bạn. Đây không phải thông tin xác thực Kubernetes.",
+  "App tokens inherit the account’s read permissions. They are not Kubernetes credentials.": "Token ứng dụng kế thừa quyền đọc của tài khoản. Đây không phải thông tin xác thực Kubernetes.",
+  "Active": "Đang hoạt động",
+  "Awaiting password setup": "Chờ đặt mật khẩu",
+  "Get new enrollment code": "Lấy mã kích hoạt mới",
+  "Issue a new code and invalidate the old one?": "Cấp mã mới và vô hiệu hóa mã cũ?",
+  "Manage tokens": "Quản lý token",
+  "Could not verify the current password. Check it or sign in again.": "Không xác minh được mật khẩu hiện tại. Hãy kiểm tra hoặc đăng nhập lại.",
   "Token name": "Tên token",
   "Create token": "Tạo token",
   "Copy": "Sao chép",
@@ -44,7 +51,6 @@ const copyVI = {
   "Sign out before using another credential.": "Đăng xuất trước khi dùng thông tin xác thực khác.",
   "This account does not grant that command.": "Tài khoản này không có quyền chạy lệnh đó.",
   "Access keys": "Khóa truy cập",
-  "Clusterium sign-in failed. Check the key or try again later.": "Không đăng nhập được. Kiểm tra khóa hoặc thử lại sau.",
   "Select a Pod on the map to see its details.": "Chọn một Pod trên bản đồ để xem chi tiết.",
   "Grant read access to selected namespaces. The public map is unchanged.": "Cấp quyền đọc cho các namespace đã chọn. Bản đồ công khai không thay đổi.",
   "Rotating the admin key invalidates all issued keys.": "Đổi khóa admin sẽ vô hiệu hóa mọi khóa đã cấp.",
@@ -95,8 +101,6 @@ const copyVI = {
   "Read-only": "Chỉ đọc",
   "Admin": "Admin",
   "Terminal with admin access": "Terminal có quyền quản trị",
-  "Security key:": "Khóa bảo mật:",
-  "Enter submits. Escape cancels.": "Enter để gửi. Escape để hủy.",
   "Review cluster change": "Kiểm tra thay đổi trên cluster",
   "The Kubernetes controller applies this change asynchronously.": "Kubernetes controller thực hiện thay đổi sau khi chấp nhận yêu cầu.",
   "Confirm change": "Xác nhận thay đổi",
@@ -105,6 +109,8 @@ const copyVI = {
   "Terminal commands": "Lệnh terminal",
   "Kubernetes commands": "Lệnh Kubernetes",
   "Clusterium commands": "Lệnh Clusterium",
+  "On the trusted Console node, create the first admin key:": "Tạo khóa admin lần đầu trên node Console tin cậy:",
+  "Use the private file path printed on that node. Paste the key only into the masked login prompt, not into the command.": "Dùng đường dẫn tệp riêng được in trên node đó. Chỉ dán khóa vào ô đăng nhập ẩn, không gõ kèm lệnh.",
   "Keyboard shortcuts": "Phím tắt",
   "Scoped admin commands": "Lệnh admin theo phạm vi",
   "Namespace and Kubernetes permissions still apply.": "Vẫn áp dụng phạm vi namespace và quyền Kubernetes.",
@@ -143,9 +149,35 @@ const copyVI = {
   "Public inventory": "Danh sách công khai",
   "Settings": "Cài đặt",
   "Back to map": "Về bản đồ",
+  "Export settings": "Xuất cài đặt",
+  "Download configuration for review. Credentials and unsaved edits are not included.": "Tải cấu hình để kiểm tra, không gồm thông tin xác thực hay thay đổi chưa lưu.",
+  "Download settings JSON": "Tải JSON cài đặt",
+  "Preparing settings export…": "Đang chuẩn bị tệp cài đặt…",
+  "Settings export prepared.": "Tệp cài đặt đã sẵn sàng tải xuống.",
+  "Owner sign-in required to export settings.": "Cần đăng nhập bằng quyền chủ sở hữu để xuất cài đặt.",
+  "Could not export settings. Try again.": "Không thể xuất cài đặt. Hãy thử lại.",
   "Language": "Ngôn ngữ",
   "Monitoring": "Giám sát",
-  "Live traffic (eBPF)": "Traffic trực tiếp (eBPF)",
+  "Show traffic on this map": "Hiển thị lưu lượng trên bản đồ này",
+  "Cluster-wide eBPF capture": "Thu thập eBPF toàn cluster",
+  "Refresh status": "Làm mới trạng thái",
+  "Pausing stops traffic collection on configured nodes for everyone. Resource discovery continues. Changes can take a few minutes.": "Tạm dừng sẽ ngừng thu thập lưu lượng trên các node đã cấu hình cho mọi người. Tài nguyên vẫn được cập nhật. Có thể mất vài phút để áp dụng.",
+  "Requested: on": "Đã yêu cầu: bật",
+  "Requested: paused": "Đã yêu cầu: tạm dừng",
+  "Pause capture": "Tạm dừng thu thập",
+  "Resume capture": "Tiếp tục thu thập",
+  "Pause traffic capture across the cluster?": "Tạm dừng thu thập lưu lượng trên toàn cluster?",
+  "Resume traffic capture across the cluster?": "Tiếp tục thu thập lưu lượng trên toàn cluster?",
+  "Saving…": "Đang lưu…",
+  "Request saved. Refresh to check agent reports.": "Đã lưu yêu cầu. Làm mới để xem báo cáo của agent.",
+  "Another change was saved first. Refresh and review it before retrying.": "Đã có thay đổi khác. Làm mới và kiểm tra trước khi thử lại.",
+  "Capture control is unavailable or not configured.": "Chưa cấu hình hoặc không thể điều khiển thu thập lưu lượng.",
+  "Change not confirmed. Refresh before retrying.": "Chưa xác nhận được thay đổi. Làm mới trước khi thử lại.",
+  "Cluster-wide status unverified.": "Chưa xác minh được trạng thái toàn cluster.",
+  "Reporting nodes (last 60s)": "Node gửi báo cáo (60 giây qua)",
+  "capturing": "đang thu thập",
+  "paused": "tạm dừng",
+  "other": "khác",
   "On": "Bật",
   "Off": "Tắt",
   "When off, the map still updates resources but hides traffic lines and vehicles.": "Khi tắt, bản đồ vẫn cập nhật tài nguyên nhưng ẩn đường và xe.",
@@ -241,6 +273,7 @@ function updatePreferences() {
   el("open-command-guide").title = tr("Terminal commands");
   el("show-traffic").setAttribute("aria-checked", String(prefs.traffic));
   el("traffic-state").textContent = tr(prefs.traffic ? "On" : "Off");
+  renderCaptureControl();
   try { localStorage.setItem("clusterium.display.v1", JSON.stringify(prefs)); } catch {}
   syncMapPreferences();
   if (el("terminal-scope").textContent) { syncPrompt(); syncComposer(); }
@@ -280,6 +313,7 @@ function receiveMapSetting(data) {
     mapSettingControls(settingReady);
     return;
   }
+  if (action !== "defaults") committedMapExport = exportMapSettings(data.text, data.style);
   if (data.style === "simple" || data.style === "detailed") {
     for (const button of el("settings").querySelectorAll("[data-map-style]")) {
       button.setAttribute("aria-pressed", String(button.dataset.mapStyle === data.style));
@@ -297,6 +331,115 @@ function receiveMapSetting(data) {
 
 const settingsPath = "/settings";
 
+let captureSetting, captureRequest, captureReport, captureNotice = "";
+
+function renderCaptureControl() {
+  const enabled = captureSetting?.enabled;
+  el("capture-target").textContent = captureSetting ? tr(enabled ? "Requested: on" : "Requested: paused") : tr("Unknown");
+  el("capture-feedback").textContent = tr(captureNotice);
+  el("capture-change").textContent = tr(enabled ? "Pause capture" : "Resume capture");
+  el("capture-question").textContent = tr(enabled ? "Pause traffic capture across the cluster?" : "Resume traffic capture across the cluster?");
+  el("capture-change").hidden = !captureSetting || !el("capture-review").hidden;
+  el("capture-refresh").disabled = Boolean(captureRequest);
+
+  const report = captureReport;
+  const counts = report ? fmtTime(report.at) + " · " + tr("Reporting nodes (last 60s)") + ": " +
+    report.active + " " + tr("capturing") + ", " + report.paused + " " + tr("paused") + ", " +
+    report.other + " " + tr("other") + ". " : "";
+  el("capture-observed").textContent = captureSetting ? counts + tr("Cluster-wide status unverified.") : "";
+}
+
+// A heartbeat list is not a census. Never infer that all nodes applied a write.
+async function recentCaptureReport(signal) {
+  const response = await fetch("/api/v1/agents?limit=100", {
+    method: "GET", signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+    mode: "same-origin", credentials: "omit", cache: "no-store", redirect: "error",
+  });
+  if (!response.ok) return;
+  const {items, total, offset} = await response.json();
+  if (!Array.isArray(items) || items.length > 100 || total !== items.length || offset !== 0) return;
+
+  const at = Date.now();
+  const nodes = new Map();
+  for (const agent of items) {
+    const seen = Date.parse(agent.last_seen);
+    if (!agent.node || !(seen <= at && at - seen <= 60_000)) continue;
+    const previous = nodes.get(agent.node);
+    if (!previous || previous.seen < seen) nodes.set(agent.node, {seen, capability: agent.capability});
+    else if (previous.seen === seen && previous.capability !== agent.capability) previous.capability = "unknown";
+  }
+  if (!nodes.size) return;
+
+  let active = 0, paused = 0;
+  for (const {capability} of nodes.values()) {
+    if (capability === "ebpf:cgroup_skb") active++;
+    if (capability === "paused") paused++;
+  }
+
+  return {at, active, paused, other: nodes.size - active - paused};
+}
+
+function syncCaptureControl(allowed = admin) {
+  captureRequest?.abort();
+  captureRequest = captureSetting = captureReport = undefined;
+  el("capture-review").hidden = true;
+  el("capture-control").hidden = !privateView || !allowed || el("settings").hidden;
+  if (!el("capture-control").hidden) requestCaptureSetting();
+}
+
+async function requestCaptureSetting(change) {
+  if (captureRequest || !privateView || !admin || el("capture-control").hidden) return;
+  const active = new AbortController();
+  captureRequest = active;
+  captureSetting = captureReport = undefined;
+  captureNotice = change ? "Saving…" : "Loading…";
+  el("capture-review").hidden = true;
+  renderCaptureControl();
+  try {
+    const response = change
+      ? await request("/traffic-capture", active.signal, "PUT", JSON.stringify(change))
+      : await request("/traffic-capture", active.signal);
+    const result = await response.json();
+    if (active.signal.aborted) return;
+    if (typeof result?.enabled !== "boolean" || typeof result.resourceVersion !== "string" ||
+        !result.resourceVersion || (change && result.enabled !== change.enabled)) throw new Error("Invalid capture setting");
+
+    captureNotice = change ? "Request saved. Refresh to check agent reports." : "";
+    const report = await recentCaptureReport(active.signal).catch(() => undefined);
+    if (active.signal.aborted) return;
+
+    captureSetting = result;
+    captureReport = report;
+  } catch (error) {
+    if (active.signal.aborted) return;
+    if (error.status === 401) { loseViewer(); return; }
+    if (error.status === 409) captureNotice = "Another change was saved first. Refresh and review it before retrying.";
+    else captureNotice = change ? "Change not confirmed. Refresh before retrying." : "Capture control is unavailable or not configured.";
+  } finally {
+    if (captureRequest === active) {
+      captureRequest = undefined;
+      renderCaptureControl();
+    }
+  }
+}
+
+el("capture-refresh").onclick = () => requestCaptureSetting();
+el("capture-change").onclick = () => {
+  if (!captureSetting || captureRequest) return;
+  el("capture-review").hidden = false;
+  renderCaptureControl();
+  el("capture-cancel").focus();
+};
+el("capture-cancel").onclick = () => {
+  el("capture-review").hidden = true;
+  renderCaptureControl();
+  el("capture-change").focus();
+};
+el("capture-confirm").onclick = () => {
+  if (!captureSetting || el("capture-review").hidden) return;
+  return requestCaptureSetting({enabled: !captureSetting.enabled, resourceVersion: captureSetting.resourceVersion});
+};
+
 function updatePageTitle() {
   document.title = el("settings").hidden ? "Clusterium" : tr("Settings") + " · Clusterium";
 }
@@ -312,22 +455,24 @@ function renderSettingsPage() {
 
   settings.hidden = !open;
   updatePageTitle();
+  syncSettingsExport();
   syncKeyPanel();
   renderAccountSettings();
   if (!open) {
+    syncCaptureControl();
     clearTimeout(settingTimer);
     settingRequest = undefined;
     el("open-settings").focus();
     return;
   }
-
-  closeAdminAuth(false);
   el("account").open = false;
   settings.scrollTop = 0;
   el("settings-title").focus();
+  committedMapExport = undefined;
   settingReady = false;
   settingDraftDirty = false;
   mapSettingControls(false);
+  syncCaptureControl();
   requestMapSetting("read");
 }
 
@@ -341,7 +486,7 @@ el("close-settings").onclick = () => {
     return;
   }
 
-  history.replaceState(null, "", "/" + location.search);
+  history.replaceState(null, "", "/" + (location.search || "?mode=guest"));
   renderSettingsPage();
 };
 window.addEventListener("popstate", renderSettingsPage);
@@ -487,9 +632,9 @@ async function consoleFetch(url, signal, method, body) {
 }
 
 
-let accountSession, accountRequest;
+let accountSession, accountRequest, managedTokenUser;
 const accountAuthPath = "/ops/auth/account";
-const accountPanels = ["console-users", "account-access", "account-issued"];
+const accountPanels = ["console-users", "account-access", "account-tokens", "account-issued"];
 const accountScopeSlots = ["user-namespaces", "user-permissions"];
 
 function accountCopy(target, text) {
@@ -516,6 +661,7 @@ function clearPasswordDraft() {
 function clearAccountSettings() {
   accountRequest?.abort();
   accountRequest = undefined;
+  managedTokenUser = undefined;
   clearAccountSecret();
   for (const id of accountPanels) {
     el(id).hidden = true;
@@ -531,31 +677,46 @@ function clearAccountSettings() {
   updateUserScope();
   el("user-create").hidden = true;
   el("token-create").hidden = true;
+  el("token-owner-name").textContent = "";
   for (const id of [...accountScopeSlots, "user-list", "token-list"]) el(id).replaceChildren();
   accountStatus();
 }
 
 function updateAccountMenu() {
-  const caption = accountSession?.member ? "Account" : "Viewer";
+  const caption = accountSession?.passwordSession ? "Account" : "Viewer";
   el("account-caption").textContent = tr(caption);
   const summary = el("account").querySelector("summary");
   summary.dataset.label = caption + " menu";
   summary.setAttribute("aria-label", tr(summary.dataset.label));
 }
 
-function renderAccountSettings() {
+function tokenSettingsPath() {
+  if (accountSession?.manage && managedTokenUser) return "/users/" + managedTokenUser.id + "/tokens";
+  if (accountSession?.ownTokens) return "/account/tokens";
+}
+
+function syncTokenPanel() {
+  el("account-tokens").hidden = !tokenSettingsPath();
+  el("token-owner").hidden = !managedTokenUser;
+  el("token-owner-name").textContent = managedTokenUser?.username || "";
+}
+
+function renderAccountSettings(tokenUser) {
   clearAccountSettings();
   if (!accountSession || el("settings").hidden) return;
+  if (accountSession.manage) managedTokenUser = tokenUser;
   el("console-users").hidden = !accountSession.manage;
-  el("account-access").hidden = !accountSession.self;
-  el("account-username").value = accountSession.name || "";
+  el("account-access").hidden = !accountSession.passwordSession;
+  el("account-username").value = accountSession.name;
+  syncTokenPanel();
   loadAccountSettings();
 }
 
 function revealAccountSecret(value, appToken) {
-  if (typeof value !== "string" || !/^[a-zA-Z0-9_-]{32,128}$/.test(value)) throw new Error("Invalid credential");
+  if (typeof value !== "string" || !/^[a-f0-9]{64}$/.test(value)) throw new Error("Invalid credential");
   el("console-users").hidden = true;
   el("account-access").hidden = true;
+  el("account-tokens").hidden = true;
   el("account-issued").hidden = false;
   accountCopy(el("account-secret-heading"), appToken ? "New app token" : "Single-use account code");
   accountCopy(el("account-secret-instructions"), appToken
@@ -581,20 +742,37 @@ function confirmAccountAction(title, warning, submit, action, nameID) {
 }
 
 function accountItem(row, prefix) {
+  const isUser = prefix === "user";
+  const isOwner = isUser && row.role === "owner";
   const item = document.createElement("li");
-  const name = node("strong", prefix === "user" ? row.username : row.name);
+  const name = node("strong", isUser ? row.username : row.name);
   name.id = prefix + "-" + row.id;
-  const scope = node("small", [row.owner ? tr("Owner") : "", row.namespaces?.join(", "), row.permissions?.join(", "),
+  const role = node("small", "");
+  if (isUser) accountCopy(role, isOwner ? "Owner" : "Member");
+  const state = node("small", "");
+  if (isUser) accountCopy(state, row.active ? "Active" : "Awaiting password setup");
+  const scope = node("small", [row.namespaces?.join(", "), row.permissions?.join(", "),
     row.expiresAt ? tr("Expires") + ": " + new Date(row.expiresAt).toLocaleString(prefs.language) : "",
   ].filter(Boolean).join(" · "));
-  item.append(name, scope);
-  if (prefix === "user" && (!row.owner || !accountSession.self)) {
-    item.append(confirmAccountAction("Reset password", "Reset this password? This ends the user’s sessions.",
-      "Confirm reset", () => changeAccountAccess("resetUser", {id:row.id}), name.id));
+  item.append(name);
+  if (isUser) item.append(role, state);
+  item.append(scope);
+  if (isUser && (!isOwner || accountSession.deviceOwner)) {
+    item.append(confirmAccountAction(row.active ? "Reset password" : "Get new enrollment code", row.active
+      ? "Reset this password? This ends the user’s sessions."
+      : "Issue a new code and invalidate the old one?", "Confirm reset", () => changeAccountAccess("resetUser", {id:row.id}), name.id));
   }
-  if (!row.owner) {
-    item.append(confirmAccountAction("Revoke", prefix === "user" ? "Revoke this user and end their access?" : "Revoke this token and end its sessions?",
-      "Confirm revocation", () => changeAccountAccess(prefix === "user" ? "revokeUser" : "revokeToken", {id:row.id}), name.id));
+  if (!isOwner) {
+    item.append(confirmAccountAction("Revoke", isUser ? "Revoke this user and end their access?" : "Revoke this token and end its sessions?",
+      "Confirm revocation", () => changeAccountAccess(isUser ? "revokeUser" : "revokeToken", {id:row.id}), name.id));
+  }
+  if (isUser && row.role === "member" && row.active === true && /^[a-f0-9]{64}$/.test(row.id)) {
+    const manage = document.createElement("button");
+    manage.type = "button";
+    manage.setAttribute("aria-describedby", name.id);
+    accountCopy(manage, "Manage tokens");
+    manage.onclick = () => renderAccountSettings({id:row.id, username:row.username});
+    item.append(manage);
   }
   return item;
 }
@@ -606,7 +784,14 @@ function unpackAccountSettings(data, prefix) {
     if (!Array.isArray(data.namespaces) || !permissions.includes("pods")) throw new Error("Invalid scope");
     showChoices("user-namespaces", data.namespaces);
     showChoices("user-permissions", permissions, true);
-    el("user-role-settings").hidden = accountSession.self || data.items.some(item => item.owner);
+    if (data.items.some(row => !["owner", "member"].includes(row.role) || typeof row.active !== "boolean" || !/^[a-f0-9]{64}$/.test(row.id))) {
+      throw new Error("Invalid user record");
+    }
+    el("user-role-settings").hidden = !accountSession.deviceOwner || data.items.some(row => row.role === "owner");
+    if (managedTokenUser && !data.items.some(row => row.id === managedTokenUser.id && row.role === "member" && row.active)) {
+      managedTokenUser = undefined;
+      syncTokenPanel();
+    }
     updateUserScope();
   }
   const list = el(prefix + "-list");
@@ -619,7 +804,7 @@ function unpackAccountSettings(data, prefix) {
   el(prefix + "-create").hidden = prefix === "user" && !data.namespaces.length;
 }
 
-async function accountWork(run, failed) {
+async function accountWork(run, failed, passwordChange = false) {
   if (accountRequest || el("settings").hidden || !accountSession) return;
   const controller = new AbortController();
   accountRequest = controller;
@@ -629,7 +814,7 @@ async function accountWork(run, failed) {
     await run(controller.signal);
   } catch (error) {
     if (controller.signal.aborted) return;
-    if (error.status === 401) { loseViewer(); return; }
+    if (error.status === 401 && !passwordChange) { loseViewer(); return; }
     accountStatus(failed(error), true);
   } finally {
     if (accountRequest === controller) {
@@ -639,11 +824,11 @@ async function accountWork(run, failed) {
   }
 }
 
-function accountReadScopes(prefix) {
+function accountReadScopes() {
   const checked = id => [...el(id).querySelectorAll("input:checked")].map(input => input.value);
-  const namespaces = checked(prefix + "-namespaces");
+  const namespaces = checked("user-namespaces");
   if (!namespaces.length) { accountStatus("Choose a namespace.", true); return; }
-  return {namespaces, permissions:checked(prefix + "-permissions")};
+  return {namespaces, permissions:checked("user-permissions")};
 }
 
 function enrollingOwner() {
@@ -661,18 +846,18 @@ el("user-create").onsubmit = event => {
   event.preventDefault();
   if (!accountSession?.manage || el("user-create").hidden) return;
   const owner = enrollingOwner();
-  const access = owner ? {namespaces:[], permissions:[]} : accountReadScopes("user");
+  const access = owner ? {namespaces:[], permissions:[]} : accountReadScopes();
   if (!access) return;
   return changeAccountAccess("createUser", {username:el("new-username").value, owner, ...access});
 };
 el("token-create").onsubmit = event => {
   event.preventDefault();
-  if (!accountSession?.self || el("token-create").hidden) return;
+  if (!tokenSettingsPath() || el("token-create").hidden) return;
   return changeAccountAccess("createToken", {name:el("app-token-name").value, ttlHours:el("app-token-hours").valueAsNumber});
 };
 el("password-change").onsubmit = event => {
   event.preventDefault();
-  if (!accountSession?.self) return;
+  if (!accountSession?.passwordSession) return;
   const currentPassword = el("current-password").value;
   const newPassword = el("new-password").value;
   if (new TextEncoder().encode(newPassword).length < 15) {
@@ -692,17 +877,23 @@ el("copy-account-secret").onclick = async () => {
   try { await navigator.clipboard.writeText(secret); copied = true; } catch {}
   if (el("account-secret").textContent === secret) accountStatus(copied ? "Copied." : "Select and copy the value manually.", !copied);
 };
-el("dismiss-account-secret").onclick = renderAccountSettings;
+el("dismiss-account-secret").onclick = () => renderAccountSettings(managedTokenUser);
+el("close-member-tokens").onclick = () => renderAccountSettings();
 
 
 function loadAccountSettings() {
-  if (!accountSession?.manage && !accountSession?.self) return;
+  if (!accountSession?.manage && !tokenSettingsPath()) return;
   return accountWork(async signal => {
-    const panels = [["user", "/users", accountSession.manage], ["token", "/account/tokens", accountSession.self]];
-    for (const [prefix, path, allowed] of panels) {
-      if (!allowed) continue;
-      const data = await (await request(path, signal)).json();
-      if (!signal.aborted) unpackAccountSettings(data, prefix);
+    if (accountSession.manage) {
+      const users = await (await request("/users", signal)).json();
+      if (signal.aborted) return;
+      unpackAccountSettings(users, "user");
+    }
+    const path = tokenSettingsPath();
+    if (path) {
+      const tokens = await (await request(path, signal)).json();
+      if (signal.aborted) return;
+      unpackAccountSettings(tokens, "token");
     }
     if (!signal.aborted) accountStatus();
   }, () => "Could not load access settings. Reopen Settings to retry.");
@@ -712,13 +903,15 @@ const accountOperations = {
   createUser: ["/users", "POST"],
   resetUser: ["/users/reset", "POST"],
   revokeUser: ["/users", "DELETE"],
-  createToken: ["/account/tokens", "POST"],
-  revokeToken: ["/account/tokens", "DELETE"],
+  createToken: [null, "POST"],
+  revokeToken: [null, "DELETE"],
   changePassword: ["/account/password", "PUT"],
 };
 
 function changeAccountAccess(operation, data) {
-  const [path, method] = accountOperations[operation];
+  const [route, method] = accountOperations[operation];
+  const path = route ?? tokenSettingsPath();
+  if (!path) return;
   return accountWork(async signal => {
     const response = await request(path, signal, method, JSON.stringify(data));
     if (signal.aborted) return;
@@ -731,11 +924,14 @@ function changeAccountAccess(operation, data) {
       loseViewer();
       location.replace("/sign-in?method=account");
     } else {
-      renderAccountSettings();
+      renderAccountSettings(managedTokenUser);
     }
-  }, error => [400, 403, 409].includes(error.status)
-    ? "Check the name, selected access, or password and try again."
-    : "Result unknown. Reopen Settings to check before retrying.");
+  }, error => {
+    if (operation === "changePassword" && error.status === 401) return "Could not verify the current password. Check it or sign in again.";
+    return [400, 403, 409].includes(error.status)
+      ? "Check the name, selected access, or password and try again."
+      : "Result unknown. Reopen Settings to check before retrying.";
+  }, operation === "changePassword");
 }
 
 const permissionLabels = {pods:"Pods (required)", logs:"Pod logs", events:"Events", services:"Services", deployments:"Deployments"};
@@ -886,6 +1082,7 @@ function updateMode(until) {
   el("control").textContent = expiry ? tr("Lock") : tr("Unlock control");
   el("control").title = canUnlock || expiry ? "No cluster write actions are enabled." : "Control mode has not been configured.";
   if (expiry) expiryTimer = setTimeout(() => updateMode(), Math.max(1, expiry - Date.now()));
+  syncSettingsExport();
 }
 
 function dismissChallenge() {
@@ -1155,6 +1352,7 @@ function loseViewer() {
   scopedPermissions = undefined;
   viewer = false;
   admin = false;
+  syncCaptureControl();
   setInspector(false);
   installLogControls(undefined);
   resetInventory();
@@ -1190,16 +1388,20 @@ async function refresh(session = false, inventory = true, stopSignal) {
       if (!identity.login || !Array.isArray(identity.namespaces) || identity.namespaces.length === 0) throw new Error("No namespace");
       viewer = true;
       admin = identity.admin === true && identity.login === "admin";
-      const member = (admin || identity.login === "scoped") && identity.accountManagement === true;
+      const passwordSession = (admin || identity.login === "scoped") &&
+        identity.accountManagement === true && /^[a-f0-9]{64}$/.test(identity.accountId);
+      const manage = admin && identity.userManagement === true;
       accountSession = {
-        member,
-        name: member ? identity.username : "",
-        manage: admin && identity.userManagement === true,
-        self: member && identity.accountManagement === true,
+        passwordSession,
+        name: passwordSession ? identity.username : "",
+        manage,
+        deviceOwner: manage && identity.accountId === undefined,
+        ownTokens: passwordSession && !admin,
       };
       scopedPermissions = identity.login === "scoped" ? new Set(Array.isArray(identity.permissions) ? identity.permissions : []) : undefined;
       installLogControls(!scopedPermissions || scopedPermissions.has("logs") ? identity.logControls : undefined);
       clearTimeout(viewerTimer);
+      syncCaptureControl();
       const remaining = Date.parse(identity.viewExpiresAt) - Date.now();
       if (Number.isFinite(remaining)) viewerTimer = setTimeout(loseViewer, Math.max(0, remaining));
       el("identity").textContent = identity.username || identity.login;
@@ -1414,7 +1616,6 @@ function setDock(mode, focusToggle = true) {
     if (focusToggle || dock.contains(document.activeElement) || tools.contains(document.activeElement)) {
       toggle.focus({preventScroll: true});
     }
-    closeAdminAuth(false);
   }
 
   el("terminal-dock").dataset.mode = mode;
@@ -1441,7 +1642,7 @@ el("close-command-guide").onclick = () => el("terminal-command-guide").close();
 el("terminal-expand").onclick = () => setDock(dockMode === "expanded" ? "compact" : "expanded");
 el("terminal-tray").addEventListener("transitionend", event => {
   if (event.target === el("terminal-tray") && event.propertyName === "height" && dockOpen() &&
-      (document.activeElement === el("query") || document.activeElement === el("admin-key"))) {
+      document.activeElement === cmdInput) {
     scrollToPrompt();
   }
 });
@@ -1509,7 +1710,7 @@ const inlineAdminLogin = /^\s*clusterium\s+login\s+/i;
 function redirectInlineLogin(value) {
   if (!inlineAdminLogin.test(value)) return false;
   cmdInput.value = "";
-  if (!activeCommand) beginAdminAuth();
+  if (!activeCommand) openKeySignIn();
   syncCompletion();
   return true;
 }
@@ -1542,10 +1743,7 @@ el("dock").onclick = event => {
       event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
       event.target.closest?.("a, button, input, select, textarea, label, [contenteditable], [role='button']") ||
       window.getSelection()?.toString()) return;
-  // A plain click in the transcript or prompt refocuses the active composer.
-  // Native text selection and the masked login input remain independent.
-  const input = el("admin-auth").hidden ? cmdInput : el("admin-key");
-  input.focus({preventScroll: true});
+  cmdInput.focus({preventScroll: true});
   // Don't move old output away from the pointer between native double-clicks.
   if (!el("output").contains(event.target)) scrollToPrompt();
 };
@@ -1675,7 +1873,10 @@ function terminalHelpText() {
     if (scopedPermissions) commands.push("  clusterium logout");
     else if (admin) commands.push("  clusterium logout · clusterium update-key",
       tr("update-key shows how to rotate the key on the trusted console host."));
-    else commands.push("  clusterium login");
+    else commands.push("  clusterium login", "",
+      tr("On the trusted Console node, create the first admin key:"),
+      "  sudo /usr/local/sbin/clusterium init-key",
+      tr("Use the private file path printed on that node. Paste the key only into the masked login prompt, not into the command."));
   }
   if (admin) commands.push("", tr("Scoped admin commands"),
     "  kubectl get deployments|services|events -n NAMESPACE",
@@ -1784,96 +1985,38 @@ async function query(line, signal) {
       rows.map(p => [...(scope() ? [] : [p.namespace]), p.name, statusOf(p), readyCount(p), restarts(p), p.node_name || "—"]), command);
   }
 }
-let keyExchange, pendingAdminConfirmation;
+let pendingAdminConfirmation;
 
-function beginAdminAuth() {
+function openKeySignIn() {
   if (urlParams.has("share")) {
     printTerminal("Admin login is unavailable in the shared view. Open Clusterium directly.");
     return;
   }
   if (scopedPermissions) {
-    printTerminal(tr(accountSession?.self ? "Sign out before using another credential." : "Sign out with clusterium logout before using another key."));
+    printTerminal(tr(accountSession?.passwordSession ? "Sign out before using another credential." : "Sign out with clusterium logout before using another key."));
     return;
   }
   if (admin) {
     printTerminal("Already signed in as admin. Use clusterium logout to end the session.");
     return;
   }
-  el("query-form").hidden = true;
-  el("admin-auth").hidden = false;
-  el("admin-key").value = "";
-  el("admin-key").focus();
-  scrollToPrompt();
+  location.assign("/sign-in?method=key");
 }
-function closeAdminAuth(focus = true) {
-  const wasOpen = !el("admin-auth").hidden;
-  const attempt = keyExchange;
-  keyExchange = undefined;
-  attempt?.abort();
-  el("admin-key").value = "";
-  el("admin-key").readOnly = false;
-  el("admin-auth").hidden = true;
-  el("query-form").hidden = false;
-  if (focus && wasOpen && dockOpen()) cmdInput.focus();
-}
-el("admin-auth").onkeydown = event => {
-  if (event.isComposing) return;
-  const key = el("admin-key");
-  if (event.key === "Escape" ||
-      (event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey &&
-       event.key.toLowerCase() === "c" && key.selectionStart === key.selectionEnd)) {
-    event.preventDefault();
-    event.stopPropagation();
-    closeAdminAuth();
-    printTerminal("^C");
-  }
-};
-el("admin-auth").onsubmit = async event => {
-  event.preventDefault();
-  if (keyExchange || el("admin-auth").hidden || urlParams.has("share")) return;
-  const field = el("admin-key");
-  let key = field.value.trimEnd();
-  field.value = "";
-  if (!/^[0-9a-f]{64}$/.test(key)) {
-    printTerminal("Key not accepted. Enter the security key in the masked input.");
-    field.focus();
-    return;
-  }
-  const attempt = new AbortController();
-  keyExchange = attempt;
-  field.readOnly = true;
-  try {
-    const exchange = consoleFetch("/ops/auth/key", attempt.signal, "POST", JSON.stringify({key}));
-    key = "";
-    const response = await exchange;
-    if (attempt.signal.aborted) return;
-    if (response.status !== 204) throw new Error("Unexpected sign-in result");
-    location.assign("/?mode=private");
-  } catch {
-    if (!attempt.signal.aborted) printTerminal(tr("Clusterium sign-in failed. Check the key or try again later."));
-  } finally {
-    if (keyExchange === attempt) {
-      keyExchange = undefined;
-      field.readOnly = false;
-      if (dockOpen() && !el("admin-auth").hidden) field.focus();
-    }
-  }
-};
 async function clusteriumCommand(input, signal) {
   cmdInput.value = "";
   if (/^clusterium\s+login$/i.test(input)) {
-    beginAdminAuth();
+    openKeySignIn();
   } else if (/^clusterium\s+logout$/i.test(input)) {
     if (!admin && !scopedPermissions) { printTerminal("No active admin session."); return; }
     try {
-      const response = await consoleFetch(accountSession?.member ? accountAuthPath : "/ops/auth/key", signal, "DELETE");
+      const response = await consoleFetch(accountSession?.passwordSession ? accountAuthPath : "/ops/auth/key", signal, "DELETE");
       if (response.status !== 204) throw new Error("Unexpected sign-out result");
-      if (!signal.aborted) location.replace("/");
+      if (!signal.aborted) location.replace("/sign-in");
     } catch {
       if (!signal.aborted) printTerminal("Could not sign out. Try again.");
     }
   } else if (scopedPermissions) {
-    printTerminal(tr(accountSession?.self ? "This account does not grant that command." : "This key does not grant that command."));
+    printTerminal(tr(accountSession?.passwordSession ? "This account does not grant that command." : "This key does not grant that command."));
   } else if (/^clusterium\s+update-key$/i.test(input)) {
     printTerminal(admin
       ? "On the trusted console host, run sudo /usr/local/sbin/clusterium update-key. The browser cannot rotate or display the key."
@@ -1930,7 +2073,7 @@ function readRows(resource, objects, namespace) {
 }
 async function runAdminKubeCommand(scoped, command, signal) {
   if (scoped.action ? !admin : !mayRead(scoped.resource)) {
-    printTerminal(scopedPermissions ? tr(accountSession?.self ? "This account does not grant that command." : "This key does not grant that command.") : "Admin access required. Type clusterium login.");
+    printTerminal(scopedPermissions ? tr(accountSession?.passwordSession ? "This account does not grant that command." : "This key does not grant that command.") : "Admin access required. Type clusterium login.");
     return;
   }
   const {namespace, resource} = scoped;
@@ -2071,8 +2214,8 @@ window.addEventListener("pagehide", () => {
   keyManagement = false;
   syncKeyPanel();
   interruptCommand();
-  closeAdminAuth(false);
   dismissAdminConfirmation(false);
+  syncCaptureControl(false);
   inventoryRequest?.abort();
   clearLog();
   el("control-password").value = "";
@@ -2083,16 +2226,158 @@ window.addEventListener("pageshow", e => { if (e.persisted && privateView) refre
 el("viewer-logout").onclick = async () => {
   el("viewer-logout").disabled = true;
   try {
-    if (accountSession?.member) await consoleFetch(accountAuthPath, new AbortController().signal, "DELETE");
+    if (accountSession?.passwordSession) await consoleFetch(accountAuthPath, new AbortController().signal, "DELETE");
     else if (scopedPermissions) await consoleFetch("/ops/auth/key", new AbortController().signal, "DELETE");
     else await signOutViewer();
-    // Clear retained Pod details and restore the public map.
-    location.replace("/");
+    location.replace("/sign-in");
   } catch {
     setNotice(tr("Sign-out failed. Try again."), true);
     el("viewer-logout").disabled = false;
   }
 };
+let committedMapExport, settingsExportRequest;
+
+function syncSettingsExport() {
+  const group = el("settings-export");
+  group.hidden = !admin || el("settings").hidden;
+  if (!group.hidden) return;
+
+  settingsExportRequest?.abort();
+  settingsExportRequest = undefined;
+  el("settings-export-download").disabled = false;
+  el("settings-export-status").textContent = "";
+}
+
+const exportAssetID = /^[a-z][a-z0-9-]{0,63}$/;
+const exportObjectID = /^[A-Za-z0-9._:/-]{1,160}$/;
+const exportGrantName = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+const exportReadPermissions = ["pods", "logs", "events", "deployments", "services"];
+
+function exportList(value, max, accepts) {
+  return Array.isArray(value) && value.length <= max ? value.filter(accepts) : [];
+}
+
+function exportEntries(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return [];
+  const entries = Object.entries(value);
+
+  return entries.length <= 150 ? entries : [];
+}
+
+function exportMapSettings(text, style) {
+  if (typeof text !== "string" || text.length > 48000 || !["simple", "detailed"].includes(style)) return;
+  let saved;
+  try { saved = JSON.parse(text); } catch { return; }
+  if (!saved || saved.version !== 1) return;
+
+  const asset = id => typeof id === "string" && exportAssetID.test(id);
+  const knownKinds = ["pod", "node", "service", "ingress", "deployment", "statefulset", "daemonset",
+    "replicaset", "job", "cronjob", "gateway", "httproute", "workload", "rollout"];
+  const defaults = new Set(exportList(saved.defaultTypes, 150, asset));
+  const typeAssets = Object.fromEntries(exportEntries(saved.typeAssets)
+    .filter(([type, id]) => asset(type) && asset(id) && !defaults.has(type)));
+  const objects = [];
+  for (const [id, rule] of exportEntries(saved.objects)) {
+    if (!exportObjectID.test(id) || Object.hasOwn(Object.prototype, id) ||
+        !rule || typeof rule !== "object" || Array.isArray(rule)) continue;
+    const hidden = rule.hidden === true;
+    const replacement = asset(rule.asset) && rule.asset !== rule.autoAsset ? rule.asset : undefined;
+    if (hidden || replacement) objects.push([id, { ...(hidden ? {hidden} : {}), ...(replacement ? {asset: replacement} : {}) }]);
+  }
+
+  return {style, config: {
+    version: 1,
+    hiddenKinds: exportList(saved.hiddenKinds, 150, kind => knownKinds.includes(kind)),
+    hiddenTypes: exportList(saved.hiddenTypes, 150, asset),
+    hiddenAssets: exportList(saved.hiddenAssets, 150, asset),
+    typeAssets, objects: Object.fromEntries(objects),
+  }};
+}
+
+function exportConsoleMetadata(value) {
+  const knownAction = grant => {
+    if (!grant || typeof grant.namespace !== "string" || !namespaceName.test(grant.namespace) ||
+        typeof grant.name !== "string" || grant.name.length > 253 ||
+        !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(grant.name)) return false;
+
+    return (grant.kind === "deployment" && ["restart", "scale"].includes(grant.action)) ||
+      (grant.kind === "statefulset" && grant.action === "restart");
+  };
+
+  return {
+    namespaces: exportList(value.namespaces, 12, name => typeof name === "string" && namespaceName.test(name)),
+    viewerLogSupport: value.viewerLogSupport === true,
+    controlConfigured: value.controlConfigured === true,
+    scopedReadsEnabled: value.scopedReadsEnabled === true,
+    workloadGrants: exportList(value.workloadGrants, 64, knownAction)
+      .map(({kind, namespace, name, action}) => ({kind, namespace, name, action})),
+  };
+}
+
+function exportDelegatedGrants(value) {
+  if (!Array.isArray(value?.items) || value.items.length > 64) return;
+  return value.items.filter(grant => typeof grant?.name === "string" && exportGrantName.test(grant.name))
+    .map(grant => ({
+      name: grant.name,
+      namespaces: exportList(grant.namespaces, 12, name => typeof name === "string" && namespaceName.test(name)),
+      permissions: exportList(grant.permissions, 5, permission => exportReadPermissions.includes(permission)),
+    }));
+}
+
+async function optionalExportMetadata(path, signal) {
+  try {
+    return await (await request(path, AbortSignal.any([signal, AbortSignal.timeout(2200)]))).json();
+  } catch (error) {
+    if (error.status === 401 || signal.aborted) throw error;
+  }
+}
+
+async function downloadSettingsExport() {
+  if (!admin || el("settings").hidden || settingsExportRequest) return;
+
+  const active = new AbortController();
+  settingsExportRequest = active;
+  el("settings-export-download").disabled = true;
+  const status = el("settings-export-status");
+  status.textContent = tr("Preparing settings export…");
+  try {
+    const consoleConfig = await (await request("/settings-export", active.signal)).json();
+    if (consoleConfig?.version !== 1) throw new Error("Unsupported settings export");
+    const [capture, keys] = await Promise.all([
+      optionalExportMetadata("/traffic-capture", active.signal),
+      optionalExportMetadata("/keys", active.signal),
+    ]);
+    if (active.signal.aborted || !admin || el("settings").hidden) return;
+    const config = {
+      schema: "clusterium-settings",
+      version: 1,
+      console: exportConsoleMetadata(consoleConfig),
+      browser: {language: prefs.language, showTraffic: prefs.traffic, mappingAvailable: Boolean(committedMapExport), map: committedMapExport},
+      clusterCapture: typeof capture?.enabled === "boolean" ? {requestedEnabled: capture.enabled} : undefined,
+      delegatedGrants: exportDelegatedGrants(keys),
+    };
+    const url = URL.createObjectURL(new Blob([JSON.stringify(config, null, 2) + "\n"], {type: "application/json"}));
+    const link = node("a", "");
+    link.href = url;
+    link.download = "clusterium-settings.json";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    status.textContent = tr("Settings export prepared.");
+  } catch (error) {
+    if (!active.signal.aborted) status.textContent = error.status === 401 || error.status === 403
+      ? tr("Owner sign-in required to export settings.") : tr("Could not export settings. Try again.");
+  } finally {
+    if (settingsExportRequest === active) {
+      settingsExportRequest = undefined;
+      el("settings-export-download").disabled = false;
+    }
+  }
+}
+
+el("settings-export-download").onclick = downloadSettingsExport;
+
 updatePreferences();
 renderNamespaceOptions();
 renderSettingsPage();
