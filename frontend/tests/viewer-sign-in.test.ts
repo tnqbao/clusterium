@@ -3,19 +3,21 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { runInNewContext } from "node:vm";
 
-async function loginPage(pathname: string, hash = "", session = false) {
+async function loginPage(pathname: string, hash = "", session = false, language = "vi") {
   const source = await readFile(new URL("../private-console/sign-in.js", import.meta.url), "utf8");
   const calls: string[] = [];
   const routes: string[] = [];
   const fields = {
-    title: {}, intro: {}, go: {}, notice: {},
+    title: {textContent: ""}, intro: {}, go: {}, notice: {},
+    "username-title": {textContent: ""}, "password-title": {}, "back-title": {},
     username: {value: "viewer"}, password: {value: "", focus() {}},
     "sign-in": {} as {onsubmit: (event: {preventDefault(): void}) => Promise<void>},
   };
   runInNewContext(source, {
     location: {pathname, hash, replace(url: string) { routes.push(url); }, assign(url: string) { routes.push(url); }},
     history: {replaceState(_: unknown, title: string, url: string) { routes.push(url); }},
-    document: {getElementById: (id: keyof typeof fields) => fields[id]},
+    document: {documentElement: {}, getElementById: (id: keyof typeof fields) => fields[id]},
+    localStorage: {getItem: () => JSON.stringify({language})},
     AbortSignal, TextEncoder,
     fetch: async (path: string, options: RequestInit) => {
       calls.push(path);
@@ -28,7 +30,7 @@ async function loginPage(pathname: string, hash = "", session = false) {
   await new Promise<void>(resolve => setImmediate(resolve));
 
   return {
-    calls, routes,
+    calls, routes, title: fields.title.textContent, usernameTitle: fields["username-title"].textContent,
     async submit() {
       fields.password.value = "fixture for test only";
       await fields["sign-in"].onsubmit({preventDefault() {}});
@@ -57,4 +59,13 @@ test("both invitation links clear the fragment and skip session resume before en
     assert.deepEqual(invite.calls, ["/ops/auth/enroll"]);
     assert.deepEqual(invite.routes, ["/sign-in"]);
   }
+});
+
+test("Viewer sign-in matches the dashboard language preference", async () => {
+  const vi = await loginPage("/sign-in");
+  assert.equal(vi.title, "Đăng nhập Viewer");
+  assert.equal(vi.usernameTitle, "Tên đăng nhập");
+  const en = await loginPage("/sign-in", "", false, "en");
+  assert.equal(en.title, "Viewer sign-in");
+  assert.equal(en.usernameTitle, "Username");
 });

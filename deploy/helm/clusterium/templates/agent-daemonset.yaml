@@ -1,4 +1,5 @@
 {{- if .Values.agent.enabled }}
+{{- $control := default dict .Values.agent.captureControl }}
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -57,6 +58,10 @@ spec:
             - configMapRef:
                 name: {{ include "clusterium.agent.fullname" . }}
           env:
+            {{- if $control.configMapName }}
+            - name: CAPTURE_CONTROL_FILE
+              value: /etc/clusterium/capture/enabled
+            {{- end }}
             - name: POD_UID
               valueFrom:
                 fieldRef:
@@ -80,6 +85,11 @@ spec:
           resources:
             {{- toYaml .Values.agent.resources | nindent 12 }}
           volumeMounts:
+            {{- if $control.configMapName }}
+            - name: capture-control
+              mountPath: /etc/clusterium/capture
+              readOnly: true
+            {{- end }}
             - name: ca
               mountPath: /etc/clusterium/ca
               readOnly: true
@@ -90,6 +100,15 @@ spec:
               mountPath: /sys/fs/cgroup
               readOnly: true
       volumes:
+        {{- with $control.configMapName }}
+        - name: capture-control
+          configMap:
+            name: {{ . | quote }}
+            optional: true
+            items:
+              - key: enabled
+                path: enabled
+        {{- end }}
         - name: ca
           configMap:
             name: {{ include "clusterium.caConfigMapName" . }}

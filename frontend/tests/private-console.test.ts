@@ -43,7 +43,13 @@ class Element {
   onsubmit?: (event: { preventDefault(): void }) => Promise<void>;
   setAttribute(name: string, value: string) { this.attrs.set(name, value); }
   addEventListener() {}
-  querySelectorAll() { return []; }
+  checked = false;
+  disabled = false;
+  querySelectorAll(selector = ""): Element[] {
+    if (selector === "input:checked") return this.children.flatMap(label => label.children.filter(input => input.checked));
+
+    return [];
+  }
   querySelector() { return new Element(); }
   remove() {}
   append(...nodes: Element[]) { this.children.push(...nodes); }
@@ -243,6 +249,83 @@ test("Settings deep links wait for the map, preserve shared mode and ignore stal
   assert.deepEqual(work.requests, []);
 });
 
+test("capture control is absent in public, shared and viewer settings, and never follows map visibility", async () => {
+  for (const search of ["", "?share=view&mode=private", "?mode=private"]) {
+    const work = await workspace(search, {pathname: "/settings"});
+    assert.equal(work.get("capture-control").hidden, true);
+    work.get("show-traffic").onclick!();
+    work.get("capture-refresh").onclick!();
+    assert.ok(!work.requests.some(url => url.includes("traffic-capture") || url.includes("/agents")));
+    work.navigate("/");
+  }
+});
+
+test("capture changes require inline confirmation and distinguish requested state from recent node reports", async () => {
+  const path = "/ops/private-console/v1/traffic-capture";
+  const work = await workspace("?mode=private", {admin: true, reply: ({url, method}) => {
+    if (url === path) return {status: 200, data: {enabled: method === "GET", resourceVersion: method === "GET" ? "v7" : "v8"}};
+    if (url === "/api/v1/agents?limit=100") {
+      const report = (node: string, capability: string, age: number) => ({
+        node, capability, last_seen: new Date(Date.now() - age).toISOString(),
+      });
+      const items = [
+        report("a", "paused", 4000), report("a", "ebpf:cgroup_skb", 100),
+        report("b", "draining", 100), report("c", "paused", 100),
+        report("gone", "paused", 80_000),
+      ];
+
+      return {status: 200, data: {items, total: items.length, offset: 0}};
+    }
+  }});
+  assert.ok(!work.requests.includes(path));
+  work.get("open-settings").onclick!();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(work.get("capture-target").textContent, "Requested: on");
+  assert.match(work.get("capture-observed").textContent, /1 capturing, 1 paused, 1 other/);
+  const writes = () => work.calls.filter(call => call.method === "PUT");
+  work.get("show-traffic").onclick!();
+  work.get("capture-change").onclick!();
+  assert.match(work.get("capture-question").textContent, /Pause/);
+  work.get("capture-cancel").onclick!();
+  work.get("capture-confirm").onclick!();
+  assert.equal(writes().length, 0);
+  work.get("capture-change").onclick!();
+  await work.get("capture-confirm").onclick!();
+  assert.equal(writes().length, 1);
+  assert.equal(writes()[0].url, path);
+  assert.equal(writes()[0].headers["X-Clusterium-Console"], "1");
+  assert.equal(writes()[0].headers["Content-Type"], "application/json");
+  assert.deepEqual(JSON.parse(writes()[0].body!), {enabled: false, resourceVersion: "v7"});
+  assert.equal(work.get("capture-target").textContent, "Requested: paused");
+  assert.match(work.get("capture-observed").textContent, /Cluster-wide status unverified/);
+  work.get("capture-change").onclick!();
+  work.navigate("/");
+  assert.equal(work.get("capture-control").hidden, true);
+  work.get("capture-confirm").onclick!();
+  assert.equal(writes().length, 1);
+});
+
+test("capture settings reject stale writes and hide the action when the control is unavailable", async () => {
+  let status = 200;
+  const work = await workspace("?mode=private", {pathname: "/settings", admin: true, reply: ({url, method}) => {
+    if (url.endsWith("/traffic-capture")) return {status: method === "PUT" ? 409 : status,
+      data: {enabled: false, resourceVersion: "opaque"}};
+    if (url.includes("/agents")) return {status: 503};
+  }});
+  assert.equal(work.get("capture-observed").textContent, "Cluster-wide status unverified.");
+  work.get("capture-change").onclick!();
+  await work.get("capture-confirm").onclick!();
+  const change = work.calls.find(call => call.method === "PUT");
+  assert.deepEqual(JSON.parse(change!.body!), {enabled: true, resourceVersion: "opaque"});
+  assert.match(work.get("capture-feedback").textContent, /Another change/);
+  assert.equal(work.get("capture-change").hidden, true);
+  status = 503;
+  await work.get("capture-refresh").onclick!();
+  assert.match(work.get("capture-feedback").textContent, /not configured/);
+  assert.equal(work.get("capture-change").hidden, true);
+  work.navigate("/");
+});
+
 test("Settings export suppresses uncommitted, unknown and credential fields", async () => {
   const work = await workspace("?mode=private", {admin: true, pathname: "/settings", reply({url}) {
     if (url.endsWith("/settings-export")) return {status: 200, data: {
@@ -319,6 +402,83 @@ test("Viewer can list Pods and see readiness and restart counts in the actual te
     "/ops/private-console/v1/namespaces/storefront/pods",
     "/ops/private-console/v1/namespaces/storefront/pods",
   ]);
+});
+
+test("owner keys are scoped before issue, disclosed once, and cleared on Back", async () => {
+  const item = {id: "0".repeat(32), name: "support", namespaces: ["storefront"], permissions: ["pods", "logs"], expiresAt: "2030-01-01T01:00:00Z"};
+  const raw = "a".repeat(64);
+  let issued = false;
+  const work = await workspace("?mode=private", {pathname: "/settings", reply(call) {
+    if (call.url.endsWith("/session")) return {status: 200, data: {login: "admin", admin: true, keyManagement: true, namespaces: item.namespaces}};
+    if (!call.url.endsWith("/keys")) return;
+    if (call.method === "GET") return {status: 200, data: {
+      namespaces: ["storefront", "billing"], permissions: ["pods", "logs", "events"], items: issued ? [item] : [],
+    }};
+    if (call.method === "DELETE") return {status: 204};
+    issued = true;
+
+    return {status: 200, data: {key: raw, item}};
+  }});
+  const get = work.get;
+  assert.equal(get("access-keys").hidden, false);
+  get("key-name").value = item.name;
+  get("key-hours").value = "12";
+  const grant = get("key-grant");
+  await grant.onsubmit!({ preventDefault() {} });
+  assert.equal(issued, false);
+  assert.match(get("keys-note").textContent, /namespace/);
+  const pods = get("key-permissions").children[0].children[0];
+  assert.equal(pods.checked && pods.disabled, true);
+  get("key-scopes").children[0].children[0].checked = true;
+  get("key-permissions").children[1].children[0].checked = true;
+  await grant.onsubmit!({ preventDefault() {} });
+  const post = work.calls.find(call => call.method === "POST")!;
+  assert.equal(post.url, "/ops/private-console/v1/keys");
+  assert.equal(post.headers["Content-Type"], "application/json");
+  assert.deepEqual(JSON.parse(post.body!), {name: item.name, ttlHours: 12, namespaces: item.namespaces, permissions: item.permissions});
+  assert.equal(get("issued-value").textContent, raw);
+  assert.ok(!get("output").content().includes(raw));
+  assert.ok(!JSON.stringify(work.calls).includes(raw));
+  work.navigate("/");
+  assert.equal(get("issued-value").textContent, "");
+  assert.equal(get("access-keys").hidden, true);
+  work.navigate("/settings");
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(get("issued-value").textContent, "");
+  assert.ok(get("key-list").content().includes(item.name));
+  const confirm = get("key-list").children[0].children[2];
+  await confirm.children[2].onclick!();
+  const revoke = work.calls.find(call => call.method === "DELETE")!;
+  assert.deepEqual(JSON.parse(revoke.body!), {id: item.id});
+  work.navigate("/");
+});
+
+test("a scoped key gets only its allowed reads, not owner, write or log controls", async () => {
+  const work = await workspace("?mode=private", {reply(call) {
+    if (call.url.endsWith("/session")) return {status: 200, data: {
+      login: "scoped", admin: false, keyManagement: true, namespaces: ["storefront"],
+      permissions: ["pods", "events"], logControls: ["load", "dock"],
+    }};
+    if (call.url.endsWith("/auth/key")) return {status: 204};
+  }});
+  work.navigate("/settings");
+  assert.equal(work.get("access-keys").hidden, true);
+  work.navigate("/");
+  const help = await work.submit("help");
+  assert.match(help, /kubectl get events -n NAMESPACE/);
+  assert.match(help, /clusterium logout/);
+  assert.doesNotMatch(help, /kubectl (logs|scale|rollout|get (deployments|services))|update-key|init-key/);
+  assert.equal(work.get("log-dock-slot").children.length, 0);
+  const before = work.requests.length;
+  await work.submit("kubectl get services -n storefront");
+  await work.submit("kubectl scale deployment api --replicas=2 -n storefront");
+  await work.submit("kubectl get events -n billing");
+  assert.equal(work.requests.length, before);
+  await work.submit("kubectl get events -n storefront");
+  assert.equal(work.requests.at(-1), "/ops/private-console/v1/namespaces/storefront/events");
+  await work.submit("clusterium logout");
+  assert.equal(work.calls.at(-1)?.url, "/ops/auth/key");
+  assert.equal(work.calls.at(-1)?.method, "DELETE");
 });
 
 test("a shared workspace does not request Viewer data or create log controls", async () => {
@@ -743,6 +903,8 @@ test("the command guide and typed help share the same role-scoped commands", asy
     assert.match(guide, /Ctrl\+L: Clear screen/);
     assert.equal(guide.includes("kubectl logs"), expected === "viewer" || expected === "admin");
     assert.equal(guide.includes("clusterium login"), expected === "guest" || expected === "viewer");
+    assert.equal(guide.includes("sudo /usr/local/sbin/clusterium init-key"), expected === "guest" || expected === "viewer");
+    assert.equal(guide.includes("masked login prompt"), expected === "guest" || expected === "viewer");
     assert.equal(guide.includes("clusterium update-key"), expected === "admin");
     assert.equal(guide.includes("kubectl scale deployment"), expected === "admin");
     assert.equal(guide.includes("kubectl rollout restart statefulset/NAME -n NAMESPACE"), expected === "admin");
