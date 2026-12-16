@@ -333,7 +333,6 @@ test("layout map stays stable under selection changes and entity updates", () =>
     assert.equal(curr.z, prev.z);
   }
 
-  // Mode switch resets LayoutMemory
   assert.equal(memory.resetIfModeChanged("namespace"), true);
   assert.equal(memory.islandCoords.size, 0);
   assert.equal(memory.islandPlots.size, 0);
@@ -385,7 +384,6 @@ test("filters endpoints and enforces model and edge caps with selected UID prior
   assert.equal(isRenderableEntity(nsEntity, null), false);
   assert.equal(isRenderableEntity(epSlice, "es-1"), true);
 
-  // Build > MAX_VISIBLE_MODELS pods, plus an EndpointSlice
   const totalPods = MAX_VISIBLE_MODELS + 25;
   const entities: Entity[] = [epSlice, nsEntity];
   for (let i = 0; i < totalPods; i++) {

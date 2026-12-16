@@ -28,6 +28,7 @@ import {
   type IslandLayout,
 } from './city-layout';
 
+import { fetchModelBytes } from "./asset-load";
 import { AssetLoadQueue, type AssetStyle } from "./asset-style";
 import { mapText, type MapLanguage } from './map-copy';
 
@@ -55,6 +56,7 @@ const ROAD_Y = 1.72;
 const MAX_TREES = 180;
 const MAX_LAMPS = 64;
 const MAX_ROAD_DASHES = 1536;
+const MAX_PAINTED_MATERIALS = 128;
 
 const TEXTURE_KEYS = [
   'map',
@@ -280,7 +282,6 @@ interface MountedBuilding {
   visualStyle?: AssetStyle;
   beacon?: THREE.Mesh;
   componentModels?: Map<string, THREE.Group>;
-  modelLift?: number;
   retiring?: boolean;
 }
 
@@ -334,7 +335,6 @@ interface SceneEngine {
   lastGroupMode: GroupMode | null;
   lastFilterKey: string | undefined;
   lastBuildingCount: number;
-  needsRender: boolean;
   disposed: boolean;
   fitCamera: () => boolean;
   zoomBy: (factor: number) => void;
@@ -398,7 +398,6 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
   const reducedMotionRef = useRef(reducedMotion);
   reducedMotionRef.current = reducedMotion || paused;
 
-  // Track prefers-reduced-motion.
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -635,6 +634,8 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
 
     const loader = new GLTFLoader();
     const loads = new AssetLoadQueue();
+    const modelRequests = new AbortController();
+    const modelsPath = `${publicPath}/models/`;
     // Only manifest IDs can enter the cache. One completion handler per ID;
     // changing layout while a request is pending cannot accumulate callbacks.
     const templateCache = new Map<string, Template>();
@@ -646,22 +647,27 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
       if (cached) return cached;
       const pending = { state: 'pending' } as const;
       templateCache.set(assetId, pending);
-      loads.add(assetId, () => loader.loadAsync(`${publicPath}/models/${assetId}.glb`).then((gltf) => {
-        if (engine.disposed) {
-          disposeObjectTree(gltf.scene);
-          return;
+      loads.add(assetId, async () => {
+        try {
+          const bytes = await fetchModelBytes(`${modelsPath}${assetId}.glb`, modelRequests.signal);
+          if (engine.disposed) return;
+          // Three.js cannot abort an already-running parse. Discard its output on teardown.
+          const gltf = await loader.parseAsync(bytes, modelsPath);
+          if (engine.disposed) {
+            disposeObjectTree(gltf.scene);
+            return;
+          }
+          const root = optimizeGltfTemplate(assetId, gltf.scene, sharedGeos, sharedMats);
+          disposeObjectTree(gltf.scene, sharedGeos, sharedMats);
+          templateCache.set(assetId, { state: 'ready', root, bounds: new THREE.Box3().setFromObject(root) });
+        } catch {
+          if (engine.disposed) return;
+          templateCache.set(assetId, { state: 'failed' });
         }
-        const root = optimizeGltfTemplate(assetId, gltf.scene, sharedGeos, sharedMats);
-        disposeObjectTree(gltf.scene, sharedGeos, sharedMats);
-        templateCache.set(assetId, { state: 'ready', root, bounds: new THREE.Box3().setFromObject(root) });
         assetsChanged = true;
         engine.requestFrame();
-      }).catch(() => {
-        if (engine.disposed) return;
-        templateCache.set(assetId, { state: 'failed' });
-        assetsChanged = true;
-        engine.requestFrame();
-      }));
+      });
+
       return pending;
     };
 
@@ -753,7 +759,6 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
       lastGroupMode: null,
       lastFilterKey: undefined,
       lastBuildingCount: 0,
-      needsRender: true,
       disposed: false,
       fitCamera: () => {
         const w = host.clientWidth;
@@ -843,7 +848,6 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
         engine.requestFrame();
       },
       requestFrame: () => {
-        engine.needsRender = true;
         if (!rafId && !engine.disposed) {
           rafId = window.requestAnimationFrame(tick);
         }
@@ -924,7 +928,6 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
 
       renderer.render(scene, camera);
       projectOverlayLabels();
-      engine.needsRender = false;
 
       if ((dampingMoved || pulsing || trafficMoving || movingSites) && !rafId && !engine.disposed) {
         rafId = window.requestAnimationFrame(tick);
@@ -984,6 +987,8 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
 
     return () => {
       engine.disposed = true;
+      loads.close();
+      modelRequests.abort();
       engineRef.current = null;
       if (rafId) window.cancelAnimationFrame(rafId);
       ro.disconnect();
@@ -1004,7 +1009,6 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
       for (const g of sharedGeos) g.dispose();
       for (const m of sharedMats) disposeMaterial(m, textures);
 
-      loads.close();
       templateCache.clear();
 
       renderer.renderLists?.dispose();
@@ -1385,7 +1389,7 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
             if (!color || !/^#[0-9a-f]{6}$/i.test(color)) return;
             const key = source.material.uuid + ':' + color.toLowerCase();
             let material = engine.assetPaint.get(key);
-            if (!material && engine.assetPaint.size < 128) {
+            if (!material && engine.assetPaint.size < MAX_PAINTED_MATERIALS) {
               material = source.material.clone();
               material.color.set(color);
               engine.assetPaint.set(key, material);
@@ -1401,8 +1405,8 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
         const sign = reversed ? -1 : 1;
         mounted.instance.scale.setScalar(scale);
         mounted.instance.rotation.y = reversed ? Math.PI : 0;
-        mounted.modelLift = -template.bounds.min.y * scale;
-        mounted.instance.position.set(-sign * center.x * scale, mounted.modelLift, -sign * center.z * scale + (hints.length ? sign * 1.0 : 0));
+        const modelLift = -template.bounds.min.y * scale;
+        mounted.instance.position.set(-sign * center.x * scale, modelLift, -sign * center.z * scale + (hints.length ? sign * 1.0 : 0));
         mounted.height = size.y * scale;
         mounted.width = size.x * scale;
         mounted.depth = size.z * scale;

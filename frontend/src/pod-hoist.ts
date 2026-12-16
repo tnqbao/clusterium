@@ -16,6 +16,12 @@ const MAST_Z = 3.13;
 const SPREADER = 0.25;
 const FOUNDATION_END = 0.133;
 const PARK_START = 0.944;
+
+// Normalized progress within each of the two trips.
+const PICKUP_END = 0.175;
+const LOWERING_START = 0.610;
+const MODULE_RELEASE = 0.815;
+
 const cuts = [0.14, 0.68, 1] as const;
 
 const { clamp, lerp } = THREE.MathUtils;
@@ -75,7 +81,7 @@ export class HoistPose {
     const q = step - this.floor;
     this.cut = cuts[this.floor] * height;
     this.top = cuts[this.floor + 1] * height;
-    this.seated = q >= 0.815 ? this.top : this.cut;
+    this.seated = q >= MODULE_RELEASE ? this.top : this.cut;
 
     const moduleHeight = this.top - this.cut;
     const packedX = Math.min(1, 1.50 / width);
@@ -83,7 +89,7 @@ export class HoistPose {
     const packedZ = Math.min(1, 2.12 / depth);
     const packedHeight = moduleHeight * packedY;
     const pickupHook = STAGE_DECK + packedHeight + SPREADER;
-    if (q < 0.175) {
+    if (q < PICKUP_END) {
       // A packed module is raised onto the deck as the empty spreader lowers,
       // followed by a short hold as it grips. No mid-air spawn.
       this.scaleX = packedX;
@@ -91,7 +97,7 @@ export class HoistPose {
       this.scaleZ = packedZ;
       this.bottom = STAGE_DECK - packedHeight * (1 - beat(q, 0.005, 0.10));
       this.hookY = lerp(liftHook, pickupHook, beat(q, 0, 0.113));
-    } else if (q < 0.815) {
+    } else if (q < MODULE_RELEASE) {
       this.loaded = true;
       const swing = beat(q, 0.309, 0.604);
       const open = beat(q, 0.384, 0.609);
@@ -103,15 +109,15 @@ export class HoistPose {
       this.scaleY = lerp(packedY, 1, open);
       this.scaleZ = Math.min(lerp(packedZ, 1, open), (SITE_HALF_Z - Math.abs(this.cargoZ)) * 2 / depth);
       const air = this.boom - 0.55 - moduleHeight - SPREADER;
-      this.bottom = q < 0.610 ? lerp(STAGE_DECK, air, beat(q, 0.175, 0.334))
-        : lerp(air, this.cut, beat(q, 0.610, 0.766));
+      this.bottom = q < LOWERING_START ? lerp(STAGE_DECK, air, beat(q, PICKUP_END, 0.334))
+        : lerp(air, this.cut, beat(q, LOWERING_START, 0.766));
       this.hookY = this.bottom + moduleHeight * this.scaleY + SPREADER;
     } else {
       // The empty hook clears the just-seated cut before slewing back.
       const back = beat(q, 0.860, 1);
       this.hookX = lerp(0, STAGE_X, back);
       this.hookZ = this.stageZ * back;
-      this.hookY = lerp(this.top + SPREADER, liftHook, beat(q, 0.815, 0.874));
+      this.hookY = lerp(this.top + SPREADER, liftHook, beat(q, MODULE_RELEASE, 0.874));
     }
     return this;
   }
