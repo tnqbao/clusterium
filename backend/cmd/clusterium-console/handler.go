@@ -28,6 +28,7 @@ type console struct {
 	now        func() time.Time
 	requests   chan struct{}
 	scoped     *scopedOps
+	capture    *captureSwitch
 }
 
 func problem(w http.ResponseWriter, message string, code int) { http.Error(w, message, code) }
@@ -128,6 +129,8 @@ func (c *console) servePrivate(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		reply(w, v)
+	case "/private-console/v1/traffic-capture":
+		c.trafficCapture(w, r)
 	case "/private-console/v1/control":
 		c.control(w, r)
 	default:
