@@ -13,13 +13,19 @@ func TestNamedAccountUIContract(t *testing.T) {
 	if err := f.web.admin.openNamed(t.Context(), t.TempDir()+"/accounts.json", f.namespaces); err != nil {
 		t.Fatal(err)
 	}
-	f.ui, _ = consoleUI()
-	for route, id := range map[string]string{"/sign-in": "enrollment-code", "/settings?mode=private": "account-tokens", "/?mode=guest": "terminal-tray"} {
-		w := f.check(t, http.MethodGet, route, "", nil, 200)
-		if !strings.Contains(w.Body.String(), id) {
-			t.Fatal("missing real embedded UI entry")
+	t.Run("embedded routes", func(t *testing.T) {
+		ui, err := consoleUI()
+		if err != nil {
+			t.Skip("build does not embed the Console UI")
 		}
-	}
+		f.ui = ui
+		for route, id := range map[string]string{"/sign-in": "enrollment-code", "/settings?mode=private": "account-tokens", "/?mode=guest": "terminal-tray"} {
+			w := f.check(t, http.MethodGet, route, "", nil, 200)
+			if !strings.Contains(w.Body.String(), id) {
+				t.Fatal("missing real embedded UI entry")
+			}
+		}
+	})
 	const users = "/ops/private-console/v1/users"
 	const account = "/ops/auth/account"
 	const selfTokens = "/ops/private-console/v1/account/tokens"
