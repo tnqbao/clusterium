@@ -75,8 +75,10 @@ func paginate[T any](items []T, offset, limit int) ListResponse[T] {
 	if offset >= page.Total {
 		return page
 	}
+
 	end := min(offset+limit, page.Total)
 	page.Items = append(page.Items, items[offset:end]...)
+
 	return page
 }
 
