@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { ASSEMBLY_MS, DISMANTLE_MS, MAX_POD_MOTIONS, MODEL_GRACE_MS, SITE_HALF_X, SITE_HALF_Z, HoistPose } from '../src/pod-hoist';
-import { PodMotion, podLamp } from '../src/pod-motion';
+import { PodMotion, showsWaitingRoofLamp } from '../src/pod-motion';
 import { computeResourceMap, LayoutMemory } from '../src/city-layout';
 import type { Entity } from '../src/live';
 
@@ -183,14 +183,15 @@ test('reversal is continuous; interruption, hidden document and delayed GLBs nev
   assert.equal(disposed, 1);
 });
 
-test('only current, assigned, Running and explicitly Ready Pods light green', () => {
+test('only assigned, waiting Pods get a roof lamp', () => {
   const pod: Entity = {name: 'api', uid: 'api', kind: 'Pod', node_name: 'worker', phase: 'Running',
     ready: true, host_network: false, terminating: false, created: 'demo'};
-  assert.equal(podLamp(pod), 'ready');
-  assert.equal(podLamp({...pod, ready: undefined}), undefined);
-  assert.equal(podLamp({...pod, ready: false}), 'waiting');
-  assert.equal(podLamp({...pod, phase: 'Pending'}), 'waiting');
-  assert.equal(podLamp({...pod, node_name: ''}), undefined);
-  assert.equal(podLamp({...pod, terminating: true}), undefined);
-  assert.equal(podLamp({...pod, pod_failure: 'CrashLoopBackOff'}), undefined);
+
+  assert.equal(showsWaitingRoofLamp(pod), false);
+  assert.equal(showsWaitingRoofLamp({...pod, ready: undefined}), false);
+  assert.equal(showsWaitingRoofLamp({...pod, ready: false}), true);
+  assert.equal(showsWaitingRoofLamp({...pod, phase: 'Pending'}), true);
+  assert.equal(showsWaitingRoofLamp({...pod, ready: false, node_name: ''}), false);
+  assert.equal(showsWaitingRoofLamp({...pod, ready: false, terminating: true}), false);
+  assert.equal(showsWaitingRoofLamp({...pod, ready: false, pod_failure: 'CrashLoopBackOff'}), false);
 });

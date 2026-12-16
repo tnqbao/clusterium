@@ -908,16 +908,6 @@ select:focus-visible {
   background: var(--signal);
 }
 [data-pod-alert="crash"] { --signal: #da233f; color: #fff; }
-[data-pod-lamp="ready"]:not([data-constructing]) > span::before {
-  content: "";
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  margin-right: 5px;
-  border-radius: 50%;
-  background: #61f0af;
-  vertical-align: 0.12em;
-}
 .pod-status { margin-left: 6px; border-radius: 4px; padding: 2px 4px; }
 .pod-pin {
   position: absolute;
