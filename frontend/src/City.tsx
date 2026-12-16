@@ -398,7 +398,6 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
   const reducedMotionRef = useRef(reducedMotion);
   reducedMotionRef.current = reducedMotion || paused;
 
-  // Track prefers-reduced-motion.
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
