@@ -103,6 +103,9 @@ func run(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		if err := web.admin.openAccess(ctx, "/console/access-keys.json", namespaces, ops.now()); err != nil {
+			slog.Warn("delegated console access disabled: check registry permissions and format")
+		}
 	}
 	var view net.Listener
 	if web != nil {
