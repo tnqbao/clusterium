@@ -16,6 +16,7 @@ export async function fetchModelBytes(
       request.abort();
       throw new Error(`Model request failed: HTTP ${response.status}`);
     }
+
     return await response.arrayBuffer();
   } finally {
     clearTimeout(deadline);

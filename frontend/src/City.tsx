@@ -669,6 +669,7 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
         assetsChanged = true;
         engine.requestFrame();
       });
+
       return pending;
     };
 
