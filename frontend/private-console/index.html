@@ -62,11 +62,29 @@
     <fieldset class="setting-group">
       <legend data-copy="Monitoring">Monitoring</legend>
       <div class="setting-switch">
-        <label id="traffic-label" data-copy="Live traffic (eBPF)">Live traffic (eBPF)</label>
+        <label id="traffic-label" data-copy="Show traffic on this map">Show traffic on this map</label>
         <button id="show-traffic" class="traffic-switch" type="button" role="switch" aria-checked="true" aria-labelledby="traffic-label" aria-describedby="traffic-help"><span class="switch-track" aria-hidden="true"></span><span id="traffic-state" aria-hidden="true">On</span></button>
       </div>
       <p id="traffic-help" data-copy="When off, the map still updates resources but hides traffic lines and vehicles.">When off, the map still updates resources but hides traffic lines and vehicles.</p>
       <p data-copy="Changes this browser only. It does not turn off node agents.">Changes this browser only. It does not turn off node agents.</p>
+    </fieldset>
+    <fieldset id="capture-control" class="setting-group" hidden>
+      <legend data-copy="Cluster-wide eBPF capture">Cluster-wide eBPF capture</legend>
+      <div class="setting-switch">
+        <strong id="capture-target"></strong>
+        <button id="capture-refresh" type="button" data-copy="Refresh status">Refresh status</button>
+      </div>
+      <p data-copy="Pausing stops traffic collection on configured nodes for everyone. Resource discovery continues. Changes can take a few minutes.">Pausing stops traffic collection on configured nodes for everyone. Resource discovery continues. Changes can take a few minutes.</p>
+      <p id="capture-feedback" role="status"></p>
+      <p id="capture-observed"></p>
+      <div id="capture-review" hidden>
+        <strong id="capture-question"></strong>
+        <div class="actions">
+          <button type="button" id="capture-cancel" data-copy="Cancel">Cancel</button>
+          <button type="button" id="capture-confirm" class="primary" data-copy="Confirm change">Confirm change</button>
+        </div>
+      </div>
+      <button id="capture-change" type="button" hidden></button>
     </fieldset>
     <fieldset class="setting-group">
       <legend data-copy="Map display">Map display</legend>

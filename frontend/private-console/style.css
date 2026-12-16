@@ -247,5 +247,6 @@ dialog .actions { justify-content: flex-end; margin-bottom: 0; }
   font: 12px/1.5 var(--mono); padding: 8px; border: 1px solid var(--line);
   border-radius: 6px; background: #0e181e;
 }
-#settings-map-status:empty { display: none; }
+#capture-change { justify-self: start; }
+#capture-feedback:empty, #capture-observed:empty, #settings-map-status:empty { display: none; }
 #settings-map-status[data-error=true] { color: #ffaaa4; }
