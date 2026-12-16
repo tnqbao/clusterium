@@ -119,8 +119,11 @@ Origin and WebSocket upgrades. Do not serve this host over plain HTTP.
 
    The renderer is offline and does not create DNS records, certificates or
    a console Deployment. When changing hosts update the console origin too.
-   Do not overlap existing host routes. Exact `/` and prefix `/ops` go to the
-   console. Exact `/__map` rewrites to Core `/`; static assets, models and
+   Do not overlap existing host routes. The dashboard (`/`), Settings
+   (`/settings`) and Viewer sign-in (`/sign-in`) each need an **Exact** route
+   to the console. Add both new routes on existing installations.
+   Keep the `/ops` prefix for console assets, sign-in and authenticated APIs.
+   Exact `/__map` rewrites to Core `/`; static assets, models and
    topology/stream requests go directly to Core. Keep access restrictions
    consistent across both routes.
 3. On the selected host, from an authorized private terminal, issue a single-use
@@ -132,7 +135,8 @@ Origin and WebSocket upgrades. Do not serve this host over plain HTTP.
    ```
 
 4. Open the returned HTTPS link within 15 minutes. Use username `viewer`,
-   set a unique password (15–128 UTF-8 bytes), then sign in at `/ops/`.
+   set a unique password (15–128 UTF-8 bytes), then sign in at `/sign-in`. After sign-in,
+   select a Pod on the main dashboard, choose **Logs** and **Load logs**.
    A Viewer session lasts up to ten minutes and grants scoped Pod logs.
    Check the logged-out map has no log controls and the signed-in terminal
    can list authorized Pods. Signing in again replaces the prior session.
@@ -142,6 +146,15 @@ The guest terminal uses only the existing map snapshot. A share link
 `/?mode=private` does not itself grant permissions: the server checks each
 session, log and Control request. Browser cookies are Secure, HttpOnly,
 SameSite=Strict and scoped to `/ops/`.
+
+### Export nonsecret settings
+
+An authenticated owner can open **Settings → Export settings** and download
+`clusterium-settings.json` for review. It includes configured Console policy
+and the current browser's applied display preferences. Optional settings are
+omitted when their source is unavailable; an unavailable map is marked as such.
+The export does not include credentials, runtime inventory, or unapplied JSON
+edits. It is not an import format or a credential backup.
 
 ## Read-only access keys
 
@@ -232,3 +245,47 @@ single-replica Recreate strategy and the same private node storage on upgrade.
 Logout and rotation wait for already admitted, bounded changes. Remaining
 requests tied to the revoked session are canceled. A change already accepted
 by Kubernetes cannot be undone by logout; check resource status before retry.
+
+## Optional: switch cluster-wide eBPF capture
+
+This is separate from hiding traffic in one tab. Requires the browser Console,
+Agent builds with the projected capture switch, and operator opt-in. The
+owner's Admin session controls it; Viewer and namespace grants do not.
+No new endpoint is exposed by Core or the Agents.
+
+1. Create a **dedicated** switch once in the Agent release namespace. Example
+   below starts paused; use `true` instead to start with capture on.
+
+   ```sh
+   kubectl -n clusterium create configmap clusterium-capture-control --from-literal=enabled=false
+   kubectl -n clusterium label configmap clusterium-capture-control clusterium.io/capture-control=true
+   ```
+
+2. Set `agent.captureControl.configMapName=clusterium-capture-control` in
+   the reviewed Agent Helm values; roll out matching Agents and check each
+   node's reported capability. Do not use a subPath mount or let a GitOps
+   controller continuously overwrite `data.enabled`.
+3. Review [capture-control.yaml](capture-control.yaml) separately. This
+   optional Role grants the Console `get` and `patch` on **only** the named
+   ConfigMap. Kubernetes RBAC cannot constrain a patch to one key: do not
+   share this object with other configuration. Adjust namespaces, subject
+   and resource name together as needed. Leave the Role unbound to disable
+   the feature. The default manifest includes neither the grant nor the opt-in.
+4. Configure the Console with
+   `CONSOLE_CAPTURE_CONFIGMAP=clusterium/clusterium-capture-control`
+   (namespace/name). Use a dedicated restricted HTTPS origin.
+
+`GET /ops/private-console/v1/traffic-capture` reads the desired setting.
+A same-origin `PUT` accepts exactly the new boolean `enabled` and the last
+`resourceVersion` string. Both require the Console session and
+`X-Clusterium-Console: 1`. No browser-supplied patch, object name or namespace
+is accepted. Refresh on 409 (stale) or 503 (unavailable or uncertain result).
+
+A successful write **does not** prove the fleet has converged. Kubelet
+projection can take minutes or stall on a disconnected node. Check fresh
+`/api/v1/agents` heartbeats from each current Agent, excluding old sessions:
+`draining` is the final buffered data, `paused` confirms capture stopped,
+`ebpf:cgroup_skb` means active, and `initializing` is pending.
+`discovery-only` means attachment failed; `stop-failed` means teardown could
+not be verified. Investigate the affected node before restarting the Agent.
+Discovery and Agent heartbeats continue; old observations expire by Core TTL.

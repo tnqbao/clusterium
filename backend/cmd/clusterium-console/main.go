@@ -99,6 +99,10 @@ func run(ctx context.Context) error {
 	}
 	ops := &console{web: web, origin: origin, login: login, access: access, namespaces: namespaces, src: kubePods{k}, ui: ui, now: time.Now, requests: make(chan struct{}, 8)}
 	if web != nil {
+		ops.capture, err = newCaptureSwitch(k, os.Getenv("CONSOLE_CAPTURE_CONFIGMAP"))
+		if err != nil {
+			return err
+		}
 		ops.scoped, err = newScopedOps(cfg, k, namespaces, os.Getenv("CONSOLE_WRITE_DEPLOYMENTS"), os.Getenv("CONSOLE_WRITE_WORKLOADS"), ops.now)
 		if err != nil {
 			return err
@@ -157,7 +161,7 @@ func run(ctx context.Context) error {
 				problem(w, "Could not issue invite", 503)
 				return
 			}
-			reply(w, map[string]string{"invite": origin.String() + webPrefix + "/sign-in.html#" + link})
+			reply(w, map[string]string{"invite": origin.String() + "/sign-in#" + link})
 		})
 	}
 	ws, as := server(ops), server(mux)

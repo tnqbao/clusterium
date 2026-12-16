@@ -644,3 +644,17 @@ func TestRotationDueBatchSurvivesFailedDialAttempts(t *testing.T) {
 		t.Fatal("unsent rotation batch drained or charged against retry budget")
 	}
 }
+
+func TestCapturePauseDrainsBeforeHeartbeat(t *testing.T) {
+	s := &Sender{cfg: Config{MaxKeys: 1}, flows: make(map[flowKey]*flowAgg)}
+	s.Add(model.Flow{Bytes: 12, Packets: 1})
+	s.Capability(CapturePaused)
+	last := s.buildBatch()
+	if last.Capability != "draining" || len(last.Flows) != 1 {
+		t.Fatal("pre-pause observation must drain before acknowledging pause")
+	}
+	paused := s.buildBatch()
+	if paused.Capability != CapturePaused || len(paused.Flows) != 0 || paused.Sequence != last.Sequence+1 {
+		t.Fatal("pause must keep sending flow-free sequenced heartbeats")
+	}
+}

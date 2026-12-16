@@ -32,6 +32,7 @@ const (
 	capInitializing     = "initializing"
 	capEBPF             = "ebpf:cgroup_skb"
 	capDiscoveryOnly    = "discovery-only"
+	capStopFailed       = "stop-failed"
 	flowDirection       = "egress"
 	flowPacketCount     = uint64(1)
 	promContentType     = "text/plain; version=0.0.4; charset=utf-8"
@@ -170,7 +171,7 @@ func run(ctx context.Context, cfg Config, snd *sender.Sender, log *slog.Logger) 
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		runCaptureLoop(ctx, cfg, snd, state, log, capture.Run)
+		superviseCapture(ctx, cfg, snd, state, log, capture.Run)
 	}()
 
 	var runErr error
@@ -252,8 +253,19 @@ func runCaptureLoop(ctx context.Context, cfg Config, sink flowSink, state *agent
 	}
 
 	err := captureFn(ctx, cfg.CgroupRoot, cfg.SampleEvery, emit, lost, ready)
-	if ctx.Err() != nil {
+	if errors.Is(err, capture.ErrCleanup) {
+		log.Error("capture teardown failed; inspect node before restart", "error", err)
+		state.setCapability(capStopFailed)
+		sink.Capability(capStopFailed)
 		state.setReady(false)
+
+		return
+	}
+	if ctx.Err() != nil {
+		if cfg.ControlFile == "" {
+			state.setReady(false)
+		}
+
 		return
 	}
 	if err == nil {

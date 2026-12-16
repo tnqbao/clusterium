@@ -1,0 +1,26 @@
+# Optional: apply only after reviewing the dedicated switch and Console origin.
+# The ConfigMap is created separately; applying this file never resets it.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  namespace: clusterium
+  name: clusterium-capture-control
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["clusterium-capture-control"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  namespace: clusterium
+  name: clusterium-capture-control
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: clusterium-capture-control
+subjects:
+  - kind: ServiceAccount
+    name: clusterium-private-console
+    namespace: clusterium
