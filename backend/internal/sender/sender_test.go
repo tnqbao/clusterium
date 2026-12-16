@@ -183,7 +183,6 @@ func TestAggregationAndOverflow(t *testing.T) {
 
 	// Distinct cgroup ID creates a second key.
 	s.Add(model.Flow{SrcIP: "10.0.0.1", DstIP: "10.0.0.2", Protocol: "tcp", Direction: "egress", SrcPort: 1234, DstPort: 443, Bytes: 50, Packets: 1, CgroupID: 43, Observed: t1})
-	// Third key.
 	s.Add(model.Flow{SrcIP: "10.0.0.3", DstIP: "10.0.0.4", Protocol: "udp", Direction: "ingress", SrcPort: 53, DstPort: 5000, Bytes: 60, Packets: 1, CgroupID: 44, Observed: t1})
 	// Fourth and fifth distinct keys exceed MaxKeys=3 -> overflow lost=2.
 	s.Add(model.Flow{SrcIP: "10.0.0.5", DstIP: "10.0.0.6", Protocol: "tcp", Direction: "egress", SrcPort: 80, DstPort: 8080, Bytes: 10, Packets: 1, CgroupID: 45})

@@ -466,11 +466,9 @@ func TestReplayRingSinceAndGaps(t *testing.T) {
 	if deltas, ok := st.Since(epoch, 0, 10); !ok || len(deltas) != 0 {
 		t.Fatalf("expected empty ok=true at seq 0, got len=%d ok=%v", len(deltas), ok)
 	}
-	// Epoch mismatch.
 	if _, ok := st.Since("wrong-epoch", 0, 10); ok {
 		t.Fatal("expected false on epoch mismatch")
 	}
-	// Invalid future sequence.
 	if _, ok := st.Since(epoch, 5, 10); ok {
 		t.Fatal("expected false on future sequence")
 	}
