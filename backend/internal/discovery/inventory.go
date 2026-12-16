@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync/atomic"
 
+	"github.com/tnqbao/clusterium/internal/model"
 	"k8s.io/client-go/tools/cache"
 )
 
@@ -68,7 +69,7 @@ func (i *inventory) put(obj *cachedEntity) (string, error) {
 	if err != nil || obj.Name == "" || obj.UID == "" {
 		return "", errors.New("discovery: missing object identity")
 	}
-	size := entityBytes(obj)
+	size := cachedEntityBytes(obj)
 	old, exists := i.entries[key]
 	if size > maxObjectBytes || (!exists && len(i.entries) >= i.maxObjects) || size > i.maxBytes-i.bytes+old.bytes {
 		return "", errCapacity
@@ -97,32 +98,7 @@ func (i *inventory) keys() []string {
 	return slices.Sorted(maps.Keys(i.entries))
 }
 
-func entityBytes(c *cachedEntity) int {
-	e := c.entity
-	n := 1024 + len(c.Name) + len(c.Namespace) + len(c.UID) + len(c.ResourceVersion)
-	n += len(e.UID) + len(e.Kind) + len(e.ResourceKind) + len(e.Name) + len(e.Namespace) + len(e.NodeName) + len(e.OwnerUID) + len(e.Phase) + len(e.PodFailure) + len(e.ResourceVersion) + len(e.ServiceName) + len(e.ServiceType) + len(e.ExternalName) + len(e.ServiceAccount) + len(e.AssetHint)
-	for _, values := range [][]string{e.IPs, e.Backends} {
-		for _, v := range values {
-			n += 32 + len(v)
-		}
-	}
-	for _, values := range []map[string]string{e.Labels, e.Selector} {
-		for k, v := range values {
-			n += 128 + len(k) + len(v)
-		}
-	}
-	for _, v := range e.Containers {
-		n += 160 + len(v.Name) + len(v.Image) + len(v.ID) + len(v.State)
-	}
-	for _, v := range e.Endpoints {
-		n += 96 + len(v.IP) + len(v.TargetUID) + len(v.NodeName)
-	}
-	for _, v := range e.Ports {
-		n += 48 + len(v.Protocol)
-	}
-	if e.Asset != nil {
-		a := e.Asset
-		n += 160 + len(a.AssetID) + len(a.Category) + len(a.MatchedRule) + len(a.Evidence) + len(a.ClassificationSource) + len(a.ComponentCategory) + len(a.ComponentType) + len(a.Product) + len(a.Variant) + len(a.Capabilities) + len(a.Accent) + len(a.Trim)
-	}
-	return n
+// cachedEntityBytes also accounts for identity strings retained in ObjectMeta.
+func cachedEntityBytes(c *cachedEntity) int {
+	return model.EstimatedEntityBytes(c.entity) + len(c.Name) + len(c.Namespace) + len(c.UID) + len(c.ResourceVersion)
 }
