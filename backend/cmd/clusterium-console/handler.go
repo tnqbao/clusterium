@@ -89,6 +89,17 @@ func (c *console) servePrivate(w http.ResponseWriter, r *http.Request) {
 		problem(w, "Forbidden", 403)
 		return
 	}
+	var account *accessSession
+	if c.web != nil {
+		account = c.web.admin.namedSession(r, c.now())
+	}
+	if c.namedAPI(w, r, account) {
+		return
+	}
+	if account != nil && !account.owner {
+		c.serveAccess(w, r, account)
+		return
+	}
 	if c.web != nil && len(r.CookiesNamed(adminCookie)) > 0 {
 		if s := c.web.admin.accessSession(r, c.now()); s != nil {
 			c.serveAccess(w, r, s)
@@ -118,6 +129,12 @@ func (c *console) servePrivate(w http.ResponseWriter, r *http.Request) {
 			if until := c.web.admin.active(r, c.now(), false); !until.IsZero() {
 				v["login"], v["admin"], v["controlAvailable"] = "admin", true, false
 				v["keyManagement"] = c.web.admin.managesKeys()
+				if account != nil {
+					v["accountId"], v["username"], v["accountManagement"] = account.accountID, account.username, true
+				}
+				c.web.admin.mu.Lock()
+				v["userManagement"] = c.web.admin.named != nil
+				c.web.admin.mu.Unlock()
 				v["viewExpiresAt"] = until.UTC().Format(time.RFC3339Nano)
 				reply(w, v)
 				return
