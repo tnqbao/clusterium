@@ -44,7 +44,9 @@ test("finished downloads remove their deadline and unmount listener", async (t) 
   assert.deepEqual(new Uint8Array(await fetchModelBytes("/models/tree.glb", scope.signal, 50)), bytes);
   t.mock.timers.tick(50);
   scope.abort();
-  assert.equal(fetch.mock.calls[0].arguments[1].signal?.aborted, false);
+  const signal = fetch.mock.calls[0]?.arguments[1]?.signal;
+  assert.ok(signal);
+  assert.equal(signal.aborted, false);
 });
 
 test("HTTP errors abort the unread response body", async (t) => {
