@@ -28,7 +28,7 @@ type browserGate struct {
 }
 
 func (g *browserGate) authorized(r *http.Request, now time.Time) bool {
-	if !g.admin.active(r, now, false).IsZero() {
+	if !g.admin.active(r, now, false).IsZero() || g.admin.accessSession(r, now) != nil {
 		return true
 	}
 	v, err := r.Cookie(viewCookie)

@@ -62,11 +62,29 @@
     <fieldset class="setting-group">
       <legend data-copy="Monitoring">Monitoring</legend>
       <div class="setting-switch">
-        <label id="traffic-label" data-copy="Live traffic (eBPF)">Live traffic (eBPF)</label>
+        <label id="traffic-label" data-copy="Show traffic on this map">Show traffic on this map</label>
         <button id="show-traffic" class="traffic-switch" type="button" role="switch" aria-checked="true" aria-labelledby="traffic-label" aria-describedby="traffic-help"><span class="switch-track" aria-hidden="true"></span><span id="traffic-state" aria-hidden="true">On</span></button>
       </div>
       <p id="traffic-help" data-copy="When off, the map still updates resources but hides traffic lines and vehicles.">When off, the map still updates resources but hides traffic lines and vehicles.</p>
       <p data-copy="Changes this browser only. It does not turn off node agents.">Changes this browser only. It does not turn off node agents.</p>
+    </fieldset>
+    <fieldset id="capture-control" class="setting-group" hidden>
+      <legend data-copy="Cluster-wide eBPF capture">Cluster-wide eBPF capture</legend>
+      <div class="setting-switch">
+        <strong id="capture-target"></strong>
+        <button id="capture-refresh" type="button" data-copy="Refresh status">Refresh status</button>
+      </div>
+      <p data-copy="Pausing stops traffic collection on configured nodes for everyone. Resource discovery continues. Changes can take a few minutes.">Pausing stops traffic collection on configured nodes for everyone. Resource discovery continues. Changes can take a few minutes.</p>
+      <p id="capture-feedback" role="status"></p>
+      <p id="capture-observed"></p>
+      <div id="capture-review" hidden>
+        <strong id="capture-question"></strong>
+        <div class="actions">
+          <button type="button" id="capture-cancel" data-copy="Cancel">Cancel</button>
+          <button type="button" id="capture-confirm" class="primary" data-copy="Confirm change">Confirm change</button>
+        </div>
+      </div>
+      <button id="capture-change" type="button" hidden></button>
     </fieldset>
     <fieldset class="setting-group">
       <legend data-copy="Map display">Map display</legend>
@@ -98,6 +116,33 @@
       <legend data-copy="Cluster connection">Cluster connection</legend>
       <strong>kubeconfig</strong><span class="server-badge" data-copy="Server-managed">Server-managed</span>
       <p data-copy="Change credentials in the deployment, not in this public dashboard.">Change credentials in the deployment, not in this public dashboard.</p>
+    </fieldset>
+    <fieldset class="setting-group" id="access-keys" hidden>
+      <legend data-copy="Access keys">Access keys</legend>
+      <p>Grant read access to selected namespaces. The public map is unchanged.</p>
+      <p>Rotating the admin key invalidates all issued keys.</p>
+      <form id="key-grant" autocomplete="off" hidden>
+        <div class="key-fields">
+          <label><span>Key name</span>
+            <input id="key-name" required maxlength="48" pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,47}" placeholder="support-eu" aria-describedby="key-format" spellcheck="false">
+          </label>
+          <label><span>Expires in (hours)</span><input type="number" id="key-hours" min="1" max="720" value="24" required></label>
+        </div>
+        <p id="key-format">Use 1–48 characters. Start with a letter or digit; dots, dashes and underscores are allowed.</p>
+        <fieldset id="key-namespaces"><legend data-copy="Namespaces">Namespaces</legend><div id="key-scopes"></div></fieldset>
+        <fieldset><legend data-copy="Read permissions">Read permissions</legend><div id="key-permissions"></div></fieldset>
+        <button type="submit" class="primary">Create key</button>
+      </form>
+      <div id="key-issued" hidden>
+        <strong>Save this key now. It cannot be shown again.</strong>
+        <code id="issued-value" tabindex="0" translate="no"></code>
+        <div class="actions">
+          <button type="button" id="copy-key" class="primary">Copy key</button>
+          <button type="button" id="dismiss-key">Done</button>
+        </div>
+      </div>
+      <p role="status" id="keys-note"></p>
+      <div id="key-metadata"><strong>Active keys</strong><ul id="key-list"></ul></div>
     </fieldset>
   </section>
   <dialog id="challenge" aria-labelledby="control-title">
