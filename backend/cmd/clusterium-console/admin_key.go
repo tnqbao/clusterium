@@ -24,6 +24,7 @@ const adminHashPath = "/console/admin-key.sha256"
 // privilege check. Only the operator-generated verifier can create an owner session.
 type adminGate struct {
 	access *accessRegistry
+	named  *namedRegistry
 	// New sessions and rotation take the write side. An already-admitted,
 	// bounded Kubernetes mutation completes before revocation is acknowledged.
 	admission sync.RWMutex
@@ -114,6 +115,7 @@ func (g *adminGate) install(path, expected, digest string) int {
 	g.enabled, g.digest, g.failures, g.retryAt = true, next, 0, time.Time{}
 	g.revokeLocked()
 	g.access.reset()
+	g.named.cancel()
 	dir, err := os.Open(filepath.Dir(path))
 	if err != nil {
 		return 503
@@ -184,7 +186,8 @@ func (g *adminGate) exchange(now time.Time, key string) (string, time.Time, int)
 	}
 	sum := sha256.Sum256([]byte(key))
 	access := g.access.match(now, sum)
-	if _, ok := hex32(key); !ok || (subtle.ConstantTimeCompare(g.digest[:], sum[:]) != 1 && access == nil) {
+	user, app := g.namedKey(now, sum)
+	if _, ok := hex32(key); !ok || (subtle.ConstantTimeCompare(g.digest[:], sum[:]) != 1 && access == nil && app == nil) {
 		g.failures++
 		return "", time.Time{}, 401
 	}
@@ -195,6 +198,13 @@ func (g *adminGate) exchange(now time.Time, key string) (string, time.Time, int)
 	token := hex.EncodeToString(raw[:])
 	if access != nil {
 		return token, g.access.login(access, now, token), 204
+	}
+	if app != nil {
+		if app.session != nil {
+			app.session.cancel()
+		}
+		app.session = newNamedAccess(g.named, user, app.accessGrant, token, now, false)
+		return token, app.session.until, 204
 	}
 	g.revokeLocked()
 	// Session outlives the login request. Its lifetime is bounded even if
@@ -230,6 +240,20 @@ func (g *adminGate) active(r *http.Request, now time.Time, clear bool) time.Time
 }
 
 func (g *adminGate) activeLocked(r *http.Request, now time.Time, clear bool) time.Time {
+	if s := g.namedSessionLocked(r, now); s != nil {
+		if clear {
+			s.cancel()
+		}
+		if s.owner {
+			return s.until
+		}
+		return time.Time{}
+	}
+
+	return g.activeDeviceLocked(r, now, clear)
+}
+
+func (g *adminGate) activeDeviceLocked(r *http.Request, now time.Time, clear bool) time.Time {
 	cookies := r.CookiesNamed(adminCookie)
 	if len(cookies) != 1 || len(cookies[0].Value) != 64 {
 		return time.Time{}
@@ -319,8 +343,12 @@ func (g *adminGate) bind(r *http.Request, now time.Time) (*http.Request, func(),
 	if g.activeLocked(r, now, false).IsZero() {
 		return nil, nil, false
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), g.until.Sub(now))
-	stop := context.AfterFunc(g.lifetime, cancel)
+	until, life := g.until, g.lifetime
+	if s := g.namedSessionLocked(r, now); s != nil && s.owner {
+		until, life = s.until, s.lifetime
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), until.Sub(now))
+	stop := context.AfterFunc(life, cancel)
 	return r.WithContext(ctx), func() { stop(); cancel() }, true
 }
 
