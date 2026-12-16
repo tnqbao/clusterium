@@ -321,7 +321,7 @@ const shareDialog = el("share-dialog");
 function updateShareMode() {
   const viewLogs = el("share-mode").value === "viewer";
   const link = new URL("/", location.origin);
-  if (viewLogs) link.pathname = "/ops/";
+  if (viewLogs) link.pathname = "/sign-in";
   else link.searchParams.set("share", "view");
   el("share-url").value = link.href;
   el("open-selected-mode").href = link.href;

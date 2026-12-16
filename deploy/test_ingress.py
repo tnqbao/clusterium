@@ -37,13 +37,14 @@ class IngressTest(unittest.TestCase):
                     }])
                     paths.extend(p["path"] for p in route["rules"][0]["http"]["paths"])
                 self.assertCountEqual(paths, [
-                    "/", "/settings", "/ops", "/__map", "/_next/static", "/models", "/clusterium-icon.png",
+                    "/", "/settings", "/sign-in", "/ops", "/__map", "/_next/static", "/models", "/clusterium-icon.png",
                     "/api/v1/topology", "/api/v1/stream",
                 ])
-                settings, = (p for route in routes for p in route["rules"][0]["http"]["paths"]
-                             if p["path"] == "/settings")
-                self.assertEqual(settings["pathType"], "Exact")
-                self.assertEqual(settings["backend"]["service"]["name"], "clusterium-private-console")
+                for path in ("/settings", "/sign-in"):
+                    page, = (p for route in routes for p in route["rules"][0]["http"]["paths"]
+                             if p["path"] == path)
+                    self.assertEqual(page["pathType"], "Exact")
+                    self.assertEqual(page["backend"]["service"]["name"], "clusterium-private-console")
                 preview, = self.routes("preview", host)
                 self.assertEqual([p["path"] for p in preview["rules"][0]["http"]["paths"]], ["/test"])
 
