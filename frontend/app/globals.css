@@ -939,7 +939,7 @@ select:focus-visible {
 }
 .pod-pin:hover, .pod-pin:focus-visible { outline: 2px solid #10232c; outline-offset: 2px; }
 @media (prefers-reduced-motion: no-preference) {
-  .pod-pin[data-pod-alert="crash"] > svg {
+  [data-motion-paused="false"] .pod-pin[data-pod-alert="crash"] > svg {
     animation: pod-crash-shake 5s ease-in-out infinite;
   }
 }
