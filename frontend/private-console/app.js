@@ -75,6 +75,13 @@ const copyVI = {
   "Public inventory": "Danh sách công khai",
   "Settings": "Cài đặt",
   "Back to map": "Về bản đồ",
+  "Export settings": "Xuất cài đặt",
+  "Download configuration for review. Credentials and unsaved edits are not included.": "Tải cấu hình để kiểm tra, không gồm thông tin xác thực hay thay đổi chưa lưu.",
+  "Download settings JSON": "Tải JSON cài đặt",
+  "Preparing settings export…": "Đang chuẩn bị tệp cài đặt…",
+  "Settings export prepared.": "Tệp cài đặt đã sẵn sàng tải xuống.",
+  "Owner sign-in required to export settings.": "Cần đăng nhập bằng quyền chủ sở hữu để xuất cài đặt.",
+  "Could not export settings. Try again.": "Không thể xuất cài đặt. Hãy thử lại.",
   "Language": "Ngôn ngữ",
   "Monitoring": "Giám sát",
   "Live traffic (eBPF)": "Traffic trực tiếp (eBPF)",
@@ -212,6 +219,7 @@ function receiveMapSetting(data) {
     mapSettingControls(settingReady);
     return;
   }
+  if (action !== "defaults") committedMapExport = exportMapSettings(data.text, data.style);
   if (data.style === "simple" || data.style === "detailed") {
     for (const button of el("settings").querySelectorAll("[data-map-style]")) {
       button.setAttribute("aria-pressed", String(button.dataset.mapStyle === data.style));
@@ -244,6 +252,7 @@ function renderSettingsPage() {
 
   settings.hidden = !open;
   updatePageTitle();
+  syncSettingsExport();
   if (!open) {
     clearTimeout(settingTimer);
     settingRequest = undefined;
@@ -421,6 +430,7 @@ function updateMode(until) {
   el("control").textContent = expiry ? tr("Lock") : tr("Unlock control");
   el("control").title = canUnlock || expiry ? "No cluster write actions are enabled." : "Control mode has not been configured.";
   if (expiry) expiryTimer = setTimeout(() => updateMode(), Math.max(1, expiry - Date.now()));
+  syncSettingsExport();
 }
 
 function dismissChallenge() {
@@ -1587,6 +1597,149 @@ el("viewer-logout").onclick = async () => {
     el("viewer-logout").disabled = false;
   }
 };
+let committedMapExport, settingsExportRequest;
+
+function syncSettingsExport() {
+  const group = el("settings-export");
+  group.hidden = !admin || el("settings").hidden;
+  if (!group.hidden) return;
+
+  settingsExportRequest?.abort();
+  settingsExportRequest = undefined;
+  el("settings-export-download").disabled = false;
+  el("settings-export-status").textContent = "";
+}
+
+const exportAssetID = /^[a-z][a-z0-9-]{0,63}$/;
+const exportObjectID = /^[A-Za-z0-9._:/-]{1,160}$/;
+const exportGrantName = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+const exportReadPermissions = ["pods", "logs", "events", "deployments", "services"];
+
+function exportList(value, max, accepts) {
+  return Array.isArray(value) && value.length <= max ? value.filter(accepts) : [];
+}
+
+function exportEntries(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return [];
+  const entries = Object.entries(value);
+
+  return entries.length <= 150 ? entries : [];
+}
+
+function exportMapSettings(text, style) {
+  if (typeof text !== "string" || text.length > 48000 || !["simple", "detailed"].includes(style)) return;
+  let saved;
+  try { saved = JSON.parse(text); } catch { return; }
+  if (!saved || saved.version !== 1) return;
+
+  const asset = id => typeof id === "string" && exportAssetID.test(id);
+  const knownKinds = ["pod", "node", "service", "ingress", "deployment", "statefulset", "daemonset",
+    "replicaset", "job", "cronjob", "gateway", "httproute", "workload", "rollout"];
+  const defaults = new Set(exportList(saved.defaultTypes, 150, asset));
+  const typeAssets = Object.fromEntries(exportEntries(saved.typeAssets)
+    .filter(([type, id]) => asset(type) && asset(id) && !defaults.has(type)));
+  const objects = [];
+  for (const [id, rule] of exportEntries(saved.objects)) {
+    if (!exportObjectID.test(id) || Object.hasOwn(Object.prototype, id) ||
+        !rule || typeof rule !== "object" || Array.isArray(rule)) continue;
+    const hidden = rule.hidden === true;
+    const replacement = asset(rule.asset) && rule.asset !== rule.autoAsset ? rule.asset : undefined;
+    if (hidden || replacement) objects.push([id, { ...(hidden ? {hidden} : {}), ...(replacement ? {asset: replacement} : {}) }]);
+  }
+
+  return {style, config: {
+    version: 1,
+    hiddenKinds: exportList(saved.hiddenKinds, 150, kind => knownKinds.includes(kind)),
+    hiddenTypes: exportList(saved.hiddenTypes, 150, asset),
+    hiddenAssets: exportList(saved.hiddenAssets, 150, asset),
+    typeAssets, objects: Object.fromEntries(objects),
+  }};
+}
+
+function exportConsoleMetadata(value) {
+  const knownAction = grant => {
+    if (!grant || typeof grant.namespace !== "string" || !namespaceName.test(grant.namespace) ||
+        typeof grant.name !== "string" || grant.name.length > 253 ||
+        !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(grant.name)) return false;
+
+    return (grant.kind === "deployment" && ["restart", "scale"].includes(grant.action)) ||
+      (grant.kind === "statefulset" && grant.action === "restart");
+  };
+
+  return {
+    namespaces: exportList(value.namespaces, 12, name => typeof name === "string" && namespaceName.test(name)),
+    viewerLogSupport: value.viewerLogSupport === true,
+    controlConfigured: value.controlConfigured === true,
+    scopedReadsEnabled: value.scopedReadsEnabled === true,
+    workloadGrants: exportList(value.workloadGrants, 64, knownAction)
+      .map(({kind, namespace, name, action}) => ({kind, namespace, name, action})),
+  };
+}
+
+function exportDelegatedGrants(value) {
+  if (!Array.isArray(value?.items) || value.items.length > 64) return;
+  return value.items.filter(grant => typeof grant?.name === "string" && exportGrantName.test(grant.name))
+    .map(grant => ({
+      name: grant.name,
+      namespaces: exportList(grant.namespaces, 12, name => typeof name === "string" && namespaceName.test(name)),
+      permissions: exportList(grant.permissions, 5, permission => exportReadPermissions.includes(permission)),
+    }));
+}
+
+async function optionalExportMetadata(path, signal) {
+  try {
+    return await (await request(path, AbortSignal.any([signal, AbortSignal.timeout(2200)]))).json();
+  } catch (error) {
+    if (error.status === 401 || error.status === 403 || signal.aborted) throw error;
+  }
+}
+
+async function downloadSettingsExport() {
+  if (!admin || el("settings").hidden || settingsExportRequest) return;
+
+  const active = new AbortController();
+  settingsExportRequest = active;
+  el("settings-export-download").disabled = true;
+  const status = el("settings-export-status");
+  status.textContent = tr("Preparing settings export…");
+  try {
+    const consoleConfig = await (await request("/settings-export", active.signal)).json();
+    if (consoleConfig?.version !== 1) throw new Error("Unsupported settings export");
+    const [capture, keys] = await Promise.all([
+      optionalExportMetadata("/traffic-capture", active.signal),
+      optionalExportMetadata("/keys", active.signal),
+    ]);
+    if (active.signal.aborted || !admin || el("settings").hidden) return;
+    const config = {
+      schema: "clusterium-settings",
+      version: 1,
+      console: exportConsoleMetadata(consoleConfig),
+      browser: {language: prefs.language, showTraffic: prefs.traffic, mappingAvailable: Boolean(committedMapExport), map: committedMapExport},
+      clusterCapture: typeof capture?.enabled === "boolean" ? {requestedEnabled: capture.enabled} : undefined,
+      delegatedGrants: exportDelegatedGrants(keys),
+    };
+    const url = URL.createObjectURL(new Blob([JSON.stringify(config, null, 2) + "\n"], {type: "application/json"}));
+    const link = node("a", "");
+    link.href = url;
+    link.download = "clusterium-settings.json";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    status.textContent = tr("Settings export prepared.");
+  } catch (error) {
+    if (!active.signal.aborted) status.textContent = error.status === 401 || error.status === 403
+      ? tr("Owner sign-in required to export settings.") : tr("Could not export settings. Try again.");
+  } finally {
+    if (settingsExportRequest === active) {
+      settingsExportRequest = undefined;
+      el("settings-export-download").disabled = false;
+    }
+  }
+}
+
+el("settings-export-download").onclick = downloadSettingsExport;
+
 updatePreferences();
 renderNamespaceOptions();
 renderSettingsPage();

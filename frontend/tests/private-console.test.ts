@@ -35,6 +35,8 @@ class Element {
   contains(other: Element | null): boolean { return other === this || this.children.some(child => child.contains(other)); }
   showModal() { this.open = true; }
   close() { this.open = false; }
+  download = "";
+  click() {}
   interactive = false;
   closest() { return this.interactive ? this : null; }
   onclick?: (event?: ClickEvent) => void;
@@ -92,6 +94,8 @@ async function workspace(search: string, options: {pathname?: string; admin?: bo
     replace(url: string) { navigations.push(url); },
   };
   const settingsReads: number[] = [];
+  const downloads: Blob[] = [];
+  const downloadLinks: Element[] = [];
   const mapWindow = {
     postMessage(data: {type: string; id: number; mode: string; inset: number}) {
       if (data.type === "clusterium:map-settings") settingsReads.push(data.id);
@@ -104,7 +108,10 @@ async function workspace(search: string, options: {pathname?: string; admin?: bo
   const items = [{ uid: "id-1", namespace: "storefront", name: "api-0", phase: "Running",
     node_name: "worker-east", containers: [{ name: "api", ready: true, restarts: 7 }] }];
   runInNewContext(script, {
-    URLSearchParams, AbortController, AbortSignal, clearTimeout, setTimeout, Option: Element,
+    URLSearchParams, Blob, URL: class extends URL {
+      static createObjectURL(blob: Blob) { downloads.push(blob); return "blob:test"; }
+      static revokeObjectURL() {}
+    }, AbortController, AbortSignal, clearTimeout, setTimeout, Option: Element,
     location: route,
     history: {
       state: null as unknown,
@@ -130,6 +137,7 @@ async function workspace(search: string, options: {pathname?: string; admin?: bo
       get activeElement() { return focused; }, documentElement: {},
       getElementById: get, querySelector: get, querySelectorAll: () => [], addEventListener() {},
       createElement: focusable, createTextNode: () => new Element(),
+      body: {append: (anchor: Element) => { downloadLinks.push(anchor); }},
     },
     fetch: async (url: string, {signal, method, body, headers}: FixtureCall & {signal: AbortSignal}) => {
       requests.push(url);
@@ -149,7 +157,7 @@ async function workspace(search: string, options: {pathname?: string; admin?: bo
   });
   await new Promise<void>(resolve => setImmediate(resolve));
   return {
-    get, requests, calls, navigations, publicQueries, dockMessages, settingsReads,
+    get, requests, calls, navigations, publicQueries, dockMessages, settingsReads, downloads, downloadLinks,
     mapMessage(data: object) { onMessage({origin: route.origin, source: mapWindow, data}); },
     navigate(pathname: string) { route.pathname = pathname; popstate(); },
     focused: () => focused,
@@ -233,6 +241,72 @@ test("Settings deep links wait for the map, preserve shared mode and ignore stal
   assert.deepEqual(work.navigations, ["/?share=view"]);
   assert.equal(work.get("settings").hidden, true);
   assert.deepEqual(work.requests, []);
+});
+
+test("Settings export suppresses uncommitted, unknown and credential fields", async () => {
+  const work = await workspace("?mode=private", {admin: true, pathname: "/settings", reply({url}) {
+    if (url.endsWith("/settings-export")) return {status: 200, data: {
+      version: 1, namespaces: ["storefront"], controlConfigured: true,
+      scopedReadsEnabled: true, viewerLogSupport: true, password: "SENSITIVE",
+      workloadGrants: [{kind: "deployment", namespace: "storefront", name: "api", action: "restart", token: "SENSITIVE"}],
+    }};
+    if (url.endsWith("/keys")) return {status: 200, data: {items: [{
+      id: "SENSITIVE", name: "auditor", namespaces: ["storefront"], permissions: ["pods", "logs", "SENSITIVE"],
+      key: "SENSITIVE", digest: "SENSITIVE",
+    }]}};
+    if (url.endsWith("/traffic-capture")) return {status: 200, data: {enabled: true, resourceVersion: "SENSITIVE"}};
+  }});
+  assert.equal(work.get("settings-export").hidden, false);
+  work.mapMessage({type: "clusterium:map-settings-result", id: work.settingsReads.at(-1), style: "simple", text: JSON.stringify({
+    version: 1, kubeconfig: "SENSITIVE", hiddenKinds: ["pod", "SENSITIVE"], hiddenTypes: ["database"],
+    hiddenAssets: ["database"], typeAssets: {application: "application", database: "warehouse"}, defaultTypes: ["application"],
+    objects: {
+      automatic: {name: "SENSITIVE", asset: "database", autoAsset: "database"},
+      customized: {name: "SENSITIVE", hidden: true, asset: "warehouse"},
+    },
+  })});
+  work.get("settings-map-draft").value = "SENSITIVE";
+  await work.get("settings-export-download").onclick!();
+  assert.equal(work.downloads.length, 1);
+  assert.equal(work.downloadLinks[0].download, "clusterium-settings.json");
+  const file = await work.downloads[0].text();
+  assert.doesNotMatch(file, /SENSITIVE|automatic|password|token|digest|kubeconfig/);
+  assert.deepEqual(JSON.parse(file), {
+    schema: "clusterium-settings",
+    version: 1,
+    console: {namespaces: ["storefront"], viewerLogSupport: true, controlConfigured: true, scopedReadsEnabled: true,
+      workloadGrants: [{kind: "deployment", namespace: "storefront", name: "api", action: "restart"}]},
+    browser: {language: "en", showTraffic: true, mappingAvailable: true, map: {style: "simple", config: {
+      version: 1, hiddenKinds: ["pod"], hiddenTypes: ["database"], hiddenAssets: ["database"],
+      typeAssets: {database: "warehouse"}, objects: {customized: {hidden: true, asset: "warehouse"}},
+    }}},
+    clusterCapture: {requestedEnabled: true},
+    delegatedGrants: [{name: "auditor", namespaces: ["storefront"], permissions: ["pods", "logs"]}],
+  });
+});
+
+test("Settings export requires server authorization and can omit an unavailable map", async () => {
+  const guest = await workspace("?share=view", {pathname: "/settings"});
+  await guest.get("settings-export-download").onclick!();
+  assert.equal(guest.get("settings-export").hidden, true);
+  assert.deepEqual(guest.requests, []);
+  guest.navigate("/");
+
+  let allowed = false;
+  const owner = await workspace("?mode=private", {admin: true, pathname: "/settings", reply({url}) {
+    if (url.endsWith("/settings-export")) return allowed
+      ? {status: 200, data: {version: 1, namespaces: ["storefront"], workloadGrants: []}} : {status: 403};
+    if (url.endsWith("/traffic-capture") || url.endsWith("/keys")) return {status: 404};
+  }});
+  await owner.get("settings-export-download").onclick!();
+  assert.deepEqual(owner.downloads, []);
+  allowed = true;
+  await owner.get("settings-export-download").onclick!();
+  const file = JSON.parse(await owner.downloads[0].text());
+  assert.equal(file.browser.mappingAvailable, false);
+  assert.equal(file.browser.map, undefined);
+  assert.equal(file.clusterCapture, undefined);
+  owner.navigate("/");
 });
 
 test("Viewer can list Pods and see readiness and restart counts in the actual terminal", async () => {
