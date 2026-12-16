@@ -16,11 +16,13 @@
         <img src="/clusterium-icon.png" width="40" height="40" alt="">
         <strong>Cluster<span>ium</span></strong>
       </div>
-      <h1 id="title">Đăng nhập Viewer</h1>
-      <p id="intro">Xem thông tin và log Pod ngay trên bản đồ.</p>
+      <h1 id="title">Đăng nhập Clusterium</h1>
+      <p id="intro">Dùng tên đăng nhập và mật khẩu để vào bản đồ.</p>
       <form id="sign-in" method="post" aria-describedby="intro">
         <label for="username" id="username-title">Tên đăng nhập</label>
         <input id="username" name="username" value="viewer" autocomplete="username" maxlength="64" required>
+        <label for="enrollment-code" id="enrollment-title" hidden>Mã dùng một lần</label>
+        <input id="enrollment-code" type="password" autocomplete="off" maxlength="64" spellcheck="false" autocapitalize="off" hidden>
         <label for="password" id="password-title">Mật khẩu</label>
         <input id="password" name="password" type="password" autocomplete="current-password" maxlength="128" required>
         <p id="notice" role="status"></p>
@@ -32,6 +34,7 @@
         <p id="key-notice" role="status"></p>
         <button id="key-go" class="primary" type="submit">Đăng nhập</button>
       </form>
+      <a class="sign-in-method" id="setup-link" href="/sign-in?setup=account">Dùng mã kích hoạt</a>
       <a class="sign-in-method" id="other-sign-in" href="/sign-in?method=key">Đăng nhập bằng khóa</a>
       <div class="sign-in-guest-area">
         <a class="sign-in-guest" href="/?mode=guest">

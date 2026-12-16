@@ -7,6 +7,49 @@ const privateView = urlParams.get("mode") === "private" && !urlParams.has("share
 el("workspace-home").href = privateView ? "/?mode=private" : urlParams.get("share") === "view" ? "/?share=view" : "/?mode=guest";
 
 const copyVI = {
+  "Users & Access": "Người dùng và quyền truy cập",
+  "Give each person their own sign-in and only the namespaces and permissions they need. This does not change the public map.": "Cấp tài khoản riêng và chỉ chọn namespace, quyền cần thiết. Bản đồ công khai không thay đổi.",
+  "Create user": "Tạo người dùng",
+  "My account": "Tài khoản của tôi",
+  "Account menu": "Menu tài khoản",
+  "Account": "Tài khoản",
+  "Account role": "Vai trò tài khoản",
+  "Member": "Thành viên",
+  "Owner": "Chủ sở hữu",
+  "The owner can manage users and run enabled cluster actions. Only one named owner can be enrolled.": "Chủ sở hữu có thể quản lý người dùng và thực hiện các thao tác cụm đã bật. Chỉ có thể tạo một tài khoản chủ sở hữu.",
+  "Change password": "Đổi mật khẩu",
+  "Current password": "Mật khẩu hiện tại",
+  "New password": "Mật khẩu mới",
+  "App tokens": "Token ứng dụng",
+  "App tokens inherit the account’s read permissions. They are not Kubernetes credentials.": "Token ứng dụng kế thừa quyền đọc của tài khoản. Đây không phải thông tin xác thực Kubernetes.",
+  "Active": "Đang hoạt động",
+  "Awaiting password setup": "Chờ đặt mật khẩu",
+  "Get new enrollment code": "Lấy mã kích hoạt mới",
+  "Issue a new code and invalidate the old one?": "Cấp mã mới và vô hiệu hóa mã cũ?",
+  "Manage tokens": "Quản lý token",
+  "Could not verify the current password. Check it or sign in again.": "Không xác minh được mật khẩu hiện tại. Hãy kiểm tra hoặc đăng nhập lại.",
+  "Token name": "Tên token",
+  "Create token": "Tạo token",
+  "Copy": "Sao chép",
+  "Copied.": "Đã sao chép.",
+  "Select and copy the value manually.": "Hãy chọn và sao chép theo cách thủ công.",
+  "Single-use account code": "Mã tài khoản dùng một lần",
+  "Copy this code now and share it privately with the username. At /sign-in, choose “Use an enrollment code.” The code cannot be shown again.": "Sao chép mã và gửi riêng cùng tên đăng nhập. Tại /sign-in, chọn “Dùng mã kích hoạt”. Không thể xem lại mã.",
+  "New app token": "Token ứng dụng mới",
+  "Copy this token now. It cannot be shown again.": "Sao chép token ngay. Không thể xem lại token này.",
+  "Reset password": "Đặt lại mật khẩu",
+  "Reset this password? This ends the user’s sessions.": "Đặt lại mật khẩu này? Các phiên của người dùng sẽ kết thúc.",
+  "Confirm reset": "Xác nhận đặt lại",
+  "Revoke this user and end their access?": "Thu hồi người dùng này và kết thúc quyền truy cập của họ?",
+  "Revoke this token and end its sessions?": "Thu hồi token này và kết thúc các phiên của nó?",
+  "Could not load access settings. Reopen Settings to retry.": "Không tải được cài đặt quyền truy cập. Hãy mở lại Cài đặt để thử lại.",
+  "Check the name, selected access, or password and try again.": "Kiểm tra tên, quyền đã chọn hoặc mật khẩu rồi thử lại.",
+  "Result unknown. Reopen Settings to check before retrying.": "Chưa rõ kết quả. Hãy mở lại Cài đặt để kiểm tra trước khi thử lại.",
+  "Password must contain at least 15 UTF-8 bytes.": "Mật khẩu phải có ít nhất 15 byte UTF-8.",
+  "No named users.": "Chưa có người dùng riêng.",
+  "No app tokens.": "Chưa có token ứng dụng.",
+  "Sign out before using another credential.": "Đăng xuất trước khi dùng thông tin xác thực khác.",
+  "This account does not grant that command.": "Tài khoản này không có quyền chạy lệnh đó.",
   "Access keys": "Khóa truy cập",
   "Select a Pod on the map to see its details.": "Chọn một Pod trên bản đồ để xem chi tiết.",
   "Grant read access to selected namespaces. The public map is unchanged.": "Cấp quyền đọc cho các namespace đã chọn. Bản đồ công khai không thay đổi.",
@@ -414,6 +457,7 @@ function renderSettingsPage() {
   updatePageTitle();
   syncSettingsExport();
   syncKeyPanel();
+  renderAccountSettings();
   if (!open) {
     syncCaptureControl();
     clearTimeout(settingTimer);
@@ -483,6 +527,8 @@ el("language").onchange = () => {
   updatePreferences();
   updateShareMode();
   for (const label of el("access-keys").querySelectorAll("[data-key-copy]")) label.textContent = tr(label.dataset.keyCopy);
+  for (const label of el("settings").querySelectorAll("[data-account-copy]")) label.textContent = tr(label.dataset.accountCopy);
+  updateAccountMenu();
   renderNamespaceOptions();
   if (logAccess) installLogControls(logAccess);
   updateMode(expiry ? new Date(expiry).toISOString() : undefined);
@@ -583,6 +629,309 @@ async function consoleFetch(url, signal, method, body) {
     throw error;
   }
   return response;
+}
+
+
+let accountSession, accountRequest, managedTokenUser;
+const accountAuthPath = "/ops/auth/account";
+const accountPanels = ["console-users", "account-access", "account-tokens", "account-issued"];
+const accountScopeSlots = ["user-namespaces", "user-permissions"];
+
+function accountCopy(target, text) {
+  target.dataset.accountCopy = text;
+  target.textContent = tr(text);
+}
+
+function accountStatus(message = "", error = false) {
+  const status = el("account-status");
+  accountCopy(status, message);
+  status.dataset.error = String(error);
+}
+
+function clearAccountSecret() {
+  el("account-issued").hidden = true;
+  el("account-secret").textContent = "";
+}
+
+function clearPasswordDraft() {
+  el("current-password").value = "";
+  el("new-password").value = "";
+}
+
+function clearAccountSettings() {
+  accountRequest?.abort();
+  accountRequest = undefined;
+  managedTokenUser = undefined;
+  clearAccountSecret();
+  for (const id of accountPanels) {
+    el(id).hidden = true;
+    el(id).disabled = false;
+  }
+  clearPasswordDraft();
+  for (const id of ["new-username", "app-token-name"]) el(id).value = "";
+  el("app-token-hours").value = "24";
+  el("account-username").value = "";
+  el("password-settings").open = false;
+  el("user-role").value = "member";
+  el("user-role-settings").hidden = true;
+  updateUserScope();
+  el("user-create").hidden = true;
+  el("token-create").hidden = true;
+  el("token-owner-name").textContent = "";
+  for (const id of [...accountScopeSlots, "user-list", "token-list"]) el(id).replaceChildren();
+  accountStatus();
+}
+
+function updateAccountMenu() {
+  const caption = accountSession?.passwordSession ? "Account" : "Viewer";
+  el("account-caption").textContent = tr(caption);
+  const summary = el("account").querySelector("summary");
+  summary.dataset.label = caption + " menu";
+  summary.setAttribute("aria-label", tr(summary.dataset.label));
+}
+
+function tokenSettingsPath() {
+  if (accountSession?.manage && managedTokenUser) return "/users/" + managedTokenUser.id + "/tokens";
+  if (accountSession?.ownTokens) return "/account/tokens";
+}
+
+function syncTokenPanel() {
+  el("account-tokens").hidden = !tokenSettingsPath();
+  el("token-owner").hidden = !managedTokenUser;
+  el("token-owner-name").textContent = managedTokenUser?.username || "";
+}
+
+function renderAccountSettings(tokenUser) {
+  clearAccountSettings();
+  if (!accountSession || el("settings").hidden) return;
+  if (accountSession.manage) managedTokenUser = tokenUser;
+  el("console-users").hidden = !accountSession.manage;
+  el("account-access").hidden = !accountSession.passwordSession;
+  el("account-username").value = accountSession.name;
+  syncTokenPanel();
+  loadAccountSettings();
+}
+
+function revealAccountSecret(value, appToken) {
+  if (typeof value !== "string" || !/^[a-f0-9]{64}$/.test(value)) throw new Error("Invalid credential");
+  el("console-users").hidden = true;
+  el("account-access").hidden = true;
+  el("account-tokens").hidden = true;
+  el("account-issued").hidden = false;
+  accountCopy(el("account-secret-heading"), appToken ? "New app token" : "Single-use account code");
+  accountCopy(el("account-secret-instructions"), appToken
+    ? "Copy this token now. It cannot be shown again."
+    : "Copy this code now and share it privately with the username. At /sign-in, choose “Use an enrollment code.” The code cannot be shown again.");
+  el("account-secret").textContent = value;
+  el("account-secret").focus();
+}
+
+function confirmAccountAction(title, warning, submit, action, nameID) {
+  const detail = document.createElement("details");
+  const summary = document.createElement("summary");
+  const message = document.createElement("p");
+  const button = document.createElement("button");
+  summary.setAttribute("aria-describedby", nameID);
+  accountCopy(summary, title);
+  accountCopy(message, warning);
+  accountCopy(button, submit);
+  button.type = "button";
+  button.onclick = action;
+  detail.append(summary, message, button);
+  return detail;
+}
+
+function accountItem(row, prefix) {
+  const isUser = prefix === "user";
+  const isOwner = isUser && row.role === "owner";
+  const item = document.createElement("li");
+  const name = node("strong", isUser ? row.username : row.name);
+  name.id = prefix + "-" + row.id;
+  const role = node("small", "");
+  if (isUser) accountCopy(role, isOwner ? "Owner" : "Member");
+  const state = node("small", "");
+  if (isUser) accountCopy(state, row.active ? "Active" : "Awaiting password setup");
+  const scope = node("small", [row.namespaces?.join(", "), row.permissions?.join(", "),
+    row.expiresAt ? tr("Expires") + ": " + new Date(row.expiresAt).toLocaleString(prefs.language) : "",
+  ].filter(Boolean).join(" · "));
+  item.append(name);
+  if (isUser) item.append(role, state);
+  item.append(scope);
+  if (isUser && (!isOwner || accountSession.deviceOwner)) {
+    item.append(confirmAccountAction(row.active ? "Reset password" : "Get new enrollment code", row.active
+      ? "Reset this password? This ends the user’s sessions."
+      : "Issue a new code and invalidate the old one?", "Confirm reset", () => changeAccountAccess("resetUser", {id:row.id}), name.id));
+  }
+  if (!isOwner) {
+    item.append(confirmAccountAction("Revoke", isUser ? "Revoke this user and end their access?" : "Revoke this token and end its sessions?",
+      "Confirm revocation", () => changeAccountAccess(isUser ? "revokeUser" : "revokeToken", {id:row.id}), name.id));
+  }
+  if (isUser && row.role === "member" && row.active === true && /^[a-f0-9]{64}$/.test(row.id)) {
+    const manage = document.createElement("button");
+    manage.type = "button";
+    manage.setAttribute("aria-describedby", name.id);
+    accountCopy(manage, "Manage tokens");
+    manage.onclick = () => renderAccountSettings({id:row.id, username:row.username});
+    item.append(manage);
+  }
+  return item;
+}
+
+function unpackAccountSettings(data, prefix) {
+  if (!Array.isArray(data.items)) throw new Error("Invalid access settings");
+  if (prefix === "user") {
+    const permissions = data.permissions.filter(value => Object.hasOwn(permissionLabels, value));
+    if (!Array.isArray(data.namespaces) || !permissions.includes("pods")) throw new Error("Invalid scope");
+    showChoices("user-namespaces", data.namespaces);
+    showChoices("user-permissions", permissions, true);
+    if (data.items.some(row => !["owner", "member"].includes(row.role) || typeof row.active !== "boolean" || !/^[a-f0-9]{64}$/.test(row.id))) {
+      throw new Error("Invalid user record");
+    }
+    el("user-role-settings").hidden = !accountSession.deviceOwner || data.items.some(row => row.role === "owner");
+    if (managedTokenUser && !data.items.some(row => row.id === managedTokenUser.id && row.role === "member" && row.active)) {
+      managedTokenUser = undefined;
+      syncTokenPanel();
+    }
+    updateUserScope();
+  }
+  const list = el(prefix + "-list");
+  if (data.items.length) list.replaceChildren(...data.items.map(row => accountItem(row, prefix)));
+  else {
+    const empty = document.createElement("li");
+    accountCopy(empty, prefix === "user" ? "No named users." : "No app tokens.");
+    list.replaceChildren(empty);
+  }
+  el(prefix + "-create").hidden = prefix === "user" && !data.namespaces.length;
+}
+
+async function accountWork(run, failed, passwordChange = false) {
+  if (accountRequest || el("settings").hidden || !accountSession) return;
+  const controller = new AbortController();
+  accountRequest = controller;
+  for (const id of accountPanels) el(id).disabled = true;
+  accountStatus("Loading…");
+  try {
+    await run(controller.signal);
+  } catch (error) {
+    if (controller.signal.aborted) return;
+    if (error.status === 401 && !passwordChange) { loseViewer(); return; }
+    accountStatus(failed(error), true);
+  } finally {
+    if (accountRequest === controller) {
+      accountRequest = undefined;
+      for (const id of accountPanels) el(id).disabled = false;
+    }
+  }
+}
+
+function accountReadScopes() {
+  const checked = id => [...el(id).querySelectorAll("input:checked")].map(input => input.value);
+  const namespaces = checked("user-namespaces");
+  if (!namespaces.length) { accountStatus("Choose a namespace.", true); return; }
+  return {namespaces, permissions:checked("user-permissions")};
+}
+
+function enrollingOwner() {
+  return !el("user-role-settings").hidden && el("user-role").value === "owner";
+}
+
+function updateUserScope() {
+  const owner = enrollingOwner();
+  el("user-scope-choices").hidden = owner;
+  el("user-owner-help").hidden = !owner;
+}
+
+el("user-role").onchange = updateUserScope;
+el("user-create").onsubmit = event => {
+  event.preventDefault();
+  if (!accountSession?.manage || el("user-create").hidden) return;
+  const owner = enrollingOwner();
+  const access = owner ? {namespaces:[], permissions:[]} : accountReadScopes();
+  if (!access) return;
+  return changeAccountAccess("createUser", {username:el("new-username").value, owner, ...access});
+};
+el("token-create").onsubmit = event => {
+  event.preventDefault();
+  if (!tokenSettingsPath() || el("token-create").hidden) return;
+  return changeAccountAccess("createToken", {name:el("app-token-name").value, ttlHours:el("app-token-hours").valueAsNumber});
+};
+el("password-change").onsubmit = event => {
+  event.preventDefault();
+  if (!accountSession?.passwordSession) return;
+  const currentPassword = el("current-password").value;
+  const newPassword = el("new-password").value;
+  if (new TextEncoder().encode(newPassword).length < 15) {
+    accountStatus("Password must contain at least 15 UTF-8 bytes.", true);
+    return;
+  }
+  clearPasswordDraft();
+  return changeAccountAccess("changePassword", {currentPassword, password:newPassword});
+};
+el("password-settings").ontoggle = () => {
+  if (!el("password-settings").open) clearPasswordDraft();
+};
+el("copy-account-secret").onclick = async () => {
+  const secret = el("account-secret").textContent;
+  if (!secret || el("account-issued").hidden) return;
+  let copied = false;
+  try { await navigator.clipboard.writeText(secret); copied = true; } catch {}
+  if (el("account-secret").textContent === secret) accountStatus(copied ? "Copied." : "Select and copy the value manually.", !copied);
+};
+el("dismiss-account-secret").onclick = () => renderAccountSettings(managedTokenUser);
+el("close-member-tokens").onclick = () => renderAccountSettings();
+
+
+function loadAccountSettings() {
+  if (!accountSession?.manage && !tokenSettingsPath()) return;
+  return accountWork(async signal => {
+    if (accountSession.manage) {
+      const users = await (await request("/users", signal)).json();
+      if (signal.aborted) return;
+      unpackAccountSettings(users, "user");
+    }
+    const path = tokenSettingsPath();
+    if (path) {
+      const tokens = await (await request(path, signal)).json();
+      if (signal.aborted) return;
+      unpackAccountSettings(tokens, "token");
+    }
+    if (!signal.aborted) accountStatus();
+  }, () => "Could not load access settings. Reopen Settings to retry.");
+}
+
+const accountOperations = {
+  createUser: ["/users", "POST"],
+  resetUser: ["/users/reset", "POST"],
+  revokeUser: ["/users", "DELETE"],
+  createToken: [null, "POST"],
+  revokeToken: [null, "DELETE"],
+  changePassword: ["/account/password", "PUT"],
+};
+
+function changeAccountAccess(operation, data) {
+  const [route, method] = accountOperations[operation];
+  const path = route ?? tokenSettingsPath();
+  if (!path) return;
+  return accountWork(async signal => {
+    const response = await request(path, signal, method, JSON.stringify(data));
+    if (signal.aborted) return;
+    if (operation === "createUser" || operation === "resetUser" || operation === "createToken") {
+      const result = await response.json();
+      if (signal.aborted) return;
+      accountStatus();
+      revealAccountSecret(operation === "createToken" ? result.key : result.code, operation === "createToken");
+    } else if (operation === "changePassword") {
+      loseViewer();
+      location.replace("/sign-in?method=account");
+    } else {
+      renderAccountSettings(managedTokenUser);
+    }
+  }, error => {
+    if (operation === "changePassword" && error.status === 401) return "Could not verify the current password. Check it or sign in again.";
+    return [400, 403, 409].includes(error.status)
+      ? "Check the name, selected access, or password and try again."
+      : "Result unknown. Reopen Settings to check before retrying.";
+  }, operation === "changePassword");
 }
 
 const permissionLabels = {pods:"Pods (required)", logs:"Pod logs", events:"Events", services:"Services", deployments:"Deployments"};
@@ -1014,6 +1363,9 @@ function loseViewer() {
   viewerNamespaces = [];
   keyManagement = false;
   syncKeyPanel();
+  accountSession = undefined;
+  clearAccountSettings();
+  updateAccountMenu();
   renderNamespaceOptions();
   canUnlock = false;
   updateMode();
@@ -1036,13 +1388,24 @@ async function refresh(session = false, inventory = true, stopSignal) {
       if (!identity.login || !Array.isArray(identity.namespaces) || identity.namespaces.length === 0) throw new Error("No namespace");
       viewer = true;
       admin = identity.admin === true && identity.login === "admin";
+      const passwordSession = (admin || identity.login === "scoped") &&
+        identity.accountManagement === true && /^[a-f0-9]{64}$/.test(identity.accountId);
+      const manage = admin && identity.userManagement === true;
+      accountSession = {
+        passwordSession,
+        name: passwordSession ? identity.username : "",
+        manage,
+        deviceOwner: manage && identity.accountId === undefined,
+        ownTokens: passwordSession && !admin,
+      };
       scopedPermissions = identity.login === "scoped" ? new Set(Array.isArray(identity.permissions) ? identity.permissions : []) : undefined;
       installLogControls(!scopedPermissions || scopedPermissions.has("logs") ? identity.logControls : undefined);
       clearTimeout(viewerTimer);
       syncCaptureControl();
       const remaining = Date.parse(identity.viewExpiresAt) - Date.now();
       if (Number.isFinite(remaining)) viewerTimer = setTimeout(loseViewer, Math.max(0, remaining));
-      el("identity").textContent = identity.login;
+      el("identity").textContent = identity.username || identity.login;
+      updateAccountMenu();
       el("viewer-tools").hidden = false;
       el("viewer-logout").hidden = false;
       el("blank").querySelector("p").textContent = tr(logAccess ? "Select a Pod on the map to see its logs and details." : "Select a Pod on the map to see its details.");
@@ -1051,6 +1414,7 @@ async function refresh(session = false, inventory = true, stopSignal) {
       viewerNamespaces = Array.from(new Set(identity.namespaces.slice(0, 12).filter(ns => typeof ns === "string" && namespaceName.test(ns))));
       keyManagement = admin && identity.keyManagement === true;
       syncKeyPanel();
+      renderAccountSettings();
       renderNamespaceOptions();
     }
     syncMapNamespace();
@@ -1135,6 +1499,7 @@ let dockMode = "closed", lastDockMode = "compact";
 const dockOpen = () => dockMode !== "closed";
 
 function terminalIdentity() {
+  if (accountSession?.name) return accountSession.name;
   if (scopedPermissions) return "scoped";
 
   return admin ? "admin" : viewer ? "viewer" : "guest";
@@ -1628,7 +1993,7 @@ function openKeySignIn() {
     return;
   }
   if (scopedPermissions) {
-    printTerminal(tr("Sign out with clusterium logout before using another key."));
+    printTerminal(tr(accountSession?.passwordSession ? "Sign out before using another credential." : "Sign out with clusterium logout before using another key."));
     return;
   }
   if (admin) {
@@ -1644,14 +2009,14 @@ async function clusteriumCommand(input, signal) {
   } else if (/^clusterium\s+logout$/i.test(input)) {
     if (!admin && !scopedPermissions) { printTerminal("No active admin session."); return; }
     try {
-      const response = await consoleFetch("/ops/auth/key", signal, "DELETE");
+      const response = await consoleFetch(accountSession?.passwordSession ? accountAuthPath : "/ops/auth/key", signal, "DELETE");
       if (response.status !== 204) throw new Error("Unexpected sign-out result");
       if (!signal.aborted) location.replace("/sign-in");
     } catch {
       if (!signal.aborted) printTerminal("Could not sign out. Try again.");
     }
   } else if (scopedPermissions) {
-    printTerminal(tr("This key does not grant that command."));
+    printTerminal(tr(accountSession?.passwordSession ? "This account does not grant that command." : "This key does not grant that command."));
   } else if (/^clusterium\s+update-key$/i.test(input)) {
     printTerminal(admin
       ? "On the trusted console host, run sudo /usr/local/sbin/clusterium update-key. The browser cannot rotate or display the key."
@@ -1708,7 +2073,7 @@ function readRows(resource, objects, namespace) {
 }
 async function runAdminKubeCommand(scoped, command, signal) {
   if (scoped.action ? !admin : !mayRead(scoped.resource)) {
-    printTerminal(scopedPermissions ? tr("This key does not grant that command.") : "Admin access required. Type clusterium login.");
+    printTerminal(scopedPermissions ? tr(accountSession?.passwordSession ? "This account does not grant that command." : "This key does not grant that command.") : "Admin access required. Type clusterium login.");
     return;
   }
   const {namespace, resource} = scoped;
@@ -1844,6 +2209,8 @@ el("query-form").onsubmit = async event => {
   }
 };
 window.addEventListener("pagehide", () => {
+  accountSession = undefined;
+  clearAccountSettings();
   keyManagement = false;
   syncKeyPanel();
   interruptCommand();
@@ -1859,7 +2226,8 @@ window.addEventListener("pageshow", e => { if (e.persisted && privateView) refre
 el("viewer-logout").onclick = async () => {
   el("viewer-logout").disabled = true;
   try {
-    if (scopedPermissions) await consoleFetch("/ops/auth/key", new AbortController().signal, "DELETE");
+    if (accountSession?.passwordSession) await consoleFetch(accountAuthPath, new AbortController().signal, "DELETE");
+    else if (scopedPermissions) await consoleFetch("/ops/auth/key", new AbortController().signal, "DELETE");
     else await signOutViewer();
     location.replace("/sign-in");
   } catch {
