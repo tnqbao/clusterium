@@ -825,6 +825,39 @@ test("ClusterClient cancels connect watchdog on valid initial snapshot, silent r
   assert.equal(stalledSockets.length, 1);
 });
 
+test("a socket snapshot validates each entity once and accepts an equal cursor", () => {
+  const socket = new MockWebSocket("ws://localhost/api/v1/stream");
+  const client = new ClusterClient({ baseUrl: "http://localhost", webSocketFactory: () => socket });
+  const snapshot = { epoch: "e", sequence: 7, entities: [makeEntity("old")], edges: [], flows: [], agents: [] };
+  try {
+    client.start();
+    socket.open();
+    socket.emitMessage({ type: "snapshot", snapshot });
+    let reads = 0;
+    const row = { ...makeEntity("new"), get host_network() { reads++; return false; } };
+    // Pass an object directly so JSON serialization does not read the getter.
+    socket.onmessage?.({ data: { type: "snapshot", snapshot: { ...snapshot, entities: [row] } } });
+    assert.equal(reads, 1);
+    assert.equal(client.getState().snapshot?.entities[0].uid, "new");
+    assert.equal(client.getState().baseline, 2);
+  } finally {
+    client.close();
+  }
+});
+
+test("stream snapshots cannot regress and equal REST cursors never replace the baseline", () => {
+  const store = new ClusterStore();
+  const snapshot = { epoch: "e", sequence: 7, entities: [makeEntity("pod")], edges: [], flows: [], agents: [] };
+  assert.ok(store.replaceSnapshot(snapshot));
+  const previous = store.getSnapshot();
+  assert.equal(store.applyRestFallback(snapshot), false);
+  assert.equal(store.applyStreamFrame({ type: "deltas", deltas: [null] }, "snapshot-only"), "malformed");
+  assert.equal(store.applyStreamFrame({ type: "deltas", deltas: [] }, "snapshot-only"), "snapshot_required");
+  assert.equal(store.applyStreamFrame({ type: "snapshot", snapshot: { ...snapshot, sequence: 6 } }, "live"), "stale");
+  assert.equal(store.applyStreamFrame({ type: "snapshot", snapshot: { ...snapshot, agents: [null] } }, "live"), "malformed");
+  assert.equal(store.getSnapshot(), previous);
+});
+
 test("invalid snapshots and unsafe cursors do not replace the last good state", () => {
   const store = new ClusterStore();
   const snapshot = { epoch: "epoch-1", sequence: 10, entities: [makeEntity("good")], edges: [], flows: [], agents: [] };
