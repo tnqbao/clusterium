@@ -17,6 +17,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       commit: ${{ steps.source.outputs.commit }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
     permissions:
       contents: read
     steps:
@@ -49,6 +50,7 @@ jobs:
           /usr/bin/python3 -c 'import yaml' || (sudo apt-get update && sudo apt-get install -y python3-yaml)
           PYTHON=/usr/bin/python3 bash deploy/release/package.sh "$GITHUB_REF_NAME"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        id: upload
         with:
           name: release
           path: bin/release/
@@ -57,8 +59,41 @@ jobs:
           compression-level: 0
           overwrite: true
 
-  draft:
+  # Only the isolated signer can mint a certificate. No checkout or package scripts.
+  provenance:
     needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          path: release
+      - name: Check source and the complete release file set before signing
+        env:
+          EXPECTED_COMMIT: ${{ needs.build.outputs.commit }}
+          ARTIFACT_ID: ${{ needs.build.outputs.artifact }}
+        working-directory: release
+        run: |
+          set -euo pipefail
+          [[ "$ARTIFACT_ID" =~ ^[0-9]+$ && "$EXPECTED_COMMIT" == "$GITHUB_SHA" ]]
+          files=("clusterium-${GITHUB_REF_NAME#v}.tgz" install.yaml application.yaml clusterium-{core,agent}-linux-amd64.oci.tar)
+          if [[ -f clusterium-v1-demo.mp4 ]]; then files+=(clusterium-v1-demo.mp4); fi
+          sha256sum "${files[@]}" | cmp - SHA256SUMS
+          shopt -s dotglob
+          entries=(*)
+          (( ${#entries[@]} == ${#files[@]} + 1 ))
+      - name: Attest release assets and their checksum manifest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: 'release/*'
+
+  draft:
+    needs: [build, provenance]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -66,7 +101,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: release
+          artifact-ids: ${{ needs.build.outputs.artifact }}
       - name: Stage checksummed assets without publishing the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -89,7 +124,7 @@ jobs:
           done
 
   images:
-    needs: draft
+    needs: [build, draft]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -97,7 +132,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: release
+          artifact-ids: ${{ needs.build.outputs.artifact }}
       - name: Install Skopeo
         run: sudo apt-get update && sudo apt-get install -y skopeo
       - name: Push the exact archived manifests to GHCR
@@ -116,13 +151,13 @@ jobs:
           done
 
   anonymous-pull:
-    needs: images
+    needs: [build, images]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: release
+          artifact-ids: ${{ needs.build.outputs.artifact }}
       - name: Require anonymous access to both images before publication
         run: |
           sudo apt-get update && sudo apt-get install -y skopeo
@@ -146,7 +181,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: release
+          artifact-ids: ${{ needs.build.outputs.artifact }}
           path: verified
       - name: Publish the verified stable draft and check its public state
         env:

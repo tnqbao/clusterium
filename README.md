@@ -8,6 +8,7 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="docs/images/clusterium-v1-demo.gif">Watch the demo</a> ·
   <a href="docs/install.md">Installation guide</a> ·
+  <a href="docs/verify-release.md">Verify downloads</a> ·
   <a href="docs/architecture.md">Architecture</a>
 </p>
 
@@ -28,20 +29,20 @@
 
 ## Quick start
 
-Choose **one** method to install v1.1.4 without node agents. You need `kubectl`, Linux/amd64 nodes and permission to install workloads and [cluster-wide read-only RBAC](deploy/helm/clusterium/templates/rbac.yaml). Verify your target with `kubectl config current-context`.
+Choose **one** method to install v1.1.5 without node agents. You need `kubectl`, Linux/amd64 nodes and permission to install workloads and [cluster-wide read-only RBAC](deploy/helm/clusterium/templates/rbac.yaml). Verify your target with `kubectl config current-context`.
 
 ### Helm
 
 ```sh
 helm upgrade --install clusterium \
-  https://github.com/tnqbao/clusterium/releases/download/v1.1.4/clusterium-1.1.4.tgz \
+  https://github.com/tnqbao/clusterium/releases/download/v1.1.5/clusterium-1.1.5.tgz \
   --namespace clusterium --create-namespace --set agent.enabled=false --wait
 ```
 
 ### Plain YAML
 
 ```sh
-kubectl apply -f https://github.com/tnqbao/clusterium/releases/download/v1.1.4/install.yaml
+kubectl apply -f https://github.com/tnqbao/clusterium/releases/download/v1.1.5/install.yaml
 ```
 
 ### Argo CD
@@ -49,7 +50,7 @@ kubectl apply -f https://github.com/tnqbao/clusterium/releases/download/v1.1.4/i
 For an existing Argo CD installation in `argocd`, apply the [Application](deploy/argocd/application.yaml), then sync it in the UI or with the Argo CD CLI:
 
 ```sh
-kubectl apply -f https://github.com/tnqbao/clusterium/releases/download/v1.1.4/application.yaml
+kubectl apply -f https://github.com/tnqbao/clusterium/releases/download/v1.1.5/application.yaml
 argocd app sync clusterium
 ```
 
@@ -67,7 +68,7 @@ Open [localhost:8080](http://127.0.0.1:8080/). Choose **Pods → By node**, then
 
 ## Observe network traffic
 
-If you installed with Helm, rerun the command with `--set agent.enabled=true` instead of `false`. The Agent DaemonSet needs cgroup v2, Linux 5.8+ with eBPF ring buffers, and the `BPF` and `NET_ADMIN` capabilities. With the Agent enabled, the chart generates fresh TLS certificates on each render. Keep the YAML and Argo CD examples in discovery-only mode.
+The chart defaults to discovery only. For [existing Helm releases](docs/install.md#upgrading-an-existing-helm-release), choose the Agent setting explicitly on upgrade. To enable capture on a new Helm install, rerun the command with `--set agent.enabled=true` instead of `false`. The Agent DaemonSet needs cgroup v2, Linux 5.8+ with eBPF ring buffers, and the `BPF` and `NET_ADMIN` capabilities. With the Agent enabled, the chart generates fresh TLS certificates on each render. Keep the YAML and Argo CD examples in discovery-only mode.
 
 The Agent observes outbound TCP/UDP metadata, not packet payloads. A trip shows traffic direction, not a SQL query, message delivery or latency measurement. See [capture limits](docs/telemetry-limitations.md) and the [installation guide](docs/install.md) for details.
 
@@ -90,7 +91,7 @@ Open [localhost:8080](http://127.0.0.1:8080/). Core uses `get`, `list` and `watc
 
 ## Project resources
 
-- **Operate:** [Installation guide](docs/install.md) · [Chart values](deploy/helm/clusterium/values.yaml) · [Configuration](docs/configuration.md) · [Release files and checksums](https://github.com/tnqbao/clusterium/releases/tag/v1.1.4)
+- **Operate:** [Installation guide](docs/install.md) · [Chart values](deploy/helm/clusterium/values.yaml) · [Configuration](docs/configuration.md) · [Release files and checksums](https://github.com/tnqbao/clusterium/releases/tag/v1.1.5)
 - **Integrate:** [REST API](backend/api/openapi/clusterium.yaml) · [WebSocket stream](docs/stream.md) · [Agent protocol](backend/api/proto/v1/telemetry.proto)
 - **Contribute:** [Engineering rules](RULE_MUST_FOLLOW.md) · [Verification checklist](TODO.md) · [Local benchmarks](docs/performance.md)
 

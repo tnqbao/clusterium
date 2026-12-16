@@ -1,3 +1,6 @@
+{{- if not (kindIs "bool" .Values.agent.enabled) }}
+{{- fail "agent.enabled must be a boolean; use --set agent.enabled=true or --set agent.enabled=false" }}
+{{- end }}
 {{- if .Values.agent.enabled }}
 {{- $control := default dict .Values.agent.captureControl }}
 apiVersion: apps/v1

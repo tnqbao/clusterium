@@ -7,7 +7,7 @@ core:
   replicaCount: 1
   image:
     repository: ghcr.io/tnqbao/clusterium-core
-    tag: v1.1.4
+    tag: v1.1.5
     pullPolicy: IfNotPresent
   serviceAccount:
     create: true
@@ -44,10 +44,11 @@ core:
   affinity: {}
 
 agent:
-  enabled: true
+  # Opt in to node-level eBPF capture with a Boolean, not a quoted string.
+  enabled: false
   image:
     repository: ghcr.io/tnqbao/clusterium-agent
-    tag: v1.1.4
+    tag: v1.1.5
     pullPolicy: IfNotPresent
   serviceAccount:
     create: true
