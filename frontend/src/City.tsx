@@ -1595,6 +1595,7 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
       {/* Projected Island & Building Labels */}
       <div
         ref={labelsContainerRef}
+        data-motion-paused={paused}
         style={{ position: 'absolute', inset: 0, pointerEvents: 'none', overflow: 'hidden', zIndex: 2 }}
       >
         {layout.islands.map((isl) => (
