@@ -339,3 +339,7 @@ dialog .actions { justify-content: flex-end; margin-bottom: 0; }
 }
 #settings-map-status:empty { display: none; }
 #settings-map-status[data-error=true] { color: #ffaaa4; }
+
+.sign-in-options { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.sign-in-options button { color: var(--muted); font-size: 12px; }
+.sign-in-options button[aria-pressed=true] { color: var(--mint); border-color: var(--mint); }

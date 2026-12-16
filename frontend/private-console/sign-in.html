@@ -18,9 +18,16 @@
       </div>
       <h1 id="title">Đăng nhập Viewer</h1>
       <p id="intro">Xem thông tin và log Pod ngay trên bản đồ.</p>
-      <form id="sign-in" aria-describedby="intro">
+      <div class="sign-in-options" id="sign-in-options" role="group" aria-label="Cách đăng nhập">
+        <button id="sign-in-viewer" aria-pressed="true" type="button">Viewer</button>
+        <button id="sign-in-member" aria-pressed="false" type="button">Tài khoản</button>
+        <button id="sign-in-setup" aria-pressed="false" type="button">Dùng mã kích hoạt</button>
+      </div>
+      <form id="sign-in" aria-describedby="intro" method="post">
         <label for="username" id="username-title">Tên đăng nhập</label>
         <input id="username" name="username" value="viewer" autocomplete="username" maxlength="64" required>
+        <label for="enrollment-code" id="enrollment-title" hidden>Mã dùng một lần</label>
+        <input id="enrollment-code" name="enrollment-code" type="password" autocomplete="off" maxlength="128" spellcheck="false" autocapitalize="off" hidden>
         <label for="password" id="password-title">Mật khẩu</label>
         <input id="password" name="password" type="password" autocomplete="current-password" maxlength="128" required>
         <p id="notice" role="status"></p>

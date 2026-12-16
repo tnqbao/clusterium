@@ -766,3 +766,61 @@ test("the command guide and typed help share the same role-scoped commands", asy
     assert.equal(work.get("output").children.length, 0, "Ctrl+L still clears the terminal");
   }
 });
+
+test("owner sets named user scope before receiving a code that clears on Back", async () => {
+  const code = "f".repeat(64);
+  const account = {username:"ops-member", namespaces:["storefront"], permissions:["pods","logs"]};
+  let created = false;
+  const work = await workspace("?mode=private", {pathname:"/settings", reply(call) {
+    if (call.url.endsWith("/session")) return {status:200, data:{login:"admin", admin:true, userManagement:true, namespaces:["storefront"]}};
+    if (!call.url.endsWith("/users")) return;
+    if (call.method === "GET") return {status:200, data:{items:created ? [account] : [], namespaces:["storefront","billing"], permissions:["pods","logs"]}};
+    if (call.method === "POST") {
+      assert.deepEqual(JSON.parse(call.body!), account);
+      created = true;
+      return {status:200, data:{code, item:account}};
+    }
+  }});
+
+  const get = work.get;
+  assert.equal(get("console-users").hidden, false);
+  assert.equal(get("account-access").hidden, true);
+  get("new-username").value = account.username;
+  const create = get("user-create").onsubmit!;
+  await create({preventDefault() {}});
+  assert.equal(created, false);
+  get("user-namespaces").children[0].children[0].checked = true;
+  get("user-permissions").children[1].children[0].checked = true;
+  await create({preventDefault() {}});
+  assert.equal(get("account-secret").textContent, code);
+  assert.doesNotMatch(JSON.stringify(work.navigations), new RegExp(code));
+  work.navigate("/");
+  assert.equal(get("account-secret").textContent, "");
+  assert.equal(get("console-users").hidden, true);
+});
+
+test("personal account only displays its allowed controls and ends the account session at sign-out", async () => {
+  const work = await workspace("?mode=private", {reply(call) {
+    if (call.url.endsWith("/session")) return {status:200, data:{
+      login:"user", admin:false, username:"ops-member", userManagement:true, accountManagement:true,
+      namespaces:["storefront"], permissions:["pods","events"], logControls:["load","dock"],
+    }};
+    if (call.url.endsWith("/account/tokens")) return {status:200, data:{items:[], namespaces:["storefront"], permissions:["pods","events"]}};
+    if (call.url.endsWith("/ops/auth/account")) return {status:204};
+  }});
+
+  const help = await work.submit("help");
+  assert.doesNotMatch(help, /kubectl (logs|scale|rollout|get (deployments|services))|update-key|init-key/);
+  assert.match(help, /kubectl get events/);
+  assert.equal(work.get("log-dock-slot").children.length, 0);
+  work.navigate("/settings");
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(work.get("console-users").hidden, true);
+  assert.equal(work.get("account-access").hidden, false);
+  assert.equal(work.get("token-namespaces").children.length, 1);
+  assert.equal(work.calls.some(call => call.url.endsWith("/users")), false);
+  work.navigate("/");
+  await work.submit("clusterium logout");
+  assert.equal(work.calls.at(-1)?.url, "/ops/auth/account");
+  assert.equal(work.calls.at(-1)?.method, "DELETE");
+});
