@@ -447,6 +447,7 @@ el("previous").onchange = clearLog;
 el("container").onchange = () => { el("previous").checked = false; clearLog(); };
 el("clear-log").onclick = clearLog;
 async function loadPodLogs(stopSignal) {
+  const maxLogBytes = 64 * 1024;
   const load = el("load");
   if (!load || !logAccess) return;
   clearLog();
@@ -464,9 +465,9 @@ async function loadPodLogs(stopSignal) {
   try {
     const response = await request(url, signal);
     if (!/^text\/plain(?:;|$)/i.test(response.headers.get("Content-Type") || "")) throw new Error("Expected plain text");
-    if (Number(response.headers.get("Content-Length")) > 65536 || !response.body) throw new Error("Invalid response");
+    if (Number(response.headers.get("Content-Length")) > maxLogBytes || !response.body) throw new Error("Invalid response");
     const reader = response.body.getReader();
-    const bytes = new Uint8Array(65536);
+    const bytes = new Uint8Array(maxLogBytes);
     let size = 0;
     for (;;) {
       const chunk = await reader.read();
@@ -1532,7 +1533,7 @@ window.addEventListener("pageshow", e => { if (e.persisted && privateView) refre
 el("viewer-logout").onclick = async () => {
   el("viewer-logout").disabled = true;
   try {
-    await fetchViewer("DELETE");
+    await signOutViewer();
     // Clear retained Pod details and restore the public map.
     location.replace("/");
   } catch {
@@ -1544,11 +1545,10 @@ updatePreferences();
 renderNamespaceOptions();
 if (privateView) refresh(true);
 
-async function fetchViewer(method, body) {
-  const headers = { "X-Clusterium-Console": "1" };
-  if (body) headers["Content-Type"] = "application/json";
+async function signOutViewer() {
   const response = await fetch("/ops/auth/view", {
-    method, headers, body, credentials: "same-origin", redirect: "error",
+    method: "DELETE", headers: { "X-Clusterium-Console": "1" },
+    credentials: "same-origin", redirect: "error",
     cache: "no-store", signal: AbortSignal.timeout(15000),
   });
   if (!response.ok) {

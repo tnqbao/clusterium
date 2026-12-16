@@ -57,12 +57,8 @@ func parseFilterParams(r *http.Request) (filterParams, error) {
 		if err != nil || v < 0 {
 			return filterParams{}, fmt.Errorf("invalid limit %q", raw)
 		}
-		if v == 0 {
-			p.limit = defaultListLimit
-		} else if v > maxListLimit {
-			p.limit = maxListLimit
-		} else {
-			p.limit = v
+		if v > 0 {
+			p.limit = min(v, maxListLimit)
 		}
 	}
 
@@ -70,24 +66,20 @@ func parseFilterParams(r *http.Request) (filterParams, error) {
 }
 
 func paginate[T any](items []T, offset, limit int) ListResponse[T] {
-	total := len(items)
-	if offset >= total {
-		return ListResponse[T]{
-			Items:  []T{},
-			Total:  total,
-			Offset: offset,
-			Limit:  limit,
-		}
-	}
-	end := min(offset+limit, total)
-	paged := make([]T, end-offset)
-	copy(paged, items[offset:end])
-	return ListResponse[T]{
-		Items:  paged,
-		Total:  total,
+	page := ListResponse[T]{
+		Items:  []T{},
+		Total:  len(items),
 		Offset: offset,
 		Limit:  limit,
 	}
+	if offset >= page.Total {
+		return page
+	}
+
+	end := min(offset+limit, page.Total)
+	page.Items = append(page.Items, items[offset:end]...)
+
+	return page
 }
 
 func indexEntities(entities []model.Entity) map[string]model.Entity {
@@ -101,7 +93,10 @@ func indexEntities(entities []model.Entity) map[string]model.Entity {
 }
 
 func filterEntities(entities []model.Entity, p filterParams, kindMatch func(model.Entity) bool) []model.Entity {
-	byUID := indexEntities(entities)
+	var byUID map[string]model.Entity
+	if p.workload != "" {
+		byUID = indexEntities(entities)
+	}
 	out := make([]model.Entity, 0)
 	for _, e := range entities {
 		if kindMatch != nil && !kindMatch(e) {
@@ -273,7 +268,11 @@ func normalizeSnapshotSlices(snap model.Snapshot) model.Snapshot {
 }
 
 func filterFlows(snap model.Snapshot, p filterParams) []model.Aggregate {
-	byUID := indexEntities(snap.Entities)
+	matchEndpoints := p.namespace != "" || p.workload != ""
+	var byUID map[string]model.Entity
+	if matchEndpoints {
+		byUID = indexEntities(snap.Entities)
+	}
 	out := make([]model.Aggregate, 0, len(snap.Flows))
 	for _, fl := range snap.Flows {
 		if p.node != "" && fl.Flow.Node != p.node {
@@ -285,10 +284,8 @@ func filterFlows(snap model.Snapshot, p filterParams) []model.Aggregate {
 			!strings.EqualFold(fl.Flow.Direction, p.typ) {
 			continue
 		}
-		if p.namespace != "" || p.workload != "" {
-			if !flowEndpointMatches(fl, p, byUID) {
-				continue
-			}
+		if matchEndpoints && !flowEndpointMatches(fl, p, byUID) {
+			continue
 		}
 		out = append(out, fl)
 	}

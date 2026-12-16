@@ -185,6 +185,18 @@ func TestControllerWatchOverflowFailsClosed(t *testing.T) {
 	}
 }
 
+func TestCachedEntityBytesIncludesMetadata(t *testing.T) {
+	obj := &cachedEntity{
+		ObjectMeta: metav1.ObjectMeta{Name: "pod", Namespace: "ns", UID: "u", ResourceVersion: "42"},
+		entity:     model.Entity{UID: "u", PodFailure: "error"},
+	}
+	const metadataBytes = 3 + 2 + 1 + 2
+	want := model.EstimatedEntityBytes(obj.entity) + metadataBytes
+	if got := cachedEntityBytes(obj); got != want {
+		t.Fatalf("cachedEntityBytes = %d; want %d", got, want)
+	}
+}
+
 func TestInventoryLimitsAndGlobalReservation(t *testing.T) {
 	pod := func(name string) *cachedEntity {
 		t.Helper()
@@ -195,7 +207,7 @@ func TestInventoryLimitsAndGlobalReservation(t *testing.T) {
 		return x.(*cachedEntity)
 	}
 	a, b := pod("a"), pod("b")
-	budget := &inventoryBudget{limit: int64(entityBytes(a))}
+	budget := &inventoryBudget{limit: int64(cachedEntityBytes(a))}
 	first := newInventory(10, maxResourceBytes, budget)
 	second := newInventory(10, maxResourceBytes, budget)
 	defer first.release()
@@ -215,7 +227,7 @@ func TestInventoryLimitsAndGlobalReservation(t *testing.T) {
 	if _, err := second.put(big); !errors.Is(err, errCapacity) {
 		t.Fatalf("object limit err=%v", err)
 	}
-	if second.entries["ns/b"].object != b || budget.used.Load() != int64(entityBytes(b)) {
+	if second.entries["ns/b"].object != b || budget.used.Load() != int64(cachedEntityBytes(b)) {
 		t.Fatal("failed update modified inventory or budget")
 	}
 }
