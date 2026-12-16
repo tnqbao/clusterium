@@ -119,9 +119,9 @@ Origin and WebSocket upgrades. Do not serve this host over plain HTTP.
 
    The renderer is offline and does not create DNS records, certificates or
    a console Deployment. When changing hosts update the console origin too.
-   Do not overlap existing host routes. The dashboard (`/`) and Settings
-   (`/settings`) each need an **Exact** route to the console. On existing
-   installations, add the Settings route for direct links and refreshes.
+   Do not overlap existing host routes. The dashboard (`/`), Settings
+   (`/settings`) and Viewer sign-in (`/sign-in`) each need an **Exact** route
+   to the console. Add both new routes on existing installations.
    Keep the `/ops` prefix for console assets, sign-in and authenticated APIs.
    Exact `/__map` rewrites to Core `/`; static assets, models and
    topology/stream requests go directly to Core. Keep access restrictions
@@ -135,7 +135,8 @@ Origin and WebSocket upgrades. Do not serve this host over plain HTTP.
    ```
 
 4. Open the returned HTTPS link within 15 minutes. Use username `viewer`,
-   set a unique password (15–128 UTF-8 bytes), then sign in at `/ops/`.
+   set a unique password (15–128 UTF-8 bytes), then sign in at `/sign-in`. After sign-in,
+   select a Pod on the main dashboard, choose **Logs** and **Load logs**.
    A Viewer session lasts up to ten minutes and grants scoped Pod logs.
    Check the logged-out map has no log controls and the signed-in terminal
    can list authorized Pods. Signing in again replaces the prior session.

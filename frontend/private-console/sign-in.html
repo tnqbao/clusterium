@@ -1,19 +1,36 @@
 <!doctype html>
-<html lang="vi"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="referrer" content="no-referrer"><meta name="color-scheme" content="dark">
-<title>Đăng nhập · Clusterium Ops</title>
-<link rel="stylesheet" href="style.css"><script defer src="sign-in.js"></script>
-</head><body>
-<header><div class="brand">Cluster<span>ium</span></div><strong>Ops console</strong></header>
-<main class="sign-in">
- <form id="sign-in">
-  <h1 id="title">Đăng nhập console</h1>
-  <p id="intro">Đăng nhập tài khoản Viewer để xem pod và log. Control vẫn có bước xác thực riêng.</p>
-  <label>Username <input id="username" name="username" value="viewer" autocomplete="username" maxlength="64" required></label>
-  <label id="password-label">Password <input id="password" name="password" type="password" autocomplete="current-password" maxlength="128" required></label>
-  <p id="notice" role="status"></p>
-  <button id="go" class="primary" type="submit">Đăng nhập</button>
- </form>
-</main>
-</body></html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="dark">
+  <title>Đăng nhập · Clusterium</title>
+  <link rel="stylesheet" href="/ops/style.css">
+  <script defer src="/ops/sign-in.js"></script>
+</head>
+<body>
+  <main class="sign-in">
+    <section class="sign-in-card" aria-labelledby="title">
+      <div class="brand sign-in-brand">
+        <img src="/clusterium-icon.png" width="40" height="40" alt="">
+        <strong>Cluster<span>ium</span></strong>
+      </div>
+      <h1 id="title">Đăng nhập Viewer</h1>
+      <p id="intro">Xem thông tin và log Pod ngay trên bản đồ.</p>
+      <form id="sign-in" aria-describedby="intro">
+        <label for="username" id="username-title">Tên đăng nhập</label>
+        <input id="username" name="username" value="viewer" autocomplete="username" maxlength="64" required>
+        <label for="password" id="password-title">Mật khẩu</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" maxlength="128" required>
+        <p id="notice" role="status"></p>
+        <button id="go" class="primary" type="submit">Đăng nhập</button>
+      </form>
+      <a class="sign-in-back" href="/">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 8h-9m4-4.2L3.3 8l4.2 4.2"/></svg>
+        <span id="back-title">Về bản đồ</span>
+      </a>
+    </section>
+  </main>
+</body>
+</html>
