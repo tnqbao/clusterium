@@ -4,7 +4,7 @@ const labels = {
   vi: {
     tab: "Đăng nhập · Clusterium", title: "Đăng nhập Viewer",
     intro: "Xem thông tin và log Pod ngay trên bản đồ.",
-    username: "Tên đăng nhập", password: "Mật khẩu", back: "Truy cập với tư cách khách",
+    username: "Tên đăng nhập", password: "Mật khẩu", back: "Vào với tư cách khách",
     keyTitle: "Đăng nhập bằng khóa", keyIntro: "Nhập khóa truy cập Clusterium.", keyLabel: "Khóa truy cập",
     useKey: "Đăng nhập bằng khóa", usePassword: "Đăng nhập bằng mật khẩu",
     badKey: "Khóa không hợp lệ hoặc đã hết hạn.",

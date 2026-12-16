@@ -138,8 +138,8 @@ dialog .actions { justify-content: flex-end; margin-bottom: 0; }
 }
 .sign-in #password-title { margin-top: 6px; }
 .sign-in :is(input, button, a):focus-visible { outline: 2px solid var(--mint); outline-offset: 3px; }
-.sign-in #notice { margin: 0; color: #ffd0c8; overflow-wrap: anywhere; }
-.sign-in #notice:empty { display: none; }
+.sign-in :is(#notice, #key-notice) { margin: 0; color: #ffd0c8; overflow-wrap: anywhere; }
+.sign-in :is(#notice, #key-notice):empty { display: none; }
 .sign-in button.primary {
   width: 100%;
   min-height: 44px;
@@ -151,24 +151,42 @@ dialog .actions { justify-content: flex-end; margin-bottom: 0; }
 }
 .sign-in button.primary:hover:not(:disabled) { background: #a8f3e2; }
 .sign-in button.primary:disabled { cursor: wait; }
-.sign-in-back {
-  display: flex;
-  min-height: 44px;
-  justify-content: center;
-  align-items: center;
-  gap: 7px;
-  margin-top: 16px;
-  border-top: 1px solid var(--line);
-  padding-top: 9px;
+.sign-in-method {
+  display: grid;
+  min-height: 40px;
+  place-items: center;
+  margin-top: 8px;
   color: var(--muted);
   text-decoration: none;
 }
-.sign-in-back:hover { color: var(--mint); }
+.sign-in-method:hover { color: var(--mint); text-decoration: underline; }
+.sign-in-guest-area {
+  margin-top: 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.sign-in-guest {
+  box-sizing: border-box;
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border: 1px solid #37515d;
+  border-radius: 8px;
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: none;
+}
+.sign-in-guest svg { flex: 0 0 auto; color: var(--muted); }
+.sign-in-guest:hover { border-color: #68b2a3; background: #1b373c; }
+.sign-in-guest:hover svg { color: var(--mint); }
 @media (max-height: 560px) {
-  .sign-in { padding-block: 14px; }
-  .sign-in-card { padding-block: 20px; }
-  .sign-in-brand, .sign-in #intro { margin-bottom: 18px; }
-  .sign-in-back { margin-top: 12px; }
+  .sign-in { padding-block: 12px; }
+  .sign-in-card { padding-block: 18px; }
+  .sign-in-brand, .sign-in #intro { margin-bottom: 14px; }
+  .sign-in-guest-area { margin-top: 8px; padding-top: 10px; }
 }
 
 .settings-trigger { display: grid; place-items: center; min-width: 32px; height: 32px; padding: 4px 6px; }
