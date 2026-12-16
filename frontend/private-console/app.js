@@ -110,7 +110,26 @@ const copyVI = {
   "Back to map": "Về bản đồ",
   "Language": "Ngôn ngữ",
   "Monitoring": "Giám sát",
-  "Live traffic (eBPF)": "Traffic trực tiếp (eBPF)",
+  "Show traffic on this map": "Hiển thị lưu lượng trên bản đồ này",
+  "Cluster-wide eBPF capture": "Thu thập eBPF toàn cluster",
+  "Refresh status": "Làm mới trạng thái",
+  "Pausing stops traffic collection on configured nodes for everyone. Resource discovery continues. Changes can take a few minutes.": "Tạm dừng sẽ ngừng thu thập lưu lượng trên các node đã cấu hình cho mọi người. Tài nguyên vẫn được cập nhật. Có thể mất vài phút để áp dụng.",
+  "Requested: on": "Đã yêu cầu: bật",
+  "Requested: paused": "Đã yêu cầu: tạm dừng",
+  "Pause capture": "Tạm dừng thu thập",
+  "Resume capture": "Tiếp tục thu thập",
+  "Pause traffic capture across the cluster?": "Tạm dừng thu thập lưu lượng trên toàn cluster?",
+  "Resume traffic capture across the cluster?": "Tiếp tục thu thập lưu lượng trên toàn cluster?",
+  "Saving…": "Đang lưu…",
+  "Request saved. Refresh to check agent reports.": "Đã lưu yêu cầu. Làm mới để xem báo cáo của agent.",
+  "Another change was saved first. Refresh and review it before retrying.": "Đã có thay đổi khác. Làm mới và kiểm tra trước khi thử lại.",
+  "Capture control is unavailable or not configured.": "Chưa cấu hình hoặc không thể điều khiển thu thập lưu lượng.",
+  "Change not confirmed. Refresh before retrying.": "Chưa xác nhận được thay đổi. Làm mới trước khi thử lại.",
+  "Cluster-wide status unverified.": "Chưa xác minh được trạng thái toàn cluster.",
+  "Reporting nodes (last 60s)": "Node gửi báo cáo (60 giây qua)",
+  "capturing": "đang thu thập",
+  "paused": "tạm dừng",
+  "other": "khác",
   "On": "Bật",
   "Off": "Tắt",
   "When off, the map still updates resources but hides traffic lines and vehicles.": "Khi tắt, bản đồ vẫn cập nhật tài nguyên nhưng ẩn đường và xe.",
@@ -206,6 +225,7 @@ function updatePreferences() {
   el("open-command-guide").title = tr("Terminal commands");
   el("show-traffic").setAttribute("aria-checked", String(prefs.traffic));
   el("traffic-state").textContent = tr(prefs.traffic ? "On" : "Off");
+  renderCaptureControl();
   try { localStorage.setItem("clusterium.display.v1", JSON.stringify(prefs)); } catch {}
   syncMapPreferences();
   if (el("terminal-scope").textContent) { syncPrompt(); syncComposer(); }
@@ -262,6 +282,115 @@ function receiveMapSetting(data) {
 
 const settingsPath = "/settings";
 
+let captureSetting, captureRequest, captureReport, captureNotice = "";
+
+function renderCaptureControl() {
+  const enabled = captureSetting?.enabled;
+  el("capture-target").textContent = captureSetting ? tr(enabled ? "Requested: on" : "Requested: paused") : tr("Unknown");
+  el("capture-feedback").textContent = tr(captureNotice);
+  el("capture-change").textContent = tr(enabled ? "Pause capture" : "Resume capture");
+  el("capture-question").textContent = tr(enabled ? "Pause traffic capture across the cluster?" : "Resume traffic capture across the cluster?");
+  el("capture-change").hidden = !captureSetting || !el("capture-review").hidden;
+  el("capture-refresh").disabled = Boolean(captureRequest);
+
+  const report = captureReport;
+  const counts = report ? fmtTime(report.at) + " · " + tr("Reporting nodes (last 60s)") + ": " +
+    report.active + " " + tr("capturing") + ", " + report.paused + " " + tr("paused") + ", " +
+    report.other + " " + tr("other") + ". " : "";
+  el("capture-observed").textContent = captureSetting ? counts + tr("Cluster-wide status unverified.") : "";
+}
+
+// A heartbeat list is not a census. Never infer that all nodes applied a write.
+async function recentCaptureReport(signal) {
+  const response = await fetch("/api/v1/agents?limit=100", {
+    method: "GET", signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+    mode: "same-origin", credentials: "omit", cache: "no-store", redirect: "error",
+  });
+  if (!response.ok) return;
+  const {items, total, offset} = await response.json();
+  if (!Array.isArray(items) || items.length > 100 || total !== items.length || offset !== 0) return;
+
+  const at = Date.now();
+  const nodes = new Map();
+  for (const agent of items) {
+    const seen = Date.parse(agent.last_seen);
+    if (!agent.node || !(seen <= at && at - seen <= 60_000)) continue;
+    const previous = nodes.get(agent.node);
+    if (!previous || previous.seen < seen) nodes.set(agent.node, {seen, capability: agent.capability});
+    else if (previous.seen === seen && previous.capability !== agent.capability) previous.capability = "unknown";
+  }
+  if (!nodes.size) return;
+
+  let active = 0, paused = 0;
+  for (const {capability} of nodes.values()) {
+    if (capability === "ebpf:cgroup_skb") active++;
+    if (capability === "paused") paused++;
+  }
+
+  return {at, active, paused, other: nodes.size - active - paused};
+}
+
+function syncCaptureControl(allowed = admin) {
+  captureRequest?.abort();
+  captureRequest = captureSetting = captureReport = undefined;
+  el("capture-review").hidden = true;
+  el("capture-control").hidden = !privateView || !allowed || el("settings").hidden;
+  if (!el("capture-control").hidden) requestCaptureSetting();
+}
+
+async function requestCaptureSetting(change) {
+  if (captureRequest || !privateView || !admin || el("capture-control").hidden) return;
+  const active = new AbortController();
+  captureRequest = active;
+  captureSetting = captureReport = undefined;
+  captureNotice = change ? "Saving…" : "Loading…";
+  el("capture-review").hidden = true;
+  renderCaptureControl();
+  try {
+    const response = change
+      ? await request("/traffic-capture", active.signal, "PUT", JSON.stringify(change))
+      : await request("/traffic-capture", active.signal);
+    const result = await response.json();
+    if (active.signal.aborted) return;
+    if (typeof result?.enabled !== "boolean" || typeof result.resourceVersion !== "string" ||
+        !result.resourceVersion || (change && result.enabled !== change.enabled)) throw new Error("Invalid capture setting");
+
+    captureNotice = change ? "Request saved. Refresh to check agent reports." : "";
+    const report = await recentCaptureReport(active.signal).catch(() => undefined);
+    if (active.signal.aborted) return;
+
+    captureSetting = result;
+    captureReport = report;
+  } catch (error) {
+    if (active.signal.aborted) return;
+    if (error.status === 401) { loseViewer(); return; }
+    if (error.status === 409) captureNotice = "Another change was saved first. Refresh and review it before retrying.";
+    else captureNotice = change ? "Change not confirmed. Refresh before retrying." : "Capture control is unavailable or not configured.";
+  } finally {
+    if (captureRequest === active) {
+      captureRequest = undefined;
+      renderCaptureControl();
+    }
+  }
+}
+
+el("capture-refresh").onclick = () => requestCaptureSetting();
+el("capture-change").onclick = () => {
+  if (!captureSetting || captureRequest) return;
+  el("capture-review").hidden = false;
+  renderCaptureControl();
+  el("capture-cancel").focus();
+};
+el("capture-cancel").onclick = () => {
+  el("capture-review").hidden = true;
+  renderCaptureControl();
+  el("capture-change").focus();
+};
+el("capture-confirm").onclick = () => {
+  if (!captureSetting || el("capture-review").hidden) return;
+  return requestCaptureSetting({enabled: !captureSetting.enabled, resourceVersion: captureSetting.resourceVersion});
+};
+
 function updatePageTitle() {
   document.title = el("settings").hidden ? "Clusterium" : tr("Settings") + " · Clusterium";
 }
@@ -279,6 +408,7 @@ function renderSettingsPage() {
   updatePageTitle();
   syncKeyPanel();
   if (!open) {
+    syncCaptureControl();
     clearTimeout(settingTimer);
     settingRequest = undefined;
     el("open-settings").focus();
@@ -292,6 +422,7 @@ function renderSettingsPage() {
   settingReady = false;
   settingDraftDirty = false;
   mapSettingControls(false);
+  syncCaptureControl();
   requestMapSetting("read");
 }
 
@@ -865,6 +996,7 @@ function loseViewer() {
   scopedPermissions = undefined;
   viewer = false;
   admin = false;
+  syncCaptureControl();
   setInspector(false);
   installLogControls(undefined);
   resetInventory();
@@ -900,6 +1032,7 @@ async function refresh(session = false, inventory = true, stopSignal) {
       scopedPermissions = identity.login === "scoped" ? new Set(Array.isArray(identity.permissions) ? identity.permissions : []) : undefined;
       installLogControls(!scopedPermissions || scopedPermissions.has("logs") ? identity.logControls : undefined);
       clearTimeout(viewerTimer);
+      syncCaptureControl();
       const remaining = Date.parse(identity.viewExpiresAt) - Date.now();
       if (Number.isFinite(remaining)) viewerTimer = setTimeout(loseViewer, Math.max(0, remaining));
       el("identity").textContent = identity.login;
@@ -1771,6 +1904,7 @@ window.addEventListener("pagehide", () => {
   interruptCommand();
   closeAdminAuth(false);
   dismissAdminConfirmation(false);
+  syncCaptureControl(false);
   inventoryRequest?.abort();
   clearLog();
   el("control-password").value = "";

@@ -241,6 +241,83 @@ test("Settings deep links wait for the map, preserve shared mode and ignore stal
   assert.deepEqual(work.requests, []);
 });
 
+test("capture control is absent in public, shared and viewer settings, and never follows map visibility", async () => {
+  for (const search of ["", "?share=view&mode=private", "?mode=private"]) {
+    const work = await workspace(search, {pathname: "/settings"});
+    assert.equal(work.get("capture-control").hidden, true);
+    work.get("show-traffic").onclick!();
+    work.get("capture-refresh").onclick!();
+    assert.ok(!work.requests.some(url => url.includes("traffic-capture") || url.includes("/agents")));
+    work.navigate("/");
+  }
+});
+
+test("capture changes require inline confirmation and distinguish requested state from recent node reports", async () => {
+  const path = "/ops/private-console/v1/traffic-capture";
+  const work = await workspace("?mode=private", {admin: true, reply: ({url, method}) => {
+    if (url === path) return {status: 200, data: {enabled: method === "GET", resourceVersion: method === "GET" ? "v7" : "v8"}};
+    if (url === "/api/v1/agents?limit=100") {
+      const report = (node: string, capability: string, age: number) => ({
+        node, capability, last_seen: new Date(Date.now() - age).toISOString(),
+      });
+      const items = [
+        report("a", "paused", 4000), report("a", "ebpf:cgroup_skb", 100),
+        report("b", "draining", 100), report("c", "paused", 100),
+        report("gone", "paused", 80_000),
+      ];
+
+      return {status: 200, data: {items, total: items.length, offset: 0}};
+    }
+  }});
+  assert.ok(!work.requests.includes(path));
+  work.get("open-settings").onclick!();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(work.get("capture-target").textContent, "Requested: on");
+  assert.match(work.get("capture-observed").textContent, /1 capturing, 1 paused, 1 other/);
+  const writes = () => work.calls.filter(call => call.method === "PUT");
+  work.get("show-traffic").onclick!();
+  work.get("capture-change").onclick!();
+  assert.match(work.get("capture-question").textContent, /Pause/);
+  work.get("capture-cancel").onclick!();
+  work.get("capture-confirm").onclick!();
+  assert.equal(writes().length, 0);
+  work.get("capture-change").onclick!();
+  await work.get("capture-confirm").onclick!();
+  assert.equal(writes().length, 1);
+  assert.equal(writes()[0].url, path);
+  assert.equal(writes()[0].headers["X-Clusterium-Console"], "1");
+  assert.equal(writes()[0].headers["Content-Type"], "application/json");
+  assert.deepEqual(JSON.parse(writes()[0].body!), {enabled: false, resourceVersion: "v7"});
+  assert.equal(work.get("capture-target").textContent, "Requested: paused");
+  assert.match(work.get("capture-observed").textContent, /Cluster-wide status unverified/);
+  work.get("capture-change").onclick!();
+  work.navigate("/");
+  assert.equal(work.get("capture-control").hidden, true);
+  work.get("capture-confirm").onclick!();
+  assert.equal(writes().length, 1);
+});
+
+test("capture settings reject stale writes and hide the action when the control is unavailable", async () => {
+  let status = 200;
+  const work = await workspace("?mode=private", {pathname: "/settings", admin: true, reply: ({url, method}) => {
+    if (url.endsWith("/traffic-capture")) return {status: method === "PUT" ? 409 : status,
+      data: {enabled: false, resourceVersion: "opaque"}};
+    if (url.includes("/agents")) return {status: 503};
+  }});
+  assert.equal(work.get("capture-observed").textContent, "Cluster-wide status unverified.");
+  work.get("capture-change").onclick!();
+  await work.get("capture-confirm").onclick!();
+  const change = work.calls.find(call => call.method === "PUT");
+  assert.deepEqual(JSON.parse(change!.body!), {enabled: true, resourceVersion: "opaque"});
+  assert.match(work.get("capture-feedback").textContent, /Another change/);
+  assert.equal(work.get("capture-change").hidden, true);
+  status = 503;
+  await work.get("capture-refresh").onclick!();
+  assert.match(work.get("capture-feedback").textContent, /not configured/);
+  assert.equal(work.get("capture-change").hidden, true);
+  work.navigate("/");
+});
+
 test("Viewer can list Pods and see readiness and restart counts in the actual terminal", async () => {
   const work = await workspace("?mode=private");
   const result = await work.submit("kubectl get pods -A");
