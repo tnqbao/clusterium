@@ -8,6 +8,7 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="docs/images/clusterium-v1-demo.gif">Watch the demo</a> ·
   <a href="docs/install.md">Installation guide</a> ·
+  <a href="docs/verify-release.md">Verify downloads</a> ·
   <a href="docs/architecture.md">Architecture</a>
 </p>
 
