@@ -41,7 +41,13 @@ class Element {
   onsubmit?: (event: { preventDefault(): void }) => Promise<void>;
   setAttribute(name: string, value: string) { this.attrs.set(name, value); }
   addEventListener() {}
-  querySelectorAll() { return []; }
+  checked = false;
+  disabled = false;
+  querySelectorAll(selector = ""): Element[] {
+    if (selector === "input:checked") return this.children.flatMap(label => label.children.filter(input => input.checked));
+
+    return [];
+  }
   querySelector() { return new Element(); }
   remove() {}
   append(...nodes: Element[]) { this.children.push(...nodes); }
@@ -244,6 +250,83 @@ test("Viewer can list Pods and see readiness and restart counts in the actual te
     "/ops/private-console/v1/namespaces/storefront/pods",
     "/ops/private-console/v1/namespaces/storefront/pods",
   ]);
+});
+
+test("owner keys are scoped before issue, disclosed once, and cleared on Back", async () => {
+  const item = {id: "0".repeat(32), name: "support", namespaces: ["storefront"], permissions: ["pods", "logs"], expiresAt: "2030-01-01T01:00:00Z"};
+  const raw = "a".repeat(64);
+  let issued = false;
+  const work = await workspace("?mode=private", {pathname: "/settings", reply(call) {
+    if (call.url.endsWith("/session")) return {status: 200, data: {login: "admin", admin: true, keyManagement: true, namespaces: item.namespaces}};
+    if (!call.url.endsWith("/keys")) return;
+    if (call.method === "GET") return {status: 200, data: {
+      namespaces: ["storefront", "billing"], permissions: ["pods", "logs", "events"], items: issued ? [item] : [],
+    }};
+    if (call.method === "DELETE") return {status: 204};
+    issued = true;
+
+    return {status: 200, data: {key: raw, item}};
+  }});
+  const get = work.get;
+  assert.equal(get("access-keys").hidden, false);
+  get("key-name").value = item.name;
+  get("key-hours").value = "12";
+  const grant = get("key-grant");
+  await grant.onsubmit!({ preventDefault() {} });
+  assert.equal(issued, false);
+  assert.match(get("keys-note").textContent, /namespace/);
+  const pods = get("key-permissions").children[0].children[0];
+  assert.equal(pods.checked && pods.disabled, true);
+  get("key-scopes").children[0].children[0].checked = true;
+  get("key-permissions").children[1].children[0].checked = true;
+  await grant.onsubmit!({ preventDefault() {} });
+  const post = work.calls.find(call => call.method === "POST")!;
+  assert.equal(post.url, "/ops/private-console/v1/keys");
+  assert.equal(post.headers["Content-Type"], "application/json");
+  assert.deepEqual(JSON.parse(post.body!), {name: item.name, ttlHours: 12, namespaces: item.namespaces, permissions: item.permissions});
+  assert.equal(get("issued-value").textContent, raw);
+  assert.ok(!get("output").content().includes(raw));
+  assert.ok(!JSON.stringify(work.calls).includes(raw));
+  work.navigate("/");
+  assert.equal(get("issued-value").textContent, "");
+  assert.equal(get("access-keys").hidden, true);
+  work.navigate("/settings");
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(get("issued-value").textContent, "");
+  assert.ok(get("key-list").content().includes(item.name));
+  const confirm = get("key-list").children[0].children[2];
+  await confirm.children[2].onclick!();
+  const revoke = work.calls.find(call => call.method === "DELETE")!;
+  assert.deepEqual(JSON.parse(revoke.body!), {id: item.id});
+  work.navigate("/");
+});
+
+test("a scoped key gets only its allowed reads, not owner, write or log controls", async () => {
+  const work = await workspace("?mode=private", {reply(call) {
+    if (call.url.endsWith("/session")) return {status: 200, data: {
+      login: "scoped", admin: false, keyManagement: true, namespaces: ["storefront"],
+      permissions: ["pods", "events"], logControls: ["load", "dock"],
+    }};
+    if (call.url.endsWith("/auth/key")) return {status: 204};
+  }});
+  work.navigate("/settings");
+  assert.equal(work.get("access-keys").hidden, true);
+  work.navigate("/");
+  const help = await work.submit("help");
+  assert.match(help, /kubectl get events -n NAMESPACE/);
+  assert.match(help, /clusterium logout/);
+  assert.doesNotMatch(help, /kubectl (logs|scale|rollout|get (deployments|services))|update-key|init-key/);
+  assert.equal(work.get("log-dock-slot").children.length, 0);
+  const before = work.requests.length;
+  await work.submit("kubectl get services -n storefront");
+  await work.submit("kubectl scale deployment api --replicas=2 -n storefront");
+  await work.submit("kubectl get events -n billing");
+  assert.equal(work.requests.length, before);
+  await work.submit("kubectl get events -n storefront");
+  assert.equal(work.requests.at(-1), "/ops/private-console/v1/namespaces/storefront/events");
+  await work.submit("clusterium logout");
+  assert.equal(work.calls.at(-1)?.url, "/ops/auth/key");
+  assert.equal(work.calls.at(-1)?.method, "DELETE");
 });
 
 test("a shared workspace does not request Viewer data or create log controls", async () => {

@@ -129,6 +129,21 @@ dialog .actions { justify-content: flex-end; margin-bottom: 0; }
 .setting-group label { display: flex; align-items: center; gap: 8px; }
 .setting-group input[type=checkbox] { display: inline; width: auto; margin: 0; accent-color: var(--mint); }
 .setting-group p { margin: 0 0 4px; color: var(--muted); font-size: 13px; }
+#access-keys { min-width: 0; overflow-wrap: anywhere; }
+#key-grant { display: grid; gap: 10px; justify-items: start; }
+.key-fields { width: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px; }
+#key-grant .key-fields label { display: grid; gap: 4px; }
+#key-grant fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+#key-grant fieldset > div { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 4px; }
+#key-grant fieldset label { cursor: pointer; padding: 4px 0; }
+#key-issued { padding: 12px; background: var(--raised); border-radius: 8px; }
+#issued-value { display: block; margin: 10px 0; user-select: all; color: var(--mint); }
+#keys-note:empty { display: none; }
+#keys-note[data-error=true], #key-list summary { color: #ffaaa4; }
+#key-list { margin: 0; padding: 0; list-style: none; }
+#key-list li { display: grid; gap: 5px; padding: 10px 0; border-top: 1px solid var(--line); }
+#key-list summary { width: fit-content; cursor: pointer; }
+#key-list small { color: var(--muted); }
 .server-badge { justify-self: start; color: var(--mint); font-size: 11px; }
 
 .share-mode { display: grid; gap: 5px; margin-top: 10px; font-size: 13px; }
