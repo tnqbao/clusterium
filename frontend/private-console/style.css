@@ -20,7 +20,7 @@ button:hover:not(:disabled), summary:hover { background: #233c49; }
 button.primary, .sign-in-button, button[aria-pressed=true] { color: var(--mint); border-color: #3c776a; background: #1b3e3a; }
 button:disabled, select:disabled, input:disabled { opacity: .6; cursor: default; }
 :focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
-.topbar, .brand, .toolbar, .viewer-tools, .scope-picker, .panel-heading, .dock-bar, .dock-tab, .actions, #query-form, #admin-auth { display: flex; align-items: center; }
+.topbar, .brand, .toolbar, .viewer-tools, .scope-picker, .panel-heading, .dock-bar, .dock-tab, .actions, #query-form { display: flex; align-items: center; }
 .topbar { flex: 0 0 50px; min-width: 0; padding: 0 14px; gap: 14px; justify-content: space-between; border-bottom: 1px solid var(--line); z-index: 3; }
 .brand { flex-shrink: 0; gap: 8px; line-height: 1; color: var(--text); text-decoration: none; }
 .brand img { width: 32px; height: 32px; object-fit: contain; border-radius: 6px; }
@@ -138,8 +138,8 @@ dialog .actions { justify-content: flex-end; margin-bottom: 0; }
 }
 .sign-in #password-title { margin-top: 6px; }
 .sign-in :is(input, button, a):focus-visible { outline: 2px solid var(--mint); outline-offset: 3px; }
-.sign-in #notice { margin: 0; color: #ffd0c8; overflow-wrap: anywhere; }
-.sign-in #notice:empty { display: none; }
+.sign-in :is(#notice, #key-notice) { margin: 0; color: #ffd0c8; overflow-wrap: anywhere; }
+.sign-in :is(#notice, #key-notice):empty { display: none; }
 .sign-in button.primary {
   width: 100%;
   min-height: 44px;
@@ -151,24 +151,42 @@ dialog .actions { justify-content: flex-end; margin-bottom: 0; }
 }
 .sign-in button.primary:hover:not(:disabled) { background: #a8f3e2; }
 .sign-in button.primary:disabled { cursor: wait; }
-.sign-in-back {
-  display: flex;
-  min-height: 44px;
-  justify-content: center;
-  align-items: center;
-  gap: 7px;
-  margin-top: 16px;
-  border-top: 1px solid var(--line);
-  padding-top: 9px;
+.sign-in-method {
+  display: grid;
+  min-height: 40px;
+  place-items: center;
+  margin-top: 8px;
   color: var(--muted);
   text-decoration: none;
 }
-.sign-in-back:hover { color: var(--mint); }
+.sign-in-method:hover { color: var(--mint); text-decoration: underline; }
+.sign-in-guest-area {
+  margin-top: 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.sign-in-guest {
+  box-sizing: border-box;
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border: 1px solid #37515d;
+  border-radius: 8px;
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: none;
+}
+.sign-in-guest svg { flex: 0 0 auto; color: var(--muted); }
+.sign-in-guest:hover { border-color: #68b2a3; background: #1b373c; }
+.sign-in-guest:hover svg { color: var(--mint); }
 @media (max-height: 560px) {
-  .sign-in { padding-block: 14px; }
-  .sign-in-card { padding-block: 20px; }
-  .sign-in-brand, .sign-in #intro { margin-bottom: 18px; }
-  .sign-in-back { margin-top: 12px; }
+  .sign-in { padding-block: 12px; }
+  .sign-in-card { padding-block: 18px; }
+  .sign-in-brand, .sign-in #intro { margin-bottom: 14px; }
+  .sign-in-guest-area { margin-top: 8px; padding-top: 10px; }
 }
 
 .settings-trigger { display: grid; place-items: center; min-width: 32px; height: 32px; padding: 4px 6px; }
@@ -220,11 +238,6 @@ dialog .actions { justify-content: flex-end; margin-bottom: 0; }
 
 #terminal-role[data-admin=true] { color: var(--mint); }
 #admin-confirm-target { color: var(--text); font: 13px/1.55 var(--mono); overflow-wrap: anywhere; }
-#admin-auth { gap: 1ch; min-width: 0; align-items: baseline; }
-#admin-auth label { flex: none; color: var(--mint); }
-#admin-auth #admin-key { width: 100%; border: 0; padding: 0; margin: 0; font: inherit; background: transparent; }
-#admin-auth #admin-key:focus-visible { outline: none; }
-#admin-auth:focus-within label { text-decoration: underline; text-decoration-color: #568a83; text-underline-offset: 4px; }
 
 /* Single title bar and a continuous, scrollable Clusterium shell. */
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

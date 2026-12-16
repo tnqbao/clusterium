@@ -74,7 +74,7 @@ async function workspace(search: string, options: {pathname?: string; admin?: bo
     return elements.get(id)!;
   }
   focused = get("query");
-  get("dock").append(get("query"), get("admin-key"), get("output"));
+  get("dock").append(get("query"), get("output"));
   get("dock").inert = true;
   get("terminal-dock").dataset = {mode: "closed"};
   const viewport = {
@@ -198,19 +198,16 @@ async function workspace(search: string, options: {pathname?: string; admin?: bo
   };
 }
 
-test("Settings is a separate route; Back and Forward preserve the terminal without retaining a typed key", async () => {
+test("Settings is a separate route; Back and Forward preserve the terminal", async () => {
   const work = await workspace("?mode=private");
   const get = work.get;
   get("toggle").onclick!();
-  await work.submit("clusterium login");
-  get("admin-key").value = "masked fixture";
   get("open-settings").onclick!();
   assert.deepEqual(work.navigations, ["/settings?mode=private"]);
   assert.equal(get("settings").hidden, false);
   assert.equal(get("settings").open, false);
   assert.equal(get("workspace").hidden, true);
   assert.equal(get("terminal-dock").hidden, true);
-  assert.equal(get("admin-key").value, "");
   assert.equal(work.focused(), get("settings-title"));
 
   get("close-settings").onclick!();
@@ -452,15 +449,11 @@ test("dock retargets rapidly, restores expanded mode and retains the transcript 
   assert.deepEqual(work.dockMessages.at(-1), {mode: "expanded", inset: 320});
 });
 
-test("closing the tray clears masked credentials and mobile logs do not steal focus", async () => {
+test("opening mobile logs closes the tray without stealing focus", async () => {
   const work = await workspace("?mode=private");
   const toggle = work.get("toggle");
   const sideButton = work.get("log-dock-slot").children[0];
   toggle.onclick!();
-  await work.submit("clusterium login");
-  const key = work.get("admin-key");
-  assert.equal(work.focused(), key);
-  key.value = "masked fixture";
   const mode = work.get("terminal-dock").dataset as {mode: string};
   work.setMobile(true);
   sideButton.focus();
@@ -468,8 +461,6 @@ test("closing the tray clears masked credentials and mobile logs do not steal fo
   assert.equal(mode.mode, "closed");
   assert.equal(work.get("side").hidden, false);
   assert.equal(work.focused(), sideButton);
-  assert.equal(key.value, "");
-  assert.equal(work.get("admin-auth").hidden, true);
   toggle.onclick!();
   assert.equal(mode.mode, "compact");
   assert.equal(work.get("side").hidden, true);
@@ -594,28 +585,20 @@ test("Ctrl+C releases a pending public query and drops the stale iframe reply", 
   assert.deepEqual(work.requests, []);
 });
 
-test("admin login never sends inline arguments and accepts only the masked form", async () => {
+test("terminal opens the key sign-in page without sending or retaining inline credentials", async () => {
+  const guest = await workspace("?mode=guest");
+  await guest.submit("clusterium login");
+  assert.deepEqual(guest.navigations, ["/sign-in?method=key"]);
+  assert.deepEqual(guest.requests, []);
+
   const key = "a".repeat(64);
-  const work = await workspace("", {reply: call => call.url === "/ops/auth/key" ? {status: 204} : undefined});
-  assert.equal(work.type("clusterium login " + key), "");
-  assert.equal(work.get("query").value, "");
-  assert.equal(work.get("admin-key").value, "");
-  assert.equal(work.get("admin-auth").hidden, false);
-  assert.equal(work.key("ArrowUp"), false);
-  assert.deepEqual(work.requests, []);
-  assert.doesNotMatch(work.get("output").content(), /a{64}/);
-  const submit = work.get("admin-auth").onsubmit!;
-  work.get("admin-key").value = key;
-  await submit({preventDefault() {}});
-  assert.equal(work.get("admin-key").value, "");
-  assert.equal(work.get("query").value, "");
-  assert.deepEqual(work.navigations, ["/?mode=private"]);
-  assert.equal(work.calls.length, 1);
-  assert.deepEqual(JSON.parse(work.calls[0].body!), {key});
-  assert.equal(work.calls[0].method, "POST");
-  assert.equal(work.calls[0].headers["X-Clusterium-Console"], "1");
-  assert.equal(work.calls[0].headers["Content-Type"], "application/json");
-  assert.doesNotMatch(work.get("output").content(), /a{64}/);
+  const accidentalPaste = await workspace("?mode=guest");
+  assert.equal(accidentalPaste.type("clusterium login " + key), "");
+  assert.equal(accidentalPaste.get("query").value, "");
+  assert.equal(accidentalPaste.key("ArrowUp"), false);
+  assert.deepEqual(accidentalPaste.requests, []);
+  assert.deepEqual(accidentalPaste.navigations, ["/sign-in?method=key"]);
+  assert.doesNotMatch(accidentalPaste.get("output").content(), /a{64}/);
 });
 
 test("guest, share and Viewer cannot open privileged resources or prepare writes", async () => {
@@ -629,7 +612,7 @@ test("guest, share and Viewer cannot open privileged resources or prepare writes
     assert.equal(work.requests.length, requests);
     if (search.includes("share")) {
       assert.match(await work.submit("clusterium login"), /unavailable in the shared view/);
-      assert.equal(work.get("admin-auth").hidden, true);
+      assert.deepEqual(work.navigations, []);
     }
   }
 });
@@ -760,7 +743,7 @@ test("Admin asks for operator CLI rotation and logout uses an exact endpoint", a
   await work.submit("clusterium logout");
   assert.equal(work.calls.at(-1)?.method, "DELETE");
   assert.equal(work.calls.at(-1)?.url, "/ops/auth/key");
-  assert.deepEqual(work.navigations, ["/"]);
+  assert.deepEqual(work.navigations, ["/sign-in"]);
 });
 
 
@@ -797,10 +780,6 @@ test("clicking terminal output focuses the active input without stealing selecti
   work.clickDock(control);
   assert.equal(work.focused(), output);
 
-  await work.submit("clusterium login");
-  output.focus();
-  work.clickDock(line);
-  assert.equal(work.focused(), work.get("admin-key"));
   work.get("toggle").onclick!();
   work.clickDock(line);
   assert.equal(work.focused(), work.get("toggle"));

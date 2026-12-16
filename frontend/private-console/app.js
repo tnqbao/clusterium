@@ -4,10 +4,10 @@
 const el = id => document.getElementById(id);
 const urlParams = new URLSearchParams(location.search);
 const privateView = urlParams.get("mode") === "private" && !urlParams.has("share");
+el("workspace-home").href = privateView ? "/?mode=private" : urlParams.get("share") === "view" ? "/?share=view" : "/?mode=guest";
 
 const copyVI = {
   "Access keys": "Khóa truy cập",
-  "Clusterium sign-in failed. Check the key or try again later.": "Không đăng nhập được. Kiểm tra khóa hoặc thử lại sau.",
   "Select a Pod on the map to see its details.": "Chọn một Pod trên bản đồ để xem chi tiết.",
   "Grant read access to selected namespaces. The public map is unchanged.": "Cấp quyền đọc cho các namespace đã chọn. Bản đồ công khai không thay đổi.",
   "Rotating the admin key invalidates all issued keys.": "Đổi khóa admin sẽ vô hiệu hóa mọi khóa đã cấp.",
@@ -58,8 +58,6 @@ const copyVI = {
   "Read-only": "Chỉ đọc",
   "Admin": "Admin",
   "Terminal with admin access": "Terminal có quyền quản trị",
-  "Security key:": "Khóa bảo mật:",
-  "Enter submits. Escape cancels.": "Enter để gửi. Escape để hủy.",
   "Review cluster change": "Kiểm tra thay đổi trên cluster",
   "The Kubernetes controller applies this change asynchronously.": "Kubernetes controller thực hiện thay đổi sau khi chấp nhận yêu cầu.",
   "Confirm change": "Xác nhận thay đổi",
@@ -414,8 +412,6 @@ function renderSettingsPage() {
     el("open-settings").focus();
     return;
   }
-
-  closeAdminAuth(false);
   el("account").open = false;
   settings.scrollTop = 0;
   el("settings-title").focus();
@@ -436,7 +432,7 @@ el("close-settings").onclick = () => {
     return;
   }
 
-  history.replaceState(null, "", "/" + location.search);
+  history.replaceState(null, "", "/" + (location.search || "?mode=guest"));
   renderSettingsPage();
 };
 window.addEventListener("popstate", renderSettingsPage);
@@ -1244,7 +1240,6 @@ function setDock(mode, focusToggle = true) {
     if (focusToggle || dock.contains(document.activeElement) || tools.contains(document.activeElement)) {
       toggle.focus({preventScroll: true});
     }
-    closeAdminAuth(false);
   }
 
   el("terminal-dock").dataset.mode = mode;
@@ -1271,7 +1266,7 @@ el("close-command-guide").onclick = () => el("terminal-command-guide").close();
 el("terminal-expand").onclick = () => setDock(dockMode === "expanded" ? "compact" : "expanded");
 el("terminal-tray").addEventListener("transitionend", event => {
   if (event.target === el("terminal-tray") && event.propertyName === "height" && dockOpen() &&
-      (document.activeElement === el("query") || document.activeElement === el("admin-key"))) {
+      document.activeElement === cmdInput) {
     scrollToPrompt();
   }
 });
@@ -1339,7 +1334,7 @@ const inlineAdminLogin = /^\s*clusterium\s+login\s+/i;
 function redirectInlineLogin(value) {
   if (!inlineAdminLogin.test(value)) return false;
   cmdInput.value = "";
-  if (!activeCommand) beginAdminAuth();
+  if (!activeCommand) openKeySignIn();
   syncCompletion();
   return true;
 }
@@ -1372,10 +1367,7 @@ el("dock").onclick = event => {
       event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
       event.target.closest?.("a, button, input, select, textarea, label, [contenteditable], [role='button']") ||
       window.getSelection()?.toString()) return;
-  // A plain click in the transcript or prompt refocuses the active composer.
-  // Native text selection and the masked login input remain independent.
-  const input = el("admin-auth").hidden ? cmdInput : el("admin-key");
-  input.focus({preventScroll: true});
+  cmdInput.focus({preventScroll: true});
   // Don't move old output away from the pointer between native double-clicks.
   if (!el("output").contains(event.target)) scrollToPrompt();
 };
@@ -1617,9 +1609,9 @@ async function query(line, signal) {
       rows.map(p => [...(scope() ? [] : [p.namespace]), p.name, statusOf(p), readyCount(p), restarts(p), p.node_name || "—"]), command);
   }
 }
-let keyExchange, pendingAdminConfirmation;
+let pendingAdminConfirmation;
 
-function beginAdminAuth() {
+function openKeySignIn() {
   if (urlParams.has("share")) {
     printTerminal("Admin login is unavailable in the shared view. Open Clusterium directly.");
     return;
@@ -1632,76 +1624,18 @@ function beginAdminAuth() {
     printTerminal("Already signed in as admin. Use clusterium logout to end the session.");
     return;
   }
-  el("query-form").hidden = true;
-  el("admin-auth").hidden = false;
-  el("admin-key").value = "";
-  el("admin-key").focus();
-  scrollToPrompt();
+  location.assign("/sign-in?method=key");
 }
-function closeAdminAuth(focus = true) {
-  const wasOpen = !el("admin-auth").hidden;
-  const attempt = keyExchange;
-  keyExchange = undefined;
-  attempt?.abort();
-  el("admin-key").value = "";
-  el("admin-key").readOnly = false;
-  el("admin-auth").hidden = true;
-  el("query-form").hidden = false;
-  if (focus && wasOpen && dockOpen()) cmdInput.focus();
-}
-el("admin-auth").onkeydown = event => {
-  if (event.isComposing) return;
-  const key = el("admin-key");
-  if (event.key === "Escape" ||
-      (event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey &&
-       event.key.toLowerCase() === "c" && key.selectionStart === key.selectionEnd)) {
-    event.preventDefault();
-    event.stopPropagation();
-    closeAdminAuth();
-    printTerminal("^C");
-  }
-};
-el("admin-auth").onsubmit = async event => {
-  event.preventDefault();
-  if (keyExchange || el("admin-auth").hidden || urlParams.has("share")) return;
-  const field = el("admin-key");
-  let key = field.value.trimEnd();
-  field.value = "";
-  if (!/^[0-9a-f]{64}$/.test(key)) {
-    printTerminal("Key not accepted. Enter the security key in the masked input.");
-    field.focus();
-    return;
-  }
-  const attempt = new AbortController();
-  keyExchange = attempt;
-  field.readOnly = true;
-  try {
-    const exchange = consoleFetch("/ops/auth/key", attempt.signal, "POST", JSON.stringify({key}));
-    key = "";
-    const response = await exchange;
-    if (attempt.signal.aborted) return;
-    if (response.status !== 204) throw new Error("Unexpected sign-in result");
-    location.assign("/?mode=private");
-  } catch {
-    if (!attempt.signal.aborted) printTerminal(tr("Clusterium sign-in failed. Check the key or try again later."));
-  } finally {
-    if (keyExchange === attempt) {
-      keyExchange = undefined;
-      field.readOnly = false;
-      if (dockOpen() && !el("admin-auth").hidden) field.focus();
-    }
-  }
-};
 async function clusteriumCommand(input, signal) {
   cmdInput.value = "";
   if (/^clusterium\s+login$/i.test(input)) {
-    beginAdminAuth();
+    openKeySignIn();
   } else if (/^clusterium\s+logout$/i.test(input)) {
     if (!admin && !scopedPermissions) { printTerminal("No active admin session."); return; }
     try {
       const response = await consoleFetch("/ops/auth/key", signal, "DELETE");
       if (response.status !== 204) throw new Error("Unexpected sign-out result");
-      if (!signal.aborted) location.replace("/");
+      if (!signal.aborted) location.replace("/sign-in");
     } catch {
       if (!signal.aborted) printTerminal("Could not sign out. Try again.");
     }
@@ -1902,7 +1836,6 @@ window.addEventListener("pagehide", () => {
   keyManagement = false;
   syncKeyPanel();
   interruptCommand();
-  closeAdminAuth(false);
   dismissAdminConfirmation(false);
   syncCaptureControl(false);
   inventoryRequest?.abort();
@@ -1917,8 +1850,7 @@ el("viewer-logout").onclick = async () => {
   try {
     if (scopedPermissions) await consoleFetch("/ops/auth/key", new AbortController().signal, "DELETE");
     else await signOutViewer();
-    // Clear retained Pod details and restore the public map.
-    location.replace("/");
+    location.replace("/sign-in");
   } catch {
     setNotice(tr("Sign-out failed. Try again."), true);
     el("viewer-logout").disabled = false;

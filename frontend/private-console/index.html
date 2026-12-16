@@ -12,7 +12,7 @@
 </head>
 <body class="console-workspace">
   <header class="topbar">
-    <a class="brand" href="/" aria-label="Clusterium home">
+    <a class="brand" id="workspace-home" href="/?mode=guest" aria-label="Clusterium home">
       <img src="/clusterium-icon.png" width="32" height="32" alt="">
       <strong>Cluster<span>ium</span></strong>
     </a>
@@ -232,11 +232,6 @@
           </div>
           <span id="terminal-help" class="sr-only" data-copy="Tab completes kubectl. Enter runs. Up and Down browse history. Control+C cancels. Control+L clears. Type help for more.">Tab completes kubectl. Enter runs. Up and Down browse history. Control+C cancels. Control+L clears. Type help for more.</span>
           <span id="query-completion" class="sr-only" role="status"></span>
-        </form>
-        <form id="admin-auth" autocomplete="off" hidden>
-          <label for="admin-key" data-copy="Security key:">Security key:</label>
-          <input type="password" id="admin-key" maxlength="66" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" enterkeyhint="go" aria-describedby="admin-auth-help">
-          <span id="admin-auth-help" class="sr-only" data-copy="Enter submits. Escape cancels.">Enter submits. Escape cancels.</span>
         </form>
       </section>
     </div>
