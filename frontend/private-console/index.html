@@ -21,7 +21,7 @@
       <div class="viewer-tools" id="viewer-tools" hidden>
         <details id="account">
           <summary data-label="Viewer menu" aria-label="Viewer menu">
-            <span>Viewer</span>
+            <span id="account-caption">Viewer</span>
             <span class="disclosure-icon" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="m4 6 4 4 4-4"/></svg></span>
           </summary>
           <div class="account-menu">
@@ -150,6 +150,61 @@
       <p role="status" id="keys-note"></p>
       <div id="key-metadata"><strong>Active keys</strong><ul id="key-list"></ul></div>
     </fieldset>
+    <fieldset class="setting-group" id="console-users" hidden>
+      <legend data-copy="Users &amp; Access">Users &amp; Access</legend>
+      <p data-copy="Give each person their own sign-in and only the namespaces and permissions they need. This does not change the public map.">Give each person their own sign-in and only the namespaces and permissions they need. This does not change the public map.</p>
+      <form id="user-create" class="access-form" autocomplete="off" hidden>
+        <label><span data-copy="Username">Username</span><input id="new-username" required maxlength="48" spellcheck="false" autocapitalize="off"></label>
+        <label id="user-role-settings" hidden><span data-copy="Account role">Account role</span>
+          <select id="user-role"><option value="member" data-copy="Member">Member</option><option value="owner" data-copy="Owner">Owner</option></select>
+        </label>
+        <p id="user-owner-help" data-copy="The owner can manage users and run enabled cluster actions. Only one named owner can be enrolled." hidden>The owner can manage users and run enabled cluster actions. Only one named owner can be enrolled.</p>
+        <div class="access-form" id="user-scope-choices">
+          <fieldset><legend data-copy="Namespaces">Namespaces</legend><div id="user-namespaces"></div></fieldset>
+          <fieldset><legend data-copy="Read permissions">Read permissions</legend><div id="user-permissions"></div></fieldset>
+        </div>
+        <button class="primary" type="submit" data-copy="Create user">Create user</button>
+      </form>
+      <ul class="access-list" id="user-list"></ul>
+    </fieldset>
+    <fieldset class="setting-group" id="account-access" hidden>
+      <legend data-copy="My account">My account</legend>
+      <details id="password-settings">
+        <summary data-copy="Change password">Change password</summary>
+        <form id="password-change" class="access-form">
+          <input id="account-username" name="username" autocomplete="username" type="text" hidden>
+          <label><span data-copy="Current password">Current password</span><input id="current-password" name="current-password" type="password" required maxlength="128" autocomplete="current-password"></label>
+          <label><span data-copy="New password">New password</span><input id="new-password" name="new-password" type="password" required maxlength="128" autocomplete="new-password"></label>
+          <button type="submit" data-copy="Change password">Change password</button>
+        </form>
+      </details>
+    </fieldset>
+    <fieldset class="setting-group" id="account-tokens" hidden>
+      <legend data-copy="App tokens">App tokens</legend>
+      <div id="token-owner" class="setting-switch" hidden>
+        <p><span data-copy="Member">Member</span>: <strong id="token-owner-name"></strong></p>
+        <button type="button" id="close-member-tokens" data-copy="Close">Close</button>
+      </div>
+      <p data-copy="App tokens inherit the account’s read permissions. They are not Kubernetes credentials.">App tokens inherit the account’s read permissions. They are not Kubernetes credentials.</p>
+      <form id="token-create" class="access-form" autocomplete="off" hidden>
+        <div class="key-fields">
+          <label><span data-copy="Token name">Token name</span><input id="app-token-name" required maxlength="48" spellcheck="false" autocapitalize="off"></label>
+          <label><span data-copy="Expires in (hours)">Expires in (hours)</span><input id="app-token-hours" type="number" min="1" max="720" value="24" required></label>
+        </div>
+        <button class="primary" type="submit" data-copy="Create token">Create token</button>
+      </form>
+      <ul class="access-list" id="token-list"></ul>
+    </fieldset>
+    <fieldset id="account-issued" class="setting-group" hidden>
+      <legend id="account-secret-heading"></legend>
+      <p id="account-secret-instructions"></p>
+      <code id="account-secret" tabindex="0" translate="no"></code>
+      <div class="actions">
+        <button class="primary" id="copy-account-secret" type="button" data-copy="Copy">Copy</button>
+        <button id="dismiss-account-secret" type="button" data-copy="Done">Done</button>
+      </div>
+    </fieldset>
+    <p id="account-status" role="status"></p>
   </section>
   <dialog id="challenge" aria-labelledby="control-title">
     <form id="unlock" autocomplete="off">

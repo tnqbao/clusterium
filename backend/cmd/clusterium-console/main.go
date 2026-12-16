@@ -107,6 +107,11 @@ func run(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		if os.Getenv("CONSOLE_NAMED_ACCOUNTS") == "true" {
+			if err := web.admin.openNamed(ctx, namedAccountsPath, namespaces); err != nil {
+				slog.Warn("named console accounts disabled: check private account store")
+			}
+		}
 		if err := web.admin.openAccess(ctx, "/console/access-keys.json", namespaces, ops.now()); err != nil {
 			slog.Warn("delegated console access disabled: check registry permissions and format")
 		}

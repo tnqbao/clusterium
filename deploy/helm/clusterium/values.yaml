@@ -7,7 +7,7 @@ core:
   replicaCount: 1
   image:
     repository: ghcr.io/tnqbao/clusterium-core
-    tag: v1.1.3
+    tag: v1.1.4
     pullPolicy: IfNotPresent
   serviceAccount:
     create: true
@@ -47,7 +47,7 @@ agent:
   enabled: true
   image:
     repository: ghcr.io/tnqbao/clusterium-agent
-    tag: v1.1.3
+    tag: v1.1.4
     pullPolicy: IfNotPresent
   serviceAccount:
     create: true
