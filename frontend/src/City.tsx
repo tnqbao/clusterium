@@ -28,6 +28,7 @@ import {
   type IslandLayout,
 } from './city-layout';
 
+import { fetchModelBytes } from "./asset-load";
 import { AssetLoadQueue, type AssetStyle } from "./asset-style";
 import { mapText, type MapLanguage } from './map-copy';
 
@@ -635,6 +636,8 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
 
     const loader = new GLTFLoader();
     const loads = new AssetLoadQueue();
+    const modelRequests = new AbortController();
+    const modelsPath = `${publicPath}/models/`;
     // Only manifest IDs can enter the cache. One completion handler per ID;
     // changing layout while a request is pending cannot accumulate callbacks.
     const templateCache = new Map<string, Template>();
@@ -646,22 +649,26 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
       if (cached) return cached;
       const pending = { state: 'pending' } as const;
       templateCache.set(assetId, pending);
-      loads.add(assetId, () => loader.loadAsync(`${publicPath}/models/${assetId}.glb`).then((gltf) => {
-        if (engine.disposed) {
-          disposeObjectTree(gltf.scene);
-          return;
+      loads.add(assetId, async () => {
+        try {
+          const bytes = await fetchModelBytes(`${modelsPath}${assetId}.glb`, modelRequests.signal);
+          if (engine.disposed) return;
+          // Three.js cannot abort an already-running parse. Discard its output on teardown.
+          const gltf = await loader.parseAsync(bytes, modelsPath);
+          if (engine.disposed) {
+            disposeObjectTree(gltf.scene);
+            return;
+          }
+          const root = optimizeGltfTemplate(assetId, gltf.scene, sharedGeos, sharedMats);
+          disposeObjectTree(gltf.scene, sharedGeos, sharedMats);
+          templateCache.set(assetId, { state: 'ready', root, bounds: new THREE.Box3().setFromObject(root) });
+        } catch {
+          if (engine.disposed) return;
+          templateCache.set(assetId, { state: 'failed' });
         }
-        const root = optimizeGltfTemplate(assetId, gltf.scene, sharedGeos, sharedMats);
-        disposeObjectTree(gltf.scene, sharedGeos, sharedMats);
-        templateCache.set(assetId, { state: 'ready', root, bounds: new THREE.Box3().setFromObject(root) });
         assetsChanged = true;
         engine.requestFrame();
-      }).catch(() => {
-        if (engine.disposed) return;
-        templateCache.set(assetId, { state: 'failed' });
-        assetsChanged = true;
-        engine.requestFrame();
-      }));
+      });
       return pending;
     };
 
@@ -984,6 +991,8 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
 
     return () => {
       engine.disposed = true;
+      loads.close();
+      modelRequests.abort();
       engineRef.current = null;
       if (rafId) window.cancelAnimationFrame(rafId);
       ro.disconnect();
@@ -1004,7 +1013,6 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
       for (const g of sharedGeos) g.dispose();
       for (const m of sharedMats) disposeMaterial(m, textures);
 
-      loads.close();
       templateCache.clear();
 
       renderer.renderLists?.dispose();
