@@ -44,14 +44,22 @@ func TestBrowserGateDoesNotExposeInventory(t *testing.T) {
 	if w := req("POST", "/ops/auth/enroll", c.origin.String(), `{"username":"viewer","password":"test password only"}`, nil); w.Code != 403 {
 		t.Fatal(w.Code)
 	}
-	if w := req("GET", "/ops/", "", "", nil); w.Code != 303 || w.Header().Get("Location") != "/ops/sign-in.html" {
+	if w := req("GET", "/ops/", "", "", nil); w.Code != 303 || w.Header().Get("Location") != "/sign-in" {
 		t.Fatal(w.Code)
 	}
 	c.ui = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("public workspace shell"))
 	})
-	if w := req("GET", "/", "", "", nil); w.Code != 200 || w.Body.String() != "public workspace shell" {
-		t.Fatalf("public shell: %d", w.Code)
+	if w := req("GET", "/", "", "", nil); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/sign-in" || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("default entry: %d, %q", w.Code, w.Header().Get("Location"))
+	}
+	for _, route := range []string{"/?mode=guest", "/?share=view", "/?mode=private"} {
+		if w := req("GET", route, "", "", nil); w.Code != http.StatusOK || w.Body.String() != "public workspace shell" {
+			t.Fatalf("explicit dashboard %s: %d", route, w.Code)
+		}
+	}
+	if w := req("GET", "/ops/settings?share=view", "", "", nil); w.Code != http.StatusTemporaryRedirect || w.Header().Get("Location") != "/settings?share=view" {
+		t.Fatalf("legacy settings redirect: %d, %q", w.Code, w.Header().Get("Location"))
 	}
 	if err := c.web.view.set(t.TempDir()+"/view.json", "viewer", "test password only"); err != nil {
 		t.Fatal(err)

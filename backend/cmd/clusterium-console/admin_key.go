@@ -20,9 +20,11 @@ import (
 const adminCookie = "__Secure-clusterium-admin"
 const adminHashPath = "/console/admin-key.sha256"
 
-// A single browser session per console. No bearer token or login key is
-// persisted. The operator generates a 256-bit random key off the web server.
+// Owner and delegated credentials use the same exchange, never the same
+// privilege check. Only the operator-generated verifier can create an owner session.
 type adminGate struct {
+	access *accessRegistry
+	named  *namedRegistry
 	// New sessions and rotation take the write side. An already-admitted,
 	// bounded Kubernetes mutation completes before revocation is acknowledged.
 	admission sync.RWMutex
@@ -112,6 +114,8 @@ func (g *adminGate) install(path, expected, digest string) int {
 	}
 	g.enabled, g.digest, g.failures, g.retryAt = true, next, 0, time.Time{}
 	g.revokeLocked()
+	g.access.reset()
+	g.named.cancel()
 	dir, err := os.Open(filepath.Dir(path))
 	if err != nil {
 		return 503
@@ -181,7 +185,9 @@ func (g *adminGate) exchange(now time.Time, key string) (string, time.Time, int)
 		return "", time.Time{}, 429
 	}
 	sum := sha256.Sum256([]byte(key))
-	if _, ok := hex32(key); !ok || subtle.ConstantTimeCompare(g.digest[:], sum[:]) != 1 {
+	access := g.access.match(now, sum)
+	user, app := g.namedKey(now, sum)
+	if _, ok := hex32(key); !ok || (subtle.ConstantTimeCompare(g.digest[:], sum[:]) != 1 && access == nil && app == nil) {
 		g.failures++
 		return "", time.Time{}, 401
 	}
@@ -190,6 +196,16 @@ func (g *adminGate) exchange(now time.Time, key string) (string, time.Time, int)
 		return "", time.Time{}, 503
 	}
 	token := hex.EncodeToString(raw[:])
+	if access != nil {
+		return token, g.access.login(access, now, token), 204
+	}
+	if app != nil {
+		if app.session != nil {
+			app.session.cancel()
+		}
+		app.session = newNamedAccess(g.named, user, app.accessGrant, token, now, false)
+		return token, app.session.until, 204
+	}
 	g.revokeLocked()
 	// Session outlives the login request. Its lifetime is bounded even if
 	// the browser disappears without sending logout.
@@ -214,10 +230,30 @@ func (g *adminGate) active(r *http.Request, now time.Time, clear bool) time.Time
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if clear {
+		if s := g.accessSessionLocked(r, now); s != nil {
+			s.cancel()
+		}
+	}
+
 	return g.activeLocked(r, now, clear)
 }
 
 func (g *adminGate) activeLocked(r *http.Request, now time.Time, clear bool) time.Time {
+	if s := g.namedSessionLocked(r, now); s != nil {
+		if clear {
+			s.cancel()
+		}
+		if s.owner {
+			return s.until
+		}
+		return time.Time{}
+	}
+
+	return g.activeDeviceLocked(r, now, clear)
+}
+
+func (g *adminGate) activeDeviceLocked(r *http.Request, now time.Time, clear bool) time.Time {
 	cookies := r.CookiesNamed(adminCookie)
 	if len(cookies) != 1 || len(cookies[0].Value) != 64 {
 		return time.Time{}
@@ -268,7 +304,7 @@ func (c *console) clearViewer(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c *console) keyAuth(w http.ResponseWriter, r *http.Request) {
-	if !c.requireSameOrigin(r) || r.URL.RawQuery != "" {
+	if !c.requireSameOrigin(r) || r.URL.RawQuery != "" || r.URL.RawPath != "" || r.URL.ForceQuery || len(r.CookiesNamed(adminCookie)) > 1 {
 		problem(w, "Forbidden", 403)
 		return
 	}
@@ -280,13 +316,15 @@ func (c *console) keyAuth(w http.ResponseWriter, r *http.Request) {
 		if !decodeKeyBody(w, r, &input) {
 			return
 		}
-		token, until, status := c.web.admin.exchange(c.now(), input.Key)
+		now := c.now()
+		token, until, status := c.web.admin.exchange(now, input.Key)
 		if status != 204 {
 			problem(w, "Sign-in unavailable", status)
 			return
 		}
+		c.web.admin.active(r, now, true)
 		c.clearViewer(w, r)
-		http.SetCookie(w, &http.Cookie{Name: adminCookie, Value: token, Path: webPrefix + "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, Expires: until, MaxAge: int(controlTTL.Seconds())})
+		http.SetCookie(w, &http.Cookie{Name: adminCookie, Value: token, Path: webPrefix + "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, Expires: until, MaxAge: max(1, int(until.Sub(now).Seconds()))})
 		w.WriteHeader(204)
 	case http.MethodDelete:
 		c.clearAdmin(w, r)
@@ -305,8 +343,12 @@ func (g *adminGate) bind(r *http.Request, now time.Time) (*http.Request, func(),
 	if g.activeLocked(r, now, false).IsZero() {
 		return nil, nil, false
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), g.until.Sub(now))
-	stop := context.AfterFunc(g.lifetime, cancel)
+	until, life := g.until, g.lifetime
+	if s := g.namedSessionLocked(r, now); s != nil && s.owner {
+		until, life = s.until, s.lifetime
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), until.Sub(now))
+	stop := context.AfterFunc(life, cancel)
 	return r.WithContext(ctx), func() { stop(); cancel() }, true
 }
 

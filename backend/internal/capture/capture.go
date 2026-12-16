@@ -19,6 +19,9 @@ type Packet struct {
 // ErrUnsupportedOS is returned when eBPF cgroup_skb capture is invoked on a non-Linux OS.
 var ErrUnsupportedOS = errors.New("capture: eBPF cgroup_skb is only supported on Linux")
 
+// ErrCleanup means a previous capture may not have fully detached.
+var ErrCleanup = errors.New("capture: teardown incomplete")
+
 // Run attaches the passive cgroup_skb egress program at root and streams decoded
 // packets to emit until ctx is cancelled. If sample <= 1, every packet is emitted;
 // otherwise 1 out of every sample packets is emitted. lost receives incremental

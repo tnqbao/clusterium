@@ -10,7 +10,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Entity, FlowActivity } from './live';
-import { PodMotion, podLamp } from './pod-motion';
+import { PodMotion, showsWaitingRoofLamp } from './pod-motion';
 import { ObservedTrips } from './ObservedTrips';
 import { movingPart } from './city-motion';
 import {
@@ -685,33 +685,23 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
 
     const compactMaterial = makeStdMat(0xffffff);
     compactMaterial.vertexColors = true;
-    // A single static lamp batch. Timers never infer health, and a Ready
-    // light only appears on a fully seated roof with actual Ready evidence.
-    const lampMaterial = new THREE.MeshBasicMaterial();
+    const lampMaterial = new THREE.MeshBasicMaterial({ color: 0xffc53d });
     sharedMats.add(lampMaterial);
     const lamps = new THREE.InstancedMesh(unitBox, lampMaterial, MAX_VISIBLE_MODELS);
     lamps.frustumCulled = false;
     lamps.visible = false;
     scene.add(lamps);
     const lampMatrix = new THREE.Matrix4().makeScale(0.50, 0.38, 0.50);
-    const readyLight = new THREE.Color(0x31f19d);
-    const waitingLight = new THREE.Color(0xffc53d);
     const refreshLamps = () => {
       lamps.count = 0;
       for (const building of engine.buildings.values()) {
-        const buildingNow = engine.motion.isBuilding(building.uid);
-        const label = buildingLabelElsRef.current.get(building.uid);
-        if (buildingNow) label?.setAttribute('data-constructing', 'true');
-        else label?.removeAttribute('data-constructing');
-        if (buildingNow || !building.instance?.visible || building.placement.kindNorm !== 'pod') continue;
-        const lamp = podLamp(building.placement.entity);
-        if (!lamp) continue;
-        lamps.setMatrixAt(lamps.count, lampMatrix.setPosition(building.x, GROUND_Y + building.height + 0.19, building.z));
-        lamps.setColorAt(lamps.count++, lamp === 'ready' ? readyLight : waitingLight);
+        if (!building.instance?.visible || building.placement.kindNorm !== 'pod' || engine.motion.isBuilding(building.uid)) continue;
+        if (!showsWaitingRoofLamp(building.placement.entity)) continue;
+
+        lamps.setMatrixAt(lamps.count++, lampMatrix.setPosition(building.x, GROUND_Y + building.height + 0.19, building.z));
       }
       lamps.visible = lamps.count > 0;
       lamps.instanceMatrix.needsUpdate = true;
-      if (lamps.instanceColor) lamps.instanceColor.needsUpdate = true;
     };
     const engine: SceneEngine = {
       renderer,
@@ -1690,7 +1680,6 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
             <button
               key={b.uid}
               type="button"
-              data-pod-lamp={b.kindNorm === 'pod' ? podLamp(b.entity) : undefined}
               onClick={() => onSelect(b.uid)}
               ref={(el) => {
                 if (el) buildingLabelElsRef.current.set(b.uid, el);
