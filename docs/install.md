@@ -10,7 +10,7 @@ The default installers create **no Ingress**. The optional [browser console](../
 
 ```sh
 kubectl config current-context
-helm upgrade --install clusterium https://github.com/tnqbao/clusterium/releases/download/v1.1.4/clusterium-1.1.4.tgz \
+helm upgrade --install clusterium https://github.com/tnqbao/clusterium/releases/download/v1.1.5/clusterium-1.1.5.tgz \
   --namespace clusterium --create-namespace --set agent.enabled=false --wait
 ```
 
@@ -25,7 +25,7 @@ Earlier charts enabled the Agent by default. Review your saved overrides (`helm 
 The chart defaults to **discovery only**. To opt in after the discovery-only install, use a compatible Linux cluster with cgroup v2, the default `cluster.local` DNS suffix and admission policies permitting the Agent's read-only cgroup mount plus `BPF` and `NET_ADMIN` capabilities. The Agent runs as root, not privileged. Review [capture and authentication requirements](telemetry-limitations.md) first. Discovery alone does not generate traffic lines.
 
 ```sh
-helm upgrade clusterium https://github.com/tnqbao/clusterium/releases/download/v1.1.4/clusterium-1.1.4.tgz \
+helm upgrade clusterium https://github.com/tnqbao/clusterium/releases/download/v1.1.5/clusterium-1.1.5.tgz \
   --namespace clusterium --reuse-values --set agent.enabled=true --wait
 kubectl -n clusterium rollout status daemonset/clusterium-agent
 ```
@@ -35,7 +35,7 @@ Helm generates fresh TLS material for each Agent-enabled release revision. Core 
 ## Plain Kubernetes YAML
 
 ```sh
-kubectl apply -f https://github.com/tnqbao/clusterium/releases/download/v1.1.4/install.yaml
+kubectl apply -f https://github.com/tnqbao/clusterium/releases/download/v1.1.5/install.yaml
 ```
 
 The file includes the `clusterium` namespace and the same discovery-only resources as the Helm command. To inspect the source of the manifests, run `helm template clusterium ./deploy/helm/clusterium -n clusterium --set agent.enabled=false` at the release tag (the namespace is added separately).
@@ -45,7 +45,7 @@ The file includes the `clusterium` namespace and the same discovery-only resourc
 This assumes Argo CD in `argocd` managing the local cluster. The [Application](../deploy/argocd/application.yaml) pins the Git tag, uses the chart in this repository and requests namespace creation. Review the `default` project and target before applying; your project must allow the repository, destination and cluster-scoped RBAC resources. Sync is manual, without automatic pruning or self-heal.
 
 ```sh
-kubectl apply -f https://github.com/tnqbao/clusterium/releases/download/v1.1.4/application.yaml
+kubectl apply -f https://github.com/tnqbao/clusterium/releases/download/v1.1.5/application.yaml
 argocd app sync clusterium
 ```
 
@@ -66,22 +66,22 @@ The standard Helm, YAML and Argo CD examples do not install the console, add log
 
 ## Verify or mirror offline images
 
-Download the assets from the [v1.1.4 release](https://github.com/tnqbao/clusterium/releases/tag/v1.1.4) into a fresh directory. The checksum file covers the Helm package, both YAML files, the two OCI archives and the demo video when included. Verify before extracting:
+Download the assets from the [v1.1.5 release](https://github.com/tnqbao/clusterium/releases/tag/v1.1.5) into a fresh directory. The checksum file covers the Helm package, both YAML files, the two OCI archives and the demo video when included. Verify before extracting:
 
 ```sh
 sha256sum -c SHA256SUMS
 ```
 
-For a cluster with no access to GHCR, either import the archives on each eligible node using your container runtime or copy them to a registry those nodes can reach. The archives carry the normal image names `ghcr.io/tnqbao/clusterium-core:v1.1.4` and `ghcr.io/tnqbao/clusterium-agent:v1.1.4`. Discovery-only needs just Core. For a private mirror, log in using your registry's normal tooling, then replace the example registry:
+For a cluster with no access to GHCR, either import the archives on each eligible node using your container runtime or copy them to a registry those nodes can reach. The archives carry the normal image names `ghcr.io/tnqbao/clusterium-core:v1.1.5` and `ghcr.io/tnqbao/clusterium-agent:v1.1.5`. Discovery-only needs just Core. For a private mirror, log in using your registry's normal tooling, then replace the example registry:
 
 ```sh
 registry=registry.example.com/observability
 for image in clusterium-core clusterium-agent; do
   mkdir "$image"
   tar -xf "$image-linux-amd64.oci.tar" -C "$image"
-  skopeo copy "oci:$image:v1.1.4" "docker://$registry/$image:v1.1.4"
+  skopeo copy "oci:$image:v1.1.5" "docker://$registry/$image:v1.1.5"
 done
-helm upgrade --install clusterium ./clusterium-1.1.4.tgz \
+helm upgrade --install clusterium ./clusterium-1.1.5.tgz \
   --namespace clusterium --create-namespace --set agent.enabled=false \
   --set-string core.image.repository="$registry/clusterium-core" \
   --set-string agent.image.repository="$registry/clusterium-agent" --wait
@@ -110,8 +110,8 @@ argocd app delete clusterium --cascade
 From the repository root at the release tag, with the project's Go and Node toolchains, Helm 3, Python 3 with PyYAML, GNU SHA256 utilities and Bash:
 
 ```sh
-make images ARCH=amd64 IMAGE_TAG=v1.1.4
-bash deploy/release/package.sh v1.1.4
+make images ARCH=amd64 IMAGE_TAG=v1.1.5
+bash deploy/release/package.sh v1.1.5
 (cd bin/release && sha256sum -c SHA256SUMS)
 ```
 
