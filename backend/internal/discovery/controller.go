@@ -350,13 +350,3 @@ func (c *resourceController) apply(event watch.Event) error {
 	}
 	return nil
 }
-
-func (c *resourceController) getByKey(key string) (any, bool, error) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	entry, ok := c.current.entries[key]
-	if !ok {
-		return nil, false, nil
-	}
-	return entry.object.DeepCopyObject(), true, nil
-}
