@@ -19,10 +19,10 @@ func TestNamedAccountUIContract(t *testing.T) {
 			t.Skip("build does not embed the Console UI")
 		}
 		f.ui = ui
-		for route, id := range map[string]string{"/sign-in": "enrollment-code", "/settings?mode=private": "account-tokens", "/?mode=guest": "terminal-tray"} {
+		for route, id := range map[string]string{"/sign-in": "key-sign-in", "/settings?mode=private": "access-keys", "/?mode=guest": "terminal-tray"} {
 			w := f.check(t, http.MethodGet, route, "", nil, 200)
 			if !strings.Contains(w.Body.String(), id) {
-				t.Fatal("missing real embedded UI entry")
+				t.Fatalf("%s did not serve UI marker %q", route, id)
 			}
 		}
 	})
