@@ -39,6 +39,7 @@ Both binaries are configured exclusively via environment variables (no CLI flags
 | `NODE_NAME` | *(required)* | Kubernetes node name |
 | `CGROUP_ROOT` | `/sys/fs/cgroup` | Host cgroup v2 mount path |
 | `SAMPLE_EVERY` | `1` | Sample 1 out of every N egress packets (`>= 1`) |
+| `CAPTURE_CONTROL_FILE` | unset | Optional projected switch. Only the exact file contents `true` permit capture. |
 | `BATCH_INTERVAL` | `500ms` | Batch flush interval to Core |
 | `MAX_KEYS` | `4096` | Maximum distinct flow keys aggregated per batch window |
 | `PPROF_ADDR` | `""` (disabled) | Optional pprof server address; must be a loopback IP |
