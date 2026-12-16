@@ -35,11 +35,14 @@ type accessKey struct {
 }
 
 type accessSession struct {
-	grant    accessGrant
-	token    [32]byte
-	until    time.Time
-	lifetime context.Context
-	cancel   context.CancelFunc
+	accountID       string
+	username        string
+	owner, password bool
+	grant           accessGrant
+	token           [32]byte
+	until           time.Time
+	lifetime        context.Context
+	cancel          context.CancelFunc
 }
 
 // The admin mutex serializes registry changes with key exchange and
@@ -123,7 +126,16 @@ func (g *adminGate) openAccess(ctx context.Context, path string, namespaces []st
 }
 
 func (a *accessRegistry) save(owner string, next []accessKey) error {
-	dir, err := os.Open(filepath.Dir(a.path))
+	if err := saveCredentialFile(a.path, accessFile{owner, next}); err != nil {
+		return err
+	}
+	a.keys = next
+
+	return nil
+}
+
+func saveCredentialFile(path string, data any) error {
+	dir, err := os.Open(filepath.Dir(path))
 	if err != nil {
 		return err
 	}
@@ -133,7 +145,7 @@ func (a *accessRegistry) save(owner string, next []accessKey) error {
 		return err
 	}
 	defer os.Remove(f.Name())
-	if err = json.NewEncoder(f).Encode(accessFile{owner, next}); err == nil {
+	if err = json.NewEncoder(f).Encode(data); err == nil {
 		err = f.Sync()
 	}
 	if closeErr := f.Close(); err != nil {
@@ -141,11 +153,9 @@ func (a *accessRegistry) save(owner string, next []accessKey) error {
 	} else if closeErr != nil {
 		return closeErr
 	}
-	if err = os.Rename(f.Name(), a.path); err != nil {
+	if err = os.Rename(f.Name(), path); err != nil {
 		return err
 	}
-	a.keys = next
-
 	return dir.Sync()
 }
 
@@ -185,7 +195,7 @@ func (a *accessRegistry) login(key *accessKey, now time.Time, token string) time
 		until = key.ExpiresAt
 	}
 	ctx, cancel := context.WithTimeout(a.ctx, until.Sub(now))
-	key.session = &accessSession{key.accessGrant, sha256.Sum256([]byte(token)), until, ctx, cancel}
+	key.session = &accessSession{grant: key.accessGrant, token: sha256.Sum256([]byte(token)), until: until, lifetime: ctx, cancel: cancel}
 
 	return until
 }

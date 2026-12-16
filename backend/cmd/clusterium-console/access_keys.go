@@ -142,8 +142,12 @@ func (c *console) serveAccess(w http.ResponseWriter, r *http.Request, s *accessS
 		if logs {
 			controls = logControls()
 		}
-		reply(w, map[string]any{"login": "scoped", "admin": false, "controlAvailable": false, "viewExpiresAt": s.until.UTC(),
-			"namespaces": grant.Namespaces, "permissions": grant.Permissions, "logControls": controls})
+		v := map[string]any{"login": "scoped", "admin": false, "controlAvailable": false, "viewExpiresAt": s.until.UTC(),
+			"namespaces": grant.Namespaces, "permissions": grant.Permissions, "logControls": controls}
+		if s.accountID != "" {
+			v["accountId"], v["username"], v["accountManagement"] = s.accountID, s.username, s.password
+		}
+		reply(w, v)
 		return
 	}
 	path, ok := strings.CutPrefix(r.URL.Path, scopePath+"namespaces/")

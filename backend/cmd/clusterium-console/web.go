@@ -28,7 +28,7 @@ type browserGate struct {
 }
 
 func (g *browserGate) authorized(r *http.Request, now time.Time) bool {
-	if !g.admin.active(r, now, false).IsZero() || g.admin.accessSession(r, now) != nil {
+	if !g.admin.active(r, now, false).IsZero() || g.admin.accessSession(r, now) != nil || g.admin.namedSession(r, now) != nil {
 		return true
 	}
 	v, err := r.Cookie(viewCookie)
@@ -100,6 +100,10 @@ func (c *console) browserHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet && (path == "/sign-in.html" || path == "/sign-in.js" || path == "/style.css" || path == "/app.js") {
 		// Login assets never contain Pod data, credentials or tokens.
 		http.StripPrefix(webPrefix, c.ui).ServeHTTP(w, r)
+		return
+	}
+	if path == "/auth/account" {
+		c.accountAuth(w, r)
 		return
 	}
 	if path == "/auth/key" {
