@@ -82,6 +82,15 @@ func (c *console) browserHandler(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, target, http.StatusTemporaryRedirect)
 		return
 	}
+	if r.Method == http.MethodGet && r.URL.Path == "/" {
+		query := r.URL.Query()
+		mode := query.Get("mode")
+		// Session cookies are scoped to /ops/. The sign-in page can resume an existing session.
+		if mode != "guest" && mode != "private" && query.Get("share") != "view" {
+			http.Redirect(w, r, "/sign-in", http.StatusSeeOther)
+			return
+		}
+	}
 	if r.Method == http.MethodGet && (r.URL.Path == "/" || r.URL.Path == "/settings" || r.URL.Path == "/sign-in") {
 		// The workspace shell is public; its data and control APIs still require
 		// a scoped Viewer session below. Never put credentials or Pod data here.

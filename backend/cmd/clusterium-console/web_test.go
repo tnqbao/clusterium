@@ -50,8 +50,13 @@ func TestBrowserGateDoesNotExposeInventory(t *testing.T) {
 	c.ui = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("public workspace shell"))
 	})
-	if w := req("GET", "/", "", "", nil); w.Code != 200 || w.Body.String() != "public workspace shell" {
-		t.Fatalf("public shell: %d", w.Code)
+	if w := req("GET", "/", "", "", nil); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/sign-in" || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("default entry: %d, %q", w.Code, w.Header().Get("Location"))
+	}
+	for _, route := range []string{"/?mode=guest", "/?share=view", "/?mode=private"} {
+		if w := req("GET", route, "", "", nil); w.Code != http.StatusOK || w.Body.String() != "public workspace shell" {
+			t.Fatalf("explicit dashboard %s: %d", route, w.Code)
+		}
 	}
 	if w := req("GET", "/ops/settings?share=view", "", "", nil); w.Code != http.StatusTemporaryRedirect || w.Header().Get("Location") != "/settings?share=view" {
 		t.Fatalf("legacy settings redirect: %d, %q", w.Code, w.Header().Get("Location"))

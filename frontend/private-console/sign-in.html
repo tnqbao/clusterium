@@ -18,7 +18,7 @@
       </div>
       <h1 id="title">Đăng nhập Viewer</h1>
       <p id="intro">Xem thông tin và log Pod ngay trên bản đồ.</p>
-      <form id="sign-in" aria-describedby="intro">
+      <form id="sign-in" method="post" aria-describedby="intro">
         <label for="username" id="username-title">Tên đăng nhập</label>
         <input id="username" name="username" value="viewer" autocomplete="username" maxlength="64" required>
         <label for="password" id="password-title">Mật khẩu</label>
@@ -26,9 +26,16 @@
         <p id="notice" role="status"></p>
         <button id="go" class="primary" type="submit">Đăng nhập</button>
       </form>
-      <a class="sign-in-back" href="/">
+      <form id="key-sign-in" method="post" aria-describedby="intro" autocomplete="off" hidden>
+        <label for="access-key" id="key-title">Khóa truy cập</label>
+        <input id="access-key" type="password" autocomplete="off" maxlength="66" spellcheck="false" autocapitalize="off" required>
+        <p id="key-notice" role="status"></p>
+        <button id="key-go" class="primary" type="submit">Đăng nhập</button>
+      </form>
+      <a class="sign-in-back" id="other-sign-in" href="/sign-in?method=key">Đăng nhập bằng khóa</a>
+      <a class="sign-in-back" href="/?mode=guest">
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 8h-9m4-4.2L3.3 8l4.2 4.2"/></svg>
-        <span id="back-title">Về bản đồ</span>
+        <span id="back-title">Truy cập với tư cách khách</span>
       </a>
     </section>
   </main>
