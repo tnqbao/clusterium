@@ -74,10 +74,12 @@ func (g *browserGate) enroll(token string, input loginInput, now time.Time) int 
 }
 
 func (c *console) browserHandler(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path == "/" && r.Method == http.MethodGet {
+	if r.Method == http.MethodGet && (r.URL.Path == "/" || r.URL.Path == webPrefix+"/settings") {
 		// The workspace shell is public; its data and control APIs still require
 		// a scoped Viewer session below. Never put credentials or Pod data here.
-		c.ui.ServeHTTP(w, r)
+		shell := r.Clone(r.Context())
+		shell.URL.Path, shell.URL.RawPath = "/", ""
+		c.ui.ServeHTTP(w, shell)
 		return
 	}
 	if r.URL.Path == webPrefix && r.Method == http.MethodGet {

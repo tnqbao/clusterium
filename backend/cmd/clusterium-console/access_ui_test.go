@@ -20,6 +20,7 @@ func TestEmbeddedBrowserWorkspace(t *testing.T) {
 	// Exercise the actual browser routes, not just the underlying file server.
 	for path, want := range map[string]string{
 		"/":                 `src="/ops/app.js"`,
+		"/ops/settings":     `id="settings-title"`,
 		"/ops/style.css":    ".topbar",
 		"/ops/app.js":       "/ops/private-console/v1",
 		"/ops/sign-in.html": `src="sign-in.js"`,
