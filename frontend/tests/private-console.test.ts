@@ -296,7 +296,8 @@ test("Settings export requires server authorization and can omit an unavailable 
   const owner = await workspace("?mode=private", {admin: true, pathname: "/settings", reply({url}) {
     if (url.endsWith("/settings-export")) return allowed
       ? {status: 200, data: {version: 1, namespaces: ["storefront"], workloadGrants: []}} : {status: 403};
-    if (url.endsWith("/traffic-capture") || url.endsWith("/keys")) return {status: 404};
+    if (url.endsWith("/traffic-capture")) return {status: 403};
+    if (url.endsWith("/keys")) return {status: 404};
   }});
   await owner.get("settings-export-download").onclick!();
   assert.equal(owner.downloads.length, 0);

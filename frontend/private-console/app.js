@@ -1691,7 +1691,7 @@ async function optionalExportMetadata(path, signal) {
   try {
     return await (await request(path, AbortSignal.any([signal, AbortSignal.timeout(2200)]))).json();
   } catch (error) {
-    if (error.status === 401 || error.status === 403 || signal.aborted) throw error;
+    if (error.status === 401 || signal.aborted) throw error;
   }
 }
 
