@@ -1533,7 +1533,7 @@ window.addEventListener("pageshow", e => { if (e.persisted && privateView) refre
 el("viewer-logout").onclick = async () => {
   el("viewer-logout").disabled = true;
   try {
-    await fetchViewer("DELETE");
+    await signOutViewer();
     // Clear retained Pod details and restore the public map.
     location.replace("/");
   } catch {
@@ -1545,11 +1545,10 @@ updatePreferences();
 renderNamespaceOptions();
 if (privateView) refresh(true);
 
-async function fetchViewer(method, body) {
-  const headers = { "X-Clusterium-Console": "1" };
-  if (body) headers["Content-Type"] = "application/json";
+async function signOutViewer() {
   const response = await fetch("/ops/auth/view", {
-    method, headers, body, credentials: "same-origin", redirect: "error",
+    method: "DELETE", headers: { "X-Clusterium-Console": "1" },
+    credentials: "same-origin", redirect: "error",
     cache: "no-store", signal: AbortSignal.timeout(15000),
   });
   if (!response.ok) {
