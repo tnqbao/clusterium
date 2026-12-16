@@ -156,14 +156,12 @@ func TestClusterCapabilitiesAndManifest(t *testing.T) {
 	manifest := []byte(`{"assets":[{"id":"postgres"}]}`)
 	srv := New(store, func() map[string]bool { return map[string]bool{"PODS": true, "nodes": true} }, manifest, nil, 0)
 
-	// Manifest
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/assets/manifest", nil))
 	if rec.Code != http.StatusOK || rec.Body.String() != string(manifest) {
 		t.Fatalf("manifest = (%d, %q), want (200, %q)", rec.Code, rec.Body.String(), string(manifest))
 	}
 
-	// Cluster summary
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/cluster", nil))
 	if rec.Code != http.StatusOK {
@@ -177,7 +175,6 @@ func TestClusterCapabilitiesAndManifest(t *testing.T) {
 		t.Fatalf("unexpected cluster summary: %+v", summary)
 	}
 
-	// Capabilities
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/capabilities", nil))
 	if rec.Code != http.StatusOK {
@@ -237,7 +234,6 @@ func TestListEndpointsAndPagination(t *testing.T) {
 		t.Fatalf("invalid offset status = %d, want 400", rec.Code)
 	}
 
-	// Check remaining list routes
 	for _, route := range []string{"/api/v1/nodes", "/api/v1/namespaces", "/api/v1/workloads", "/api/v1/services", "/api/v1/flows", "/api/v1/agents"} {
 		rec = httptest.NewRecorder()
 		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, route, nil))
