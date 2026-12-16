@@ -55,6 +55,7 @@ const ROAD_Y = 1.72;
 const MAX_TREES = 180;
 const MAX_LAMPS = 64;
 const MAX_ROAD_DASHES = 1536;
+const MAX_PAINTED_MATERIALS = 128;
 
 const TEXTURE_KEYS = [
   'map',
@@ -280,7 +281,6 @@ interface MountedBuilding {
   visualStyle?: AssetStyle;
   beacon?: THREE.Mesh;
   componentModels?: Map<string, THREE.Group>;
-  modelLift?: number;
   retiring?: boolean;
 }
 
@@ -334,7 +334,6 @@ interface SceneEngine {
   lastGroupMode: GroupMode | null;
   lastFilterKey: string | undefined;
   lastBuildingCount: number;
-  needsRender: boolean;
   disposed: boolean;
   fitCamera: () => boolean;
   zoomBy: (factor: number) => void;
@@ -753,7 +752,6 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
       lastGroupMode: null,
       lastFilterKey: undefined,
       lastBuildingCount: 0,
-      needsRender: true,
       disposed: false,
       fitCamera: () => {
         const w = host.clientWidth;
@@ -843,7 +841,6 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
         engine.requestFrame();
       },
       requestFrame: () => {
-        engine.needsRender = true;
         if (!rafId && !engine.disposed) {
           rafId = window.requestAnimationFrame(tick);
         }
@@ -924,7 +921,6 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
 
       renderer.render(scene, camera);
       projectOverlayLabels();
-      engine.needsRender = false;
 
       if ((dampingMoved || pulsing || trafficMoving || movingSites) && !rafId && !engine.disposed) {
         rafId = window.requestAnimationFrame(tick);
@@ -1385,7 +1381,7 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
             if (!color || !/^#[0-9a-f]{6}$/i.test(color)) return;
             const key = source.material.uuid + ':' + color.toLowerCase();
             let material = engine.assetPaint.get(key);
-            if (!material && engine.assetPaint.size < 128) {
+            if (!material && engine.assetPaint.size < MAX_PAINTED_MATERIALS) {
               material = source.material.clone();
               material.color.set(color);
               engine.assetPaint.set(key, material);
@@ -1401,8 +1397,8 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
         const sign = reversed ? -1 : 1;
         mounted.instance.scale.setScalar(scale);
         mounted.instance.rotation.y = reversed ? Math.PI : 0;
-        mounted.modelLift = -template.bounds.min.y * scale;
-        mounted.instance.position.set(-sign * center.x * scale, mounted.modelLift, -sign * center.z * scale + (hints.length ? sign * 1.0 : 0));
+        const modelLift = -template.bounds.min.y * scale;
+        mounted.instance.position.set(-sign * center.x * scale, modelLift, -sign * center.z * scale + (hints.length ? sign * 1.0 : 0));
         mounted.height = size.y * scale;
         mounted.width = size.x * scale;
         mounted.depth = size.z * scale;
