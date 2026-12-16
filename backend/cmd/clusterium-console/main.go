@@ -149,7 +149,7 @@ func run(ctx context.Context) error {
 				problem(w, "Could not issue invite", 503)
 				return
 			}
-			reply(w, map[string]string{"invite": origin.String() + webPrefix + "/sign-in.html#" + link})
+			reply(w, map[string]string{"invite": origin.String() + "/sign-in#" + link})
 		})
 	}
 	ws, as := server(ops), server(mux)

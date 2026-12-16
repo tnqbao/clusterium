@@ -74,7 +74,7 @@ const copyVI = {
   "Waiting for the public inventory. Try again shortly.": "Đang chờ danh sách công khai. Hãy thử lại sau.",
   "Public inventory": "Danh sách công khai",
   "Settings": "Cài đặt",
-  "Close settings": "Đóng cài đặt",
+  "Back to map": "Về bản đồ",
   "Language": "Ngôn ngữ",
   "Monitoring": "Giám sát",
   "Live traffic (eBPF)": "Traffic trực tiếp (eBPF)",
@@ -166,6 +166,7 @@ function syncMapPreferences() {
 }
 function updatePreferences() {
   document.documentElement.lang = prefs.language;
+  updatePageTitle();
   for (const [node, key] of staticCopy) node.textContent = tr(key);
   for (const node of document.querySelectorAll("[data-label]")) node.setAttribute("aria-label", tr(node.dataset.label));
   el("open-settings").title = tr("Settings");
@@ -225,17 +226,56 @@ function receiveMapSetting(data) {
   settingStatus(action === "apply" ?
     (data.saved === false ? "Applied for this tab; browser storage is unavailable." : "Display settings applied.") : "");
 }
-el("open-settings").onclick = () => {
+
+const settingsPath = "/settings";
+
+function updatePageTitle() {
+  document.title = el("settings").hidden ? "Clusterium" : tr("Settings") + " · Clusterium";
+}
+
+function renderSettingsPage() {
+  const settings = el("settings");
+  const open = location.pathname === settingsPath;
+  el("workspace").hidden = open;
+  el("workspace-tools").hidden = open;
+  el("terminal-dock").hidden = open;
+  el("close-settings").hidden = !open;
+  if (settings.hidden === !open) return;
+
+  settings.hidden = !open;
+  updatePageTitle();
+  if (!open) {
+    clearTimeout(settingTimer);
+    settingRequest = undefined;
+    el("open-settings").focus();
+    return;
+  }
+
+  closeAdminAuth(false);
+  el("account").open = false;
+  settings.scrollTop = 0;
+  el("settings-title").focus();
   settingReady = false;
   settingDraftDirty = false;
   mapSettingControls(false);
-  el("settings").showModal();
   requestMapSetting("read");
+}
+
+el("open-settings").onclick = () => {
+  history.pushState({fromWorkspace: true}, "", settingsPath + location.search);
+  renderSettingsPage();
 };
-el("settings").addEventListener("close", () => {
-  clearTimeout(settingTimer);
-  settingRequest = undefined;
-});
+el("close-settings").onclick = () => {
+  if (history.state?.fromWorkspace) {
+    history.back();
+    return;
+  }
+
+  history.replaceState(null, "", "/" + location.search);
+  renderSettingsPage();
+};
+window.addEventListener("popstate", renderSettingsPage);
+
 for (const button of el("settings").querySelectorAll("[data-map-style]")) {
   button.onclick = () => requestMapSetting("style", {style:button.dataset.mapStyle});
 }
@@ -253,7 +293,7 @@ el("settings-map-file").onchange = async () => {
   if (file.size > 48000) { settingStatus("Configuration is too large", true); return; }
   try {
     const body = await file.text();
-    if (el("settings").open) { el("settings-map-draft").value = body; settingDraftDirty = true; }
+    if (!el("settings").hidden) { el("settings-map-draft").value = body; settingDraftDirty = true; }
   } catch { settingStatus("Could not read the JSON file.", true); }
 };
 el("settings-map-download").onclick = () => {
@@ -266,7 +306,6 @@ el("settings-map-download").onclick = () => {
   anchor.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
-el("close-settings").onclick = () => el("settings").close();
 el("language").value = prefs.language;
 el("language").onchange = () => {
   prefs.language = el("language").value === "vi" ? "vi" : "en";
@@ -282,7 +321,7 @@ const shareDialog = el("share-dialog");
 function updateShareMode() {
   const viewLogs = el("share-mode").value === "viewer";
   const link = new URL("/", location.origin);
-  if (viewLogs) link.pathname = "/ops/";
+  if (viewLogs) link.pathname = "/sign-in";
   else link.searchParams.set("share", "view");
   el("share-url").value = link.href;
   el("open-selected-mode").href = link.href;
@@ -601,13 +640,20 @@ function syncMapNamespace(podsOnly = false) {
 }
 window.addEventListener("message", event => {
   if (event.origin !== location.origin || event.source !== el("map").contentWindow) return;
-  if (event.data?.type === "clusterium:map-ready") { syncMapNamespace(); syncMapPreferences(); syncMapDock(true); }
+  if (event.data?.type === "clusterium:map-ready") {
+    syncMapNamespace();
+    syncMapPreferences();
+    syncMapDock(true);
+    // A deep link can open Settings before the embedded map is listening.
+    if (!el("settings").hidden && !settingReady) requestMapSetting("read");
+  }
   if (event.data?.type === "clusterium:map-settings-result") { receiveMapSetting(event.data); return; }
   if (event.data?.type === "clusterium:map-namespaces" && Array.isArray(event.data.namespaces)) {
     const names = event.data.namespaces.slice(0, 512).filter(ns => typeof ns === "string" && namespaceName.test(ns));
     if (names.join("/") !== publicNamespaces.join("/")) {
       publicNamespaces = names;
       renderNamespaceOptions();
+      if (!el("settings").hidden && !settingDraftDirty && !settingRequest) requestMapSetting("read");
     }
   }
   if (event.data?.type === "clusterium:choose-namespace" &&
@@ -1543,6 +1589,7 @@ el("viewer-logout").onclick = async () => {
 };
 updatePreferences();
 renderNamespaceOptions();
+renderSettingsPage();
 if (privateView) refresh(true);
 
 async function signOutViewer() {

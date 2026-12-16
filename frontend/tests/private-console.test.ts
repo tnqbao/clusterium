@@ -54,7 +54,7 @@ class Element {
 
 type FixtureCall = {url: string; body?: string; method: string; headers: Record<string,string>};
 type FixtureResponse = {status: number; data?: unknown; actionError?: string};
-async function workspace(search: string, options: {admin?: boolean; reply?: (call: FixtureCall) => FixtureResponse | undefined} = {}) {
+async function workspace(search: string, options: {pathname?: string; admin?: boolean; reply?: (call: FixtureCall) => FixtureResponse | undefined} = {}) {
   const script = await readFile(new URL("../private-console/app.js", import.meta.url), "utf8");
   const elements = new Map<string, Element>();
   let focused: Element;
@@ -85,8 +85,16 @@ async function workspace(search: string, options: {admin?: boolean; reply?: (cal
   const dockMessages: {mode: string; inset: number}[] = [];
   let syncInset = () => {};
   let onMessage: (event: object) => void;
+  let popstate: () => void;
+  const route = {
+    pathname: options.pathname ?? "/", search, origin: "https://console.example.org",
+    assign(url: string) { navigations.push(url); },
+    replace(url: string) { navigations.push(url); },
+  };
+  const settingsReads: number[] = [];
   const mapWindow = {
     postMessage(data: {type: string; id: number; mode: string; inset: number}) {
+      if (data.type === "clusterium:map-settings") settingsReads.push(data.id);
       if (data.type === "clusterium:public-pods") publicQueries.push(data.id);
       if (data.type === "clusterium:terminal-dock") dockMessages.push({mode: data.mode, inset: data.inset});
     },
@@ -97,9 +105,16 @@ async function workspace(search: string, options: {admin?: boolean; reply?: (cal
     node_name: "worker-east", containers: [{ name: "api", ready: true, restarts: 7 }] }];
   runInNewContext(script, {
     URLSearchParams, AbortController, AbortSignal, clearTimeout, setTimeout, Option: Element,
-    location: { search, origin: "https://console.example.org",
-      assign(url: string) { navigations.push(url); },
-      replace(url: string) { navigations.push(url); },
+    location: route,
+    history: {
+      state: null as unknown,
+      pushState(state: unknown, _: string, path: string) { this.replaceState(state, _, path); },
+      replaceState(state: unknown, _: string, path: string) {
+        this.state = state;
+        navigations.push(path);
+        route.pathname = path.split("?")[0];
+      },
+      back() { route.pathname = "/"; popstate(); },
     },
     window: { getSelection: () => pageSelection, matchMedia: () => viewport,
       ResizeObserver: class {
@@ -108,6 +123,7 @@ async function workspace(search: string, options: {admin?: boolean; reply?: (cal
       },
       addEventListener(type: string, handler: (event: object) => void) {
         if (type === "message") onMessage = handler;
+        if (type === "popstate") popstate = () => handler({});
       },
     },
     document: {
@@ -133,7 +149,9 @@ async function workspace(search: string, options: {admin?: boolean; reply?: (cal
   });
   await new Promise<void>(resolve => setImmediate(resolve));
   return {
-    get, requests, calls, navigations, publicQueries, dockMessages,
+    get, requests, calls, navigations, publicQueries, dockMessages, settingsReads,
+    mapMessage(data: object) { onMessage({origin: route.origin, source: mapWindow, data}); },
+    navigate(pathname: string) { route.pathname = pathname; popstate(); },
     focused: () => focused,
     resizeInset(height: number) { get("terminal-inset").offsetHeight = height; syncInset(); },
     setMobile(matches: boolean) { viewport.matches = matches; viewport.change(); },
@@ -173,6 +191,49 @@ async function workspace(search: string, options: {admin?: boolean; reply?: (cal
     },
   };
 }
+
+test("Settings is a separate route; Back and Forward preserve the terminal without retaining a typed key", async () => {
+  const work = await workspace("?mode=private");
+  const get = work.get;
+  get("toggle").onclick!();
+  await work.submit("clusterium login");
+  get("admin-key").value = "masked fixture";
+  get("open-settings").onclick!();
+  assert.deepEqual(work.navigations, ["/settings?mode=private"]);
+  assert.equal(get("settings").hidden, false);
+  assert.equal(get("settings").open, false);
+  assert.equal(get("workspace").hidden, true);
+  assert.equal(get("terminal-dock").hidden, true);
+  assert.equal(get("admin-key").value, "");
+  assert.equal(work.focused(), get("settings-title"));
+
+  get("close-settings").onclick!();
+  assert.equal(get("workspace").hidden, false);
+  assert.equal(get("terminal-dock").hidden, false);
+  assert.equal(work.focused(), get("open-settings"));
+  work.type("kubectl get pods");
+  work.navigate("/settings");
+  assert.equal(get("settings").hidden, false);
+  work.navigate("/");
+  assert.equal(get("settings").hidden, true);
+  assert.equal(get("query").value, "kubectl get pods");
+});
+
+test("Settings deep links wait for the map, preserve shared mode and ignore stale mapping replies", async () => {
+  const work = await workspace("?share=view", {pathname: "/settings"});
+  assert.equal(work.get("settings").hidden, false);
+  work.mapMessage({type: "clusterium:map-ready"});
+  const [first, second] = work.settingsReads;
+  assert.ok(second > first);
+  work.mapMessage({type: "clusterium:map-settings-result", id: first, text: "stale"});
+  assert.equal(work.get("settings-map-draft").value, "");
+  work.mapMessage({type: "clusterium:map-settings-result", id: second, text: "{}"});
+  assert.equal(work.get("settings-map-draft").value, "{}");
+  work.get("close-settings").onclick!();
+  assert.deepEqual(work.navigations, ["/?share=view"]);
+  assert.equal(work.get("settings").hidden, true);
+  assert.deepEqual(work.requests, []);
+});
 
 test("Viewer can list Pods and see readiness and restart counts in the actual terminal", async () => {
   const work = await workspace("?mode=private");

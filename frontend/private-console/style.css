@@ -112,21 +112,30 @@ dialog .actions { justify-content: flex-end; margin-bottom: 0; }
 .sign-in input { width: 100%; }
 
 .settings-trigger { display: grid; place-items: center; min-width: 32px; height: 32px; padding: 4px 6px; }
-#settings { width: min(440px, calc(100% - 24px)); max-height: calc(100dvh - 24px); }
-.settings-heading, .setting-language { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.setting-language { padding: 12px 0; }
-.setting-group { display: grid; gap: 7px; margin: 10px 0 0; padding: 10px; border: 1px solid var(--line); border-radius: 7px; }
-.setting-group legend { font-size: 12px; color: var(--muted); padding-inline: 5px; }
+.console-workspace:has(> #settings:not([hidden])) { padding-bottom: 0; }
+#close-settings { color: var(--mint); }
+#settings {
+  flex: 1; min-height: 0; overflow: auto; overflow-wrap: anywhere;
+  padding: clamp(18px, 4vw, 44px) max(14px, calc((100% - 780px) / 2)) 36px;
+}
+#settings-title { font-size: clamp(22px, 3vw, 28px); letter-spacing: -.025em; }
+.setting-language { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 15px 0; }
+.setting-group {
+  display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 9px;
+  margin: 12px 0 20px; padding: clamp(12px, 2vw, 20px);
+  border: 1px solid var(--line); border-radius: 10px; background: var(--panel);
+}
+.setting-group legend { font-size: 14px; font-weight: 600; color: var(--mint); padding-inline: 6px; }
 .setting-group label { display: flex; align-items: center; gap: 8px; }
 .setting-group input[type=checkbox] { display: inline; width: auto; margin: 0; accent-color: var(--mint); }
-.setting-group p { margin: 0 0 5px; font-size: 12px; }
+.setting-group p { margin: 0 0 4px; color: var(--muted); font-size: 13px; }
 .server-badge { justify-self: start; color: var(--mint); font-size: 11px; }
 
 .share-mode { display: grid; gap: 5px; margin-top: 10px; font-size: 13px; }
 .share-mode select { width: 100%; }
 .share-limit { display: block; color: var(--muted); margin-bottom: 10px; }
 #open-selected-mode { margin-right: auto; color: var(--mint); font-size: 13px; }
-.setting-switch { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.setting-switch { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 .traffic-switch { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; min-width: 76px; justify-content: flex-start; background: transparent; color: var(--muted); font-size: 12px; }
 .traffic-switch[aria-checked=true] { color: var(--mint); }
 .switch-track { display: block; width: 30px; height: 16px; flex: none; border-radius: 10px; position: relative; background: #40525d; }
@@ -228,13 +237,11 @@ dialog .actions { justify-content: flex-end; margin-bottom: 0; }
   #open-share { padding-inline: 6px; white-space: nowrap; }
 }
 
-#settings { max-height: calc(100dvh - 24px); overflow: auto; }
-#settings:has(#settings-map-json[open]) { width: min(690px, calc(100% - 24px)); }
 .settings-map-style { display: flex; flex-wrap: wrap; gap: 5px; }
 .settings-map-style button { padding: 4px 8px; }
 #settings-map-json { width: 100%; margin-top: 6px; }
 #settings-map-json summary { cursor: pointer; color: var(--mint); }
-#settings .settings-map-editor { display: grid; gap: 4px; margin: 8px 0; }
+#settings .settings-map-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin: 8px 0; }
 #settings-map-draft {
   min-height: 160px; height: min(32dvh, 330px); width: 100%; resize: vertical; color: var(--text);
   font: 12px/1.5 var(--mono); padding: 8px; border: 1px solid var(--line);
