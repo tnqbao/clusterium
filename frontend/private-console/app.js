@@ -169,11 +169,12 @@ const copyVI = {
   "Pause traffic capture across the cluster?": "Tạm dừng thu thập lưu lượng trên toàn cluster?",
   "Resume traffic capture across the cluster?": "Tiếp tục thu thập lưu lượng trên toàn cluster?",
   "Saving…": "Đang lưu…",
-  "Request saved. Refresh to check agent reports.": "Đã lưu yêu cầu. Làm mới để xem báo cáo của agent.",
   "Another change was saved first. Refresh and review it before retrying.": "Đã có thay đổi khác. Làm mới và kiểm tra trước khi thử lại.",
   "Capture control is unavailable or not configured.": "Chưa cấu hình hoặc không thể điều khiển thu thập lưu lượng.",
   "Change not confirmed. Refresh before retrying.": "Chưa xác nhận được thay đổi. Làm mới trước khi thử lại.",
   "Cluster-wide status unverified.": "Chưa xác minh được trạng thái toàn cluster.",
+  "Reports expired. Refresh to check again.": "Báo cáo đã cũ. Làm mới để kiểm tra lại.",
+  "Request saved. Awaiting fresh reports. Refresh to check.": "Đã lưu yêu cầu. Đang chờ báo cáo mới. Hãy làm mới để kiểm tra.",
   "Reporting nodes (last 60s)": "Node gửi báo cáo (60 giây qua)",
   "capturing": "đang thu thập",
   "paused": "tạm dừng",
@@ -331,7 +332,14 @@ function receiveMapSetting(data) {
 
 const settingsPath = "/settings";
 
+const captureReportWindow = 60_000;
 let captureSetting, captureRequest, captureReport, captureNotice = "";
+let captureReportTimer, captureVersion, captureChangedAt = 0;
+
+function clearCaptureReport() {
+  clearTimeout(captureReportTimer);
+  captureReport = undefined;
+}
 
 function renderCaptureControl() {
   const enabled = captureSetting?.enabled;
@@ -363,25 +371,28 @@ async function recentCaptureReport(signal) {
   const nodes = new Map();
   for (const agent of items) {
     const seen = Date.parse(agent.last_seen);
-    if (!agent.node || !(seen <= at && at - seen <= 60_000)) continue;
+    if (typeof agent.node !== "string" || !agent.node.trim() ||
+        !(seen > captureChangedAt && seen <= at && at - seen < captureReportWindow)) continue;
     const previous = nodes.get(agent.node);
     if (!previous || previous.seen < seen) nodes.set(agent.node, {seen, capability: agent.capability});
     else if (previous.seen === seen && previous.capability !== agent.capability) previous.capability = "unknown";
   }
   if (!nodes.size) return;
 
-  let active = 0, paused = 0;
-  for (const {capability} of nodes.values()) {
+  let active = 0, paused = 0, oldest = at;
+  for (const {capability, seen} of nodes.values()) {
+    oldest = Math.min(oldest, seen);
     if (capability === "ebpf:cgroup_skb") active++;
     if (capability === "paused") paused++;
   }
 
-  return {at, active, paused, other: nodes.size - active - paused};
+  return {at, active, paused, other: nodes.size - active - paused, expiresAt: oldest + captureReportWindow};
 }
 
 function syncCaptureControl(allowed = admin) {
   captureRequest?.abort();
-  captureRequest = captureSetting = captureReport = undefined;
+  clearCaptureReport();
+  captureRequest = captureSetting = undefined;
   el("capture-review").hidden = true;
   el("capture-control").hidden = !privateView || !allowed || el("settings").hidden;
   if (!el("capture-control").hidden) requestCaptureSetting();
@@ -391,7 +402,8 @@ async function requestCaptureSetting(change) {
   if (captureRequest || !privateView || !admin || el("capture-control").hidden) return;
   const active = new AbortController();
   captureRequest = active;
-  captureSetting = captureReport = undefined;
+  clearCaptureReport();
+  captureSetting = undefined;
   captureNotice = change ? "Saving…" : "Loading…";
   el("capture-review").hidden = true;
   renderCaptureControl();
@@ -404,12 +416,23 @@ async function requestCaptureSetting(change) {
     if (typeof result?.enabled !== "boolean" || typeof result.resourceVersion !== "string" ||
         !result.resourceVersion || (change && result.enabled !== change.enabled)) throw new Error("Invalid capture setting");
 
-    captureNotice = change ? "Request saved. Refresh to check agent reports." : "";
-    const report = await recentCaptureReport(active.signal).catch(() => undefined);
+    if (change || (captureVersion && captureVersion !== result.resourceVersion)) captureChangedAt = Date.now();
+    captureVersion = result.resourceVersion;
+    captureNotice = change ? "Request saved. Awaiting fresh reports. Refresh to check." : "";
+    const report = change ? undefined : await recentCaptureReport(active.signal).catch(() => undefined);
     if (active.signal.aborted) return;
 
     captureSetting = result;
     captureReport = report;
+    if (report) {
+      // Expire the snapshot when the first included heartbeat ages out, without polling.
+      captureReportTimer = setTimeout(() => {
+        if (captureReport !== report) return;
+        captureReport = undefined;
+        captureNotice = "Reports expired. Refresh to check again.";
+        renderCaptureControl();
+      }, Math.max(0, report.expiresAt - Date.now()));
+    }
   } catch (error) {
     if (active.signal.aborted) return;
     if (error.status === 401) { loseViewer(); return; }

@@ -117,7 +117,7 @@ async function workspace(search: string, options: {pathname?: string; admin?: bo
     URLSearchParams, Blob, URL: class extends URL {
       static createObjectURL(blob: Blob) { downloads.push(blob); return "blob:test"; }
       static revokeObjectURL() {}
-    }, AbortController, AbortSignal, TextEncoder, clearTimeout, setTimeout, Option: Element,
+    }, AbortController, AbortSignal, TextEncoder, Date, clearTimeout, setTimeout, Option: Element,
     location: route,
     history: {
       state: null as unknown,
@@ -300,6 +300,55 @@ test("capture changes require inline confirmation and distinguish requested stat
   assert.equal(work.get("capture-control").hidden, true);
   work.get("capture-confirm").onclick!();
   assert.equal(writes().length, 1);
+});
+
+test("capture confirmation waits for new reports and expires the oldest heartbeat without polling", async t => {
+  const start = Date.now();
+  t.mock.timers.enable({apis: ["Date", "setTimeout"], now: start});
+  let enabled = true;
+  let version = "v1";
+  let seen = start - 59_000;
+  const work = await workspace("?mode=private", {pathname: "/settings", admin: true, reply: ({url, method}) => {
+    if (url.endsWith("/traffic-capture")) {
+      if (method === "PUT") { enabled = false; version = "v2"; }
+
+      return {status: 200, data: {enabled, resourceVersion: version}};
+    }
+    if (url.includes("/agents")) {
+      const items = [
+        {node: "worker", capability: "paused", last_seen: new Date(seen).toISOString()},
+        {node: "other", capability: "draining", last_seen: new Date(start).toISOString()},
+      ];
+
+      return {status: 200, data: {items, total: items.length, offset: 0}};
+    }
+  }});
+  const reports = () => work.get("capture-observed").textContent;
+  assert.match(reports(), /1 paused.*Cluster-wide status unverified/);
+  const reads = work.requests.length;
+  t.mock.timers.tick(1_000);
+  assert.equal(reports(), "Cluster-wide status unverified.");
+  assert.match(work.get("capture-feedback").textContent, /Reports expired/);
+  assert.equal(work.requests.length, reads);
+
+  seen = Date.now();
+  work.get("capture-change").onclick!();
+  await work.get("capture-confirm").onclick!();
+  assert.equal(work.get("capture-target").textContent, "Requested: paused");
+  assert.match(work.get("capture-feedback").textContent, /Awaiting fresh reports/);
+  assert.equal(reports(), "Cluster-wide status unverified.");
+  t.mock.timers.tick(10);
+  await work.get("capture-refresh").onclick!();
+  assert.equal(reports(), "Cluster-wide status unverified.");
+  seen = Date.now();
+  await work.get("capture-refresh").onclick!();
+  assert.match(reports(), /1 paused.*Cluster-wide status unverified/);
+
+  version = "v3";
+  enabled = true;
+  await work.get("capture-refresh").onclick!();
+  assert.equal(reports(), "Cluster-wide status unverified.");
+  work.navigate("/");
 });
 
 test("capture settings reject stale writes and hide the action when the control is unavailable", async () => {
