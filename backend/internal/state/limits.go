@@ -54,13 +54,13 @@ func (s *Store) canStoreEntity(e model.Entity) bool {
 	if !exists && len(s.entities) >= s.maxEntities {
 		return false
 	}
-	size := entityBytes(e)
+	size := model.EstimatedEntityBytes(e)
 	if size > maxEntityPayloadBytes {
 		return false
 	}
 	previous := 0
 	if exists {
-		previous = entityBytes(old)
+		previous = model.EstimatedEntityBytes(old)
 	}
 	return size <= s.maxEntityBytes-s.entityBytes+previous
 }
@@ -70,56 +70,24 @@ func (s *Store) putEntity(e model.Entity) bool {
 		return false
 	}
 	if old, exists := s.entities[e.UID]; exists {
-		s.entityBytes -= entityBytes(old)
+		s.entityBytes -= model.EstimatedEntityBytes(old)
 	}
 	s.entities[e.UID] = e
-	s.entityBytes += entityBytes(e)
+	s.entityBytes += model.EstimatedEntityBytes(e)
 	return true
 }
 
 func (s *Store) deleteEntity(uid string) {
 	if old, exists := s.entities[uid]; exists {
-		s.entityBytes -= entityBytes(old)
+		s.entityBytes -= model.EstimatedEntityBytes(old)
 		delete(s.entities, uid)
 	}
-}
-
-// Estimates retained payload and collection overhead rather than actual RSS.
-// Keep all internal fields, including fields intentionally omitted from JSON.
-func entityBytes(e model.Entity) int {
-	n := 1024
-	for _, v := range []string{e.UID, e.Kind, e.ResourceKind, e.Name, e.Namespace, e.NodeName, e.OwnerUID, e.Phase, e.PodFailure, e.ResourceVersion, e.ServiceName, e.ServiceType, e.ExternalName, e.ServiceAccount, e.AssetHint} {
-		n += len(v)
-	}
-	for _, vs := range [][]string{e.IPs, e.Backends} {
-		for _, v := range vs {
-			n += 32 + len(v)
-		}
-	}
-	for _, vs := range []map[string]string{e.Labels, e.Selector} {
-		for k, v := range vs {
-			n += 128 + len(k) + len(v)
-		}
-	}
-	for _, v := range e.Containers {
-		n += 160 + len(v.Name) + len(v.Image) + len(v.ID) + len(v.State)
-	}
-	for _, v := range e.Endpoints {
-		n += 96 + len(v.IP) + len(v.TargetUID) + len(v.NodeName)
-	}
-	for _, v := range e.Ports {
-		n += 48 + len(v.Protocol)
-	}
-	if a := e.Asset; a != nil {
-		n += 160 + len(a.AssetID) + len(a.Category) + len(a.MatchedRule) + len(a.Evidence) + len(a.ClassificationSource) + len(a.ComponentCategory) + len(a.ComponentType) + len(a.Product) + len(a.Variant) + len(a.Capabilities) + len(a.Accent) + len(a.Trim)
-	}
-	return n
 }
 
 func deltaBytes(d model.Delta) int {
 	n := 256 + len(d.Epoch) + len(d.Type) + len(d.ID)
 	if e := d.Entity; e != nil {
-		n += entityBytes(*e)
+		n += model.EstimatedEntityBytes(*e)
 	}
 	if e := d.Edge; e != nil {
 		n += 256 + len(e.ID) + len(e.From) + len(e.To) + len(e.Type) + len(e.Origin) + len(e.Evidence)
