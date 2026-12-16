@@ -650,5 +650,6 @@ func (c *resourceController) getByKey(key string) (any, bool) {
 	if !ok {
 		return nil, false
 	}
+
 	return entry.object.DeepCopyObject(), true
 }
