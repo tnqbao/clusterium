@@ -47,5 +47,6 @@ func EstimatedEntityBytes(e Entity) int {
 			len(a.ComponentType) + len(a.Product) + len(a.Variant) + len(a.Capabilities) +
 			len(a.Accent) + len(a.Trim)
 	}
+
 	return size
 }

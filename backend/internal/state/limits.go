@@ -74,6 +74,7 @@ func (s *Store) putEntity(e model.Entity) bool {
 	}
 	s.entities[e.UID] = e
 	s.entityBytes += model.EstimatedEntityBytes(e)
+
 	return true
 }
 
