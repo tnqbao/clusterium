@@ -10,6 +10,8 @@ const copyVI = {
   "Give each person their own sign-in and only the namespaces and permissions they need. This does not change the public map.": "Cấp tài khoản riêng và chỉ chọn namespace, quyền cần thiết. Bản đồ công khai không thay đổi.",
   "Create user": "Tạo người dùng",
   "My account": "Tài khoản của tôi",
+  "Account menu": "Menu tài khoản",
+  "Account": "Tài khoản",
   "Change password": "Đổi mật khẩu",
   "Current password": "Mật khẩu hiện tại",
   "New password": "Mật khẩu mới",
@@ -21,7 +23,7 @@ const copyVI = {
   "Copied.": "Đã sao chép.",
   "Select and copy the value manually.": "Hãy chọn và sao chép theo cách thủ công.",
   "Single-use account code": "Mã tài khoản dùng một lần",
-  "Copy this code now and send it privately to the user. They enter it at /sign-in to set a password. The code cannot be shown again.": "Sao chép mã ngay và gửi riêng cho người dùng. Họ nhập mã tại /sign-in để đặt mật khẩu. Không thể xem lại mã.",
+  "Copy this code now and share it privately with the username. At /sign-in, choose “Use an enrollment code.” The code cannot be shown again.": "Sao chép mã và gửi riêng cùng tên đăng nhập. Tại /sign-in, chọn “Dùng mã kích hoạt”. Không thể xem lại mã.",
   "New app token": "Token ứng dụng mới",
   "Copy this token now. It cannot be shown again.": "Sao chép token ngay. Không thể xem lại token này.",
   "Reset password": "Đặt lại mật khẩu",
@@ -377,6 +379,7 @@ el("language").onchange = () => {
   updateShareMode();
   for (const label of el("access-keys").querySelectorAll("[data-key-copy]")) label.textContent = tr(label.dataset.keyCopy);
   for (const label of el("settings").querySelectorAll("[data-account-copy]")) label.textContent = tr(label.dataset.accountCopy);
+  updateAccountMenu();
   renderNamespaceOptions();
   if (logAccess) installLogControls(logAccess);
   updateMode(expiry ? new Date(expiry).toISOString() : undefined);
@@ -525,6 +528,14 @@ function clearAccountSettings() {
   accountStatus();
 }
 
+function updateAccountMenu() {
+  const caption = accountSession?.member ? "Account" : "Viewer";
+  el("account-caption").textContent = tr(caption);
+  const summary = el("account").querySelector("summary");
+  summary.dataset.label = caption + " menu";
+  summary.setAttribute("aria-label", tr(summary.dataset.label));
+}
+
 function renderAccountSettings() {
   clearAccountSettings();
   if (!accountSession || el("settings").hidden) return;
@@ -542,7 +553,7 @@ function revealAccountSecret(value, appToken) {
   accountCopy(el("account-secret-heading"), appToken ? "New app token" : "Single-use account code");
   accountCopy(el("account-secret-instructions"), appToken
     ? "Copy this token now. It cannot be shown again."
-    : "Copy this code now and send it privately to the user. They enter it at /sign-in to set a password. The code cannot be shown again.");
+    : "Copy this code now and share it privately with the username. At /sign-in, choose “Use an enrollment code.” The code cannot be shown again.");
   el("account-secret").textContent = value;
   el("account-secret").focus();
 }
@@ -1132,6 +1143,7 @@ function loseViewer() {
   syncKeyPanel();
   accountSession = undefined;
   clearAccountSettings();
+  updateAccountMenu();
   renderNamespaceOptions();
   canUnlock = false;
   updateMode();
@@ -1167,6 +1179,7 @@ async function refresh(session = false, inventory = true, stopSignal) {
       const remaining = Date.parse(identity.viewExpiresAt) - Date.now();
       if (Number.isFinite(remaining)) viewerTimer = setTimeout(loseViewer, Math.max(0, remaining));
       el("identity").textContent = identity.username || identity.login;
+      updateAccountMenu();
       el("viewer-tools").hidden = false;
       el("viewer-logout").hidden = false;
       el("blank").querySelector("p").textContent = tr(logAccess ? "Select a Pod on the map to see its logs and details." : "Select a Pod on the map to see its details.");
