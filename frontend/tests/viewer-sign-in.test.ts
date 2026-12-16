@@ -8,6 +8,7 @@ async function loginPage(pathname: string, hash = "", session = false, language 
   const calls: string[] = [];
   const routes: string[] = [];
   const bodies: unknown[] = [];
+  const methods: (string | undefined)[] = [];
   const events: Record<string, ()=>void> = {};
   const choice = () => ({onclick: () => {}, setAttribute() {}});
   const fields = {
@@ -27,6 +28,7 @@ async function loginPage(pathname: string, hash = "", session = false, language 
     AbortSignal, AbortController, TextEncoder, URLSearchParams,
     fetch: async (path: string, options: RequestInit) => {
       calls.push(path);
+      methods.push(options.method);
       if (options.body) bodies.push(JSON.parse(String(options.body)));
       assert.equal(options.credentials, "same-origin");
       assert.equal(options.cache, "no-store");
@@ -37,7 +39,7 @@ async function loginPage(pathname: string, hash = "", session = false, language 
   await new Promise<void>(resolve => setImmediate(resolve));
 
   return {
-    calls, routes, bodies, title: fields.title.textContent, usernameTitle: fields["username-title"].textContent,
+    calls, routes, bodies, methods, title: fields.title.textContent, usernameTitle: fields["username-title"].textContent,
     mode(name: "member" | "setup") { fields[name === "member" ? "sign-in-member" : "sign-in-setup"].onclick(); },
     pagehide() { events.pagehide(); },
     get code() { return fields["enrollment-code"].value; },
@@ -96,12 +98,14 @@ test("one-time account code is only submitted on activation and cleared before l
   assert.deepEqual(page.calls, []);
   const code = "f".repeat(64);
   await page.submit("ops-member", code);
-  assert.deepEqual(page.calls, ["/ops/auth/account/enroll"]);
+  assert.deepEqual(page.calls, ["/ops/auth/account"]);
+  assert.deepEqual(page.methods, ["PUT"]);
   assert.deepEqual(page.bodies, [{username:"ops-member", password:"fixture for test only", code}]);
   assert.equal(page.code, "");
   assert.deepEqual(page.routes, []);
   await page.submit("ops-member");
   assert.equal(page.calls.at(-1), "/ops/auth/account");
+  assert.equal(page.methods.at(-1), "POST");
   assert.equal(Object.hasOwn(page.bodies.at(-1) as object, "code"), false);
   assert.deepEqual(page.routes, ["/?mode=private"]);
 });

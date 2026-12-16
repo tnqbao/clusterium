@@ -131,8 +131,14 @@
       <p data-copy="Give each person their own sign-in and only the namespaces and permissions they need. This does not change the public map.">Give each person their own sign-in and only the namespaces and permissions they need. This does not change the public map.</p>
       <form id="user-create" class="access-form" autocomplete="off" hidden>
         <label><span data-copy="Username">Username</span><input id="new-username" required maxlength="48" spellcheck="false" autocapitalize="off"></label>
-        <fieldset><legend data-copy="Namespaces">Namespaces</legend><div id="user-namespaces"></div></fieldset>
-        <fieldset><legend data-copy="Read permissions">Read permissions</legend><div id="user-permissions"></div></fieldset>
+        <label id="user-role-settings" hidden><span data-copy="Account role">Account role</span>
+          <select id="user-role"><option value="member" data-copy="Member">Member</option><option value="owner" data-copy="Owner">Owner</option></select>
+        </label>
+        <p id="user-owner-help" data-copy="The owner can manage users and run enabled cluster actions. Only one named owner can be enrolled." hidden>The owner can manage users and run enabled cluster actions. Only one named owner can be enrolled.</p>
+        <div class="access-form" id="user-scope-choices">
+          <fieldset><legend data-copy="Namespaces">Namespaces</legend><div id="user-namespaces"></div></fieldset>
+          <fieldset><legend data-copy="Read permissions">Read permissions</legend><div id="user-permissions"></div></fieldset>
+        </div>
         <button class="primary" type="submit" data-copy="Create user">Create user</button>
       </form>
       <ul class="access-list" id="user-list"></ul>
@@ -149,14 +155,12 @@
         </form>
       </details>
       <h2 data-copy="App tokens">App tokens</h2>
-      <p data-copy="App tokens only use the access you select here. They are not Kubernetes credentials.">App tokens only use the access you select here. They are not Kubernetes credentials.</p>
+      <p data-copy="App tokens inherit your read permissions. They are not Kubernetes credentials.">App tokens inherit your read permissions. They are not Kubernetes credentials.</p>
       <form id="token-create" class="access-form" autocomplete="off" hidden>
         <div class="key-fields">
           <label><span data-copy="Token name">Token name</span><input id="app-token-name" required maxlength="48" spellcheck="false" autocapitalize="off"></label>
           <label><span data-copy="Expires in (hours)">Expires in (hours)</span><input id="app-token-hours" type="number" min="1" max="720" value="24" required></label>
         </div>
-        <fieldset><legend data-copy="Namespaces">Namespaces</legend><div id="token-namespaces"></div></fieldset>
-        <fieldset><legend data-copy="Read permissions">Read permissions</legend><div id="token-permissions"></div></fieldset>
         <button class="primary" type="submit" data-copy="Create token">Create token</button>
       </form>
       <ul class="access-list" id="token-list"></ul>

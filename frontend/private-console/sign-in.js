@@ -136,20 +136,21 @@ byId("sign-in").onsubmit = async event => {
   byId("go").disabled = true;
   const headers = {"Content-Type":"application/json","X-Clusterium-Console":"1"};
   const params = {username, password};
-  let path = "/ops/auth/view";
+  let path = "/ops/auth/view", method = "POST";
   if (mode === "legacy") {
     path = "/ops/auth/enroll";
     headers["X-Clusterium-Invite"] = invite;
   } else if (mode === "member") {
     path = "/ops/auth/account";
   } else if (mode === "setup") {
-    path = "/ops/auth/account/enroll";
+    path = "/ops/auth/account";
+    method = "PUT";
     params.code = code;
   }
 
   try {
     const response = await fetch(path, {
-      method: "POST", headers, body: JSON.stringify(params), credentials: "same-origin",
+      method, headers, body: JSON.stringify(params), credentials: "same-origin",
       cache: "no-store", redirect: "error", signal: AbortSignal.any([task.signal, AbortSignal.timeout(15000)]),
     });
     if (task.signal.aborted) return;

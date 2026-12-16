@@ -12,11 +12,15 @@ const copyVI = {
   "My account": "Tài khoản của tôi",
   "Account menu": "Menu tài khoản",
   "Account": "Tài khoản",
+  "Account role": "Vai trò tài khoản",
+  "Member": "Thành viên",
+  "Owner": "Chủ sở hữu",
+  "The owner can manage users and run enabled cluster actions. Only one named owner can be enrolled.": "Chủ sở hữu có thể quản lý người dùng và thực hiện các thao tác cụm đã bật. Chỉ có thể tạo một tài khoản chủ sở hữu.",
   "Change password": "Đổi mật khẩu",
   "Current password": "Mật khẩu hiện tại",
   "New password": "Mật khẩu mới",
   "App tokens": "Token ứng dụng",
-  "App tokens only use the access you select here. They are not Kubernetes credentials.": "Token ứng dụng chỉ có quyền đã chọn ở đây. Đây không phải thông tin xác thực Kubernetes.",
+  "App tokens inherit your read permissions. They are not Kubernetes credentials.": "Token ứng dụng kế thừa quyền đọc của bạn. Đây không phải thông tin xác thực Kubernetes.",
   "Token name": "Tên token",
   "Create token": "Tạo token",
   "Copy": "Sao chép",
@@ -486,7 +490,7 @@ async function consoleFetch(url, signal, method, body) {
 let accountSession, accountRequest;
 const accountAuthPath = "/ops/auth/account";
 const accountPanels = ["console-users", "account-access", "account-issued"];
-const accountScopeSlots = ["user-namespaces", "user-permissions", "token-namespaces", "token-permissions"];
+const accountScopeSlots = ["user-namespaces", "user-permissions"];
 
 function accountCopy(target, text) {
   target.dataset.accountCopy = text;
@@ -522,6 +526,9 @@ function clearAccountSettings() {
   el("app-token-hours").value = "24";
   el("account-username").value = "";
   el("password-settings").open = false;
+  el("user-role").value = "member";
+  el("user-role-settings").hidden = true;
+  updateUserScope();
   el("user-create").hidden = true;
   el("token-create").hidden = true;
   for (const id of [...accountScopeSlots, "user-list", "token-list"]) el(id).replaceChildren();
@@ -576,25 +583,32 @@ function confirmAccountAction(title, warning, submit, action, nameID) {
 function accountItem(row, prefix) {
   const item = document.createElement("li");
   const name = node("strong", prefix === "user" ? row.username : row.name);
-  name.id = prefix + "-" + (prefix === "user" ? row.username : row.id);
-  const scope = node("small", [row.namespaces.join(", "), row.permissions.join(", "),
+  name.id = prefix + "-" + row.id;
+  const scope = node("small", [row.owner ? tr("Owner") : "", row.namespaces?.join(", "), row.permissions?.join(", "),
     row.expiresAt ? tr("Expires") + ": " + new Date(row.expiresAt).toLocaleString(prefs.language) : "",
   ].filter(Boolean).join(" · "));
   item.append(name, scope);
-  if (prefix === "user") {
+  if (prefix === "user" && (!row.owner || !accountSession.self)) {
     item.append(confirmAccountAction("Reset password", "Reset this password? This ends the user’s sessions.",
-      "Confirm reset", () => changeAccountAccess("resetUser", {username:row.username}), name.id));
+      "Confirm reset", () => changeAccountAccess("resetUser", {id:row.id}), name.id));
   }
-  item.append(confirmAccountAction("Revoke", prefix === "user" ? "Revoke this user and end their access?" : "Revoke this token and end its sessions?",
-    "Confirm revocation", () => changeAccountAccess(prefix === "user" ? "revokeUser" : "revokeToken", prefix === "user" ? {username:row.username} : {id:row.id}), name.id));
+  if (!row.owner) {
+    item.append(confirmAccountAction("Revoke", prefix === "user" ? "Revoke this user and end their access?" : "Revoke this token and end its sessions?",
+      "Confirm revocation", () => changeAccountAccess(prefix === "user" ? "revokeUser" : "revokeToken", {id:row.id}), name.id));
+  }
   return item;
 }
 
 function unpackAccountSettings(data, prefix) {
-  const permissions = data.permissions.filter(value => Object.hasOwn(permissionLabels, value));
-  if (!Array.isArray(data.items) || !Array.isArray(data.namespaces) || !permissions.includes("pods")) throw new Error("Invalid scope");
-  showChoices(prefix + "-namespaces", data.namespaces);
-  showChoices(prefix + "-permissions", permissions, true);
+  if (!Array.isArray(data.items)) throw new Error("Invalid access settings");
+  if (prefix === "user") {
+    const permissions = data.permissions.filter(value => Object.hasOwn(permissionLabels, value));
+    if (!Array.isArray(data.namespaces) || !permissions.includes("pods")) throw new Error("Invalid scope");
+    showChoices("user-namespaces", data.namespaces);
+    showChoices("user-permissions", permissions, true);
+    el("user-role-settings").hidden = accountSession.self || data.items.some(item => item.owner);
+    updateUserScope();
+  }
   const list = el(prefix + "-list");
   if (data.items.length) list.replaceChildren(...data.items.map(row => accountItem(row, prefix)));
   else {
@@ -602,7 +616,7 @@ function unpackAccountSettings(data, prefix) {
     accountCopy(empty, prefix === "user" ? "No named users." : "No app tokens.");
     list.replaceChildren(empty);
   }
-  el(prefix + "-create").hidden = !data.namespaces.length;
+  el(prefix + "-create").hidden = prefix === "user" && !data.namespaces.length;
 }
 
 async function accountWork(run, failed) {
@@ -632,19 +646,29 @@ function accountReadScopes(prefix) {
   return {namespaces, permissions:checked(prefix + "-permissions")};
 }
 
+function enrollingOwner() {
+  return !el("user-role-settings").hidden && el("user-role").value === "owner";
+}
+
+function updateUserScope() {
+  const owner = enrollingOwner();
+  el("user-scope-choices").hidden = owner;
+  el("user-owner-help").hidden = !owner;
+}
+
+el("user-role").onchange = updateUserScope;
 el("user-create").onsubmit = event => {
   event.preventDefault();
   if (!accountSession?.manage || el("user-create").hidden) return;
-  const access = accountReadScopes("user");
+  const owner = enrollingOwner();
+  const access = owner ? {namespaces:[], permissions:[]} : accountReadScopes("user");
   if (!access) return;
-  return changeAccountAccess("createUser", {username:el("new-username").value, ...access});
+  return changeAccountAccess("createUser", {username:el("new-username").value, owner, ...access});
 };
 el("token-create").onsubmit = event => {
   event.preventDefault();
   if (!accountSession?.self || el("token-create").hidden) return;
-  const access = accountReadScopes("token");
-  if (!access) return;
-  return changeAccountAccess("createToken", {name:el("app-token-name").value, ttlHours:el("app-token-hours").valueAsNumber, ...access});
+  return changeAccountAccess("createToken", {name:el("app-token-name").value, ttlHours:el("app-token-hours").valueAsNumber});
 };
 el("password-change").onsubmit = event => {
   event.preventDefault();
@@ -690,7 +714,7 @@ const accountOperations = {
   revokeUser: ["/users", "DELETE"],
   createToken: ["/account/tokens", "POST"],
   revokeToken: ["/account/tokens", "DELETE"],
-  changePassword: ["/account/password", "POST"],
+  changePassword: ["/account/password", "PUT"],
 };
 
 function changeAccountAccess(operation, data) {
@@ -702,7 +726,7 @@ function changeAccountAccess(operation, data) {
       const result = await response.json();
       if (signal.aborted) return;
       accountStatus();
-      revealAccountSecret(operation === "createToken" ? result.token : result.code, operation === "createToken");
+      revealAccountSecret(operation === "createToken" ? result.key : result.code, operation === "createToken");
     } else if (operation === "changePassword") {
       loseViewer();
       location.replace("/sign-in?method=account");
@@ -1166,14 +1190,14 @@ async function refresh(session = false, inventory = true, stopSignal) {
       if (!identity.login || !Array.isArray(identity.namespaces) || identity.namespaces.length === 0) throw new Error("No namespace");
       viewer = true;
       admin = identity.admin === true && identity.login === "admin";
-      const member = identity.login === "user";
+      const member = (admin || identity.login === "scoped") && identity.accountManagement === true;
       accountSession = {
         member,
         name: member ? identity.username : "",
         manage: admin && identity.userManagement === true,
         self: member && identity.accountManagement === true,
       };
-      scopedPermissions = identity.login === "scoped" || member ? new Set(Array.isArray(identity.permissions) ? identity.permissions : []) : undefined;
+      scopedPermissions = identity.login === "scoped" ? new Set(Array.isArray(identity.permissions) ? identity.permissions : []) : undefined;
       installLogControls(!scopedPermissions || scopedPermissions.has("logs") ? identity.logControls : undefined);
       clearTimeout(viewerTimer);
       const remaining = Date.parse(identity.viewExpiresAt) - Date.now();

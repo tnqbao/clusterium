@@ -110,7 +110,7 @@ async function workspace(search: string, options: {pathname?: string; admin?: bo
   const items = [{ uid: "id-1", namespace: "storefront", name: "api-0", phase: "Running",
     node_name: "worker-east", containers: [{ name: "api", ready: true, restarts: 7 }] }];
   runInNewContext(script, {
-    URLSearchParams, AbortController, AbortSignal, clearTimeout, setTimeout, Option: Element,
+    URLSearchParams, AbortController, AbortSignal, TextEncoder, clearTimeout, setTimeout, Option: Element,
     location: route,
     history: {
       state: null as unknown,
@@ -769,16 +769,16 @@ test("the command guide and typed help share the same role-scoped commands", asy
 
 test("owner sets named user scope before receiving a code that clears on Back", async () => {
   const code = "f".repeat(64);
-  const account = {username:"ops-member", namespaces:["storefront"], permissions:["pods","logs"]};
+  const account = {username:"ops-member", owner:false, namespaces:["storefront"], permissions:["pods","logs"]};
   let created = false;
   const work = await workspace("?mode=private", {pathname:"/settings", reply(call) {
     if (call.url.endsWith("/session")) return {status:200, data:{login:"admin", admin:true, userManagement:true, namespaces:["storefront"]}};
     if (!call.url.endsWith("/users")) return;
-    if (call.method === "GET") return {status:200, data:{items:created ? [account] : [], namespaces:["storefront","billing"], permissions:["pods","logs"]}};
+    if (call.method === "GET") return {status:200, data:{items:created ? [{id:"1".repeat(32), ...account}] : [], namespaces:["storefront","billing"], permissions:["pods","logs"]}};
     if (call.method === "POST") {
       assert.deepEqual(JSON.parse(call.body!), account);
       created = true;
-      return {status:200, data:{code, item:account}};
+      return {status:200, data:{code, item:{id:"1".repeat(32), ...account}}};
     }
   }});
 
@@ -802,10 +802,10 @@ test("owner sets named user scope before receiving a code that clears on Back", 
 test("personal account only displays its allowed controls and ends the account session at sign-out", async () => {
   const work = await workspace("?mode=private", {reply(call) {
     if (call.url.endsWith("/session")) return {status:200, data:{
-      login:"user", admin:false, username:"ops-member", userManagement:true, accountManagement:true,
+      login:"scoped", admin:false, username:"ops-member", userManagement:true, accountManagement:true,
       namespaces:["storefront"], permissions:["pods","events"], logControls:["load","dock"],
     }};
-    if (call.url.endsWith("/account/tokens")) return {status:200, data:{items:[], namespaces:["storefront"], permissions:["pods","events"]}};
+    if (call.url.endsWith("/account/tokens")) return {status:200, data:{items:[]}};
     if (call.url.endsWith("/ops/auth/account")) return {status:204};
   }});
 
@@ -817,10 +817,62 @@ test("personal account only displays its allowed controls and ends the account s
   await new Promise<void>(resolve => setImmediate(resolve));
   assert.equal(work.get("console-users").hidden, true);
   assert.equal(work.get("account-access").hidden, false);
-  assert.equal(work.get("token-namespaces").children.length, 1);
+  assert.equal(work.get("token-create").hidden, false);
   assert.equal(work.calls.some(call => call.url.endsWith("/users")), false);
   work.navigate("/");
   await work.submit("clusterium logout");
   assert.equal(work.calls.at(-1)?.url, "/ops/auth/account");
   assert.equal(work.calls.at(-1)?.method, "DELETE");
+});
+
+test("only a bootstrap owner can enroll the first named owner, never revoke one", async () => {
+  const namedOwner = {id:"1".repeat(32), username:"team-owner", owner:true, namespaces:["storefront"], permissions:["pods"]};
+  for (const [passwordSession, existingOwner, offerOwner] of [[false,false,true],[false,true,false],[true,false,false]]) {
+    const work = await workspace("?mode=private", {pathname:"/settings", reply(call) {
+      if (call.url.endsWith("/session")) return {status:200, data:{
+        login:"admin", admin:true, accountManagement:passwordSession, userManagement:true,
+        username:passwordSession ? namedOwner.username : undefined, namespaces:namedOwner.namespaces,
+      }};
+      if (call.url.endsWith("/users")) return {status:200, data:{
+        items:existingOwner ? [namedOwner] : [], namespaces:namedOwner.namespaces, permissions:namedOwner.permissions,
+      }};
+      if (call.url.endsWith("/account/tokens")) return {status:200, data:{items:[]}};
+    }});
+    assert.equal(!work.get("user-role-settings").hidden, offerOwner);
+    assert.doesNotMatch(work.get("user-list").content(), /Confirm revocation/);
+    work.navigate("/");
+  }
+});
+
+test("a named session creates an inherited read token and changes its password via typed endpoints", async () => {
+  const key = "a".repeat(64);
+  const work = await workspace("?mode=private", {pathname:"/settings", reply(call) {
+    if (call.url.endsWith("/session")) return {status:200, data:{
+      login:"scoped", admin:false, accountManagement:true, username:"ops-member", namespaces:["storefront"], permissions:["pods"],
+    }};
+    if (call.url.endsWith("/account/tokens")) return call.method === "GET"
+      ? {status:200, data:{items:[]}}
+      : {status:200, data:{key}};
+    if (call.url.endsWith("/account/password")) return {status:204};
+  }});
+  const get = work.get;
+  get("app-token-name").value = "diagnostics";
+  Object.assign(get("app-token-hours"), {valueAsNumber:6});
+  await get("token-create").onsubmit!({preventDefault() {}});
+  const issued = work.calls.at(-1)!;
+  assert.equal(issued.url, "/ops/private-console/v1/account/tokens");
+  assert.equal(issued.method, "POST");
+  assert.deepEqual(JSON.parse(issued.body!), {name:"diagnostics", ttlHours:6});
+  assert.equal(get("account-secret").textContent, key);
+  get("dismiss-account-secret").onclick!();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  get("current-password").value = "current test fixture";
+  get("new-password").value = "different test fixture";
+  await get("password-change").onsubmit!({preventDefault() {}});
+  const change = work.calls.at(-1)!;
+  assert.equal(change.url, "/ops/private-console/v1/account/password");
+  assert.equal(change.method, "PUT");
+  assert.deepEqual(JSON.parse(change.body!), {currentPassword:"current test fixture", password:"different test fixture"});
+  assert.equal(get("current-password").value + get("new-password").value + get("account-secret").textContent, "");
+  assert.equal(work.navigations.at(-1), "/sign-in?method=account");
 });
