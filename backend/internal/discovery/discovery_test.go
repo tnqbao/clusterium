@@ -390,9 +390,9 @@ func TestEngine_FakeWatchSyncAddUpdateDeleteAndScrub(t *testing.T) {
 	eng.mu.RLock()
 	podController := eng.controllers["pods"]
 	eng.mu.RUnlock()
-	cachedObj, exists, err := podController.getByKey("app-ns/worker-1")
-	if err != nil || !exists {
-		t.Fatalf("expected pod in informer cache, exists=%v err=%v", exists, err)
+	cachedObj, exists := podController.getByKey("app-ns/worker-1")
+	if !exists {
+		t.Fatal("expected pod in discovery cache")
 	}
 	cached, ok := cachedObj.(*cachedEntity)
 	if !ok {
@@ -641,4 +641,14 @@ func TestOptionalAPISelectionRequiresExplicitEnablement(t *testing.T) {
 			t.Fatalf("options=%+v selected %d resources; want %d", scenario.options, len(got), scenario.want)
 		}
 	}
+}
+
+func (c *resourceController) getByKey(key string) (any, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	entry, ok := c.current.entries[key]
+	if !ok {
+		return nil, false
+	}
+	return entry.object.DeepCopyObject(), true
 }
