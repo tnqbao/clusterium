@@ -119,8 +119,11 @@ Origin and WebSocket upgrades. Do not serve this host over plain HTTP.
 
    The renderer is offline and does not create DNS records, certificates or
    a console Deployment. When changing hosts update the console origin too.
-   Do not overlap existing host routes. Exact `/` and prefix `/ops` go to the
-   console. Exact `/__map` rewrites to Core `/`; static assets, models and
+   Do not overlap existing host routes. The dashboard (`/`) and Settings
+   (`/settings`) each need an **Exact** route to the console. On existing
+   installations, add the Settings route for direct links and refreshes.
+   Keep the `/ops` prefix for console assets, sign-in and authenticated APIs.
+   Exact `/__map` rewrites to Core `/`; static assets, models and
    topology/stream requests go directly to Core. Keep access restrictions
    consistent across both routes.
 3. On the selected host, from an authorized private terminal, issue a single-use

@@ -199,7 +199,7 @@ test("Settings is a separate route; Back and Forward preserve the terminal witho
   await work.submit("clusterium login");
   get("admin-key").value = "masked fixture";
   get("open-settings").onclick!();
-  assert.deepEqual(work.navigations, ["/ops/settings?mode=private"]);
+  assert.deepEqual(work.navigations, ["/settings?mode=private"]);
   assert.equal(get("settings").hidden, false);
   assert.equal(get("settings").open, false);
   assert.equal(get("workspace").hidden, true);
@@ -212,7 +212,7 @@ test("Settings is a separate route; Back and Forward preserve the terminal witho
   assert.equal(get("terminal-dock").hidden, false);
   assert.equal(work.focused(), get("open-settings"));
   work.type("kubectl get pods");
-  work.navigate("/ops/settings");
+  work.navigate("/settings");
   assert.equal(get("settings").hidden, false);
   work.navigate("/");
   assert.equal(get("settings").hidden, true);
@@ -220,7 +220,7 @@ test("Settings is a separate route; Back and Forward preserve the terminal witho
 });
 
 test("Settings deep links wait for the map, preserve shared mode and ignore stale mapping replies", async () => {
-  const work = await workspace("?share=view", {pathname: "/ops/settings"});
+  const work = await workspace("?share=view", {pathname: "/settings"});
   assert.equal(work.get("settings").hidden, false);
   work.mapMessage({type: "clusterium:map-ready"});
   const [first, second] = work.settingsReads;

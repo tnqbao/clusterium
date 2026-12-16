@@ -227,7 +227,7 @@ function receiveMapSetting(data) {
     (data.saved === false ? "Applied for this tab; browser storage is unavailable." : "Display settings applied.") : "");
 }
 
-const settingsPath = "/ops/settings";
+const settingsPath = "/settings";
 
 function updatePageTitle() {
   document.title = el("settings").hidden ? "Clusterium" : tr("Settings") + " · Clusterium";

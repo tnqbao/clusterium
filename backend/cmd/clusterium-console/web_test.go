@@ -53,6 +53,9 @@ func TestBrowserGateDoesNotExposeInventory(t *testing.T) {
 	if w := req("GET", "/", "", "", nil); w.Code != 200 || w.Body.String() != "public workspace shell" {
 		t.Fatalf("public shell: %d", w.Code)
 	}
+	if w := req("GET", "/ops/settings?share=view", "", "", nil); w.Code != http.StatusTemporaryRedirect || w.Header().Get("Location") != "/settings?share=view" {
+		t.Fatalf("legacy settings redirect: %d, %q", w.Code, w.Header().Get("Location"))
+	}
 	if err := c.web.view.set(t.TempDir()+"/view.json", "viewer", "test password only"); err != nil {
 		t.Fatal(err)
 	}
