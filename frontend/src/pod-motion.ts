@@ -41,12 +41,10 @@ function emptyLot(job: Job, layout: CityLayoutResult): boolean {
     !island.buildings.some(b => Math.abs(x - b.x) < 2 * SITE_HALF_X && Math.abs(z - b.z) < 2 * SITE_HALF_Z);
 }
 
-// An unready, failed or disappearing Pod never gets a green light from
-// elapsed time. No readiness is inferred merely from a Running phase.
-export function podLamp(entity: Entity): 'ready' | 'waiting' | undefined {
-  if (!entity.node_name?.trim() || entity.terminating || podAlert(entity) === 'crash') return;
-  if (entity.phase === 'Pending' || (entity.phase === 'Running' && entity.ready === false)) return 'waiting';
-  if (entity.phase === 'Running' && entity.ready === true) return 'ready';
+export function showsWaitingRoofLamp(entity: Entity): boolean {
+  if (!entity.node_name?.trim() || entity.terminating || podAlert(entity) === 'crash') return false;
+
+  return entity.phase === 'Pending' || (entity.phase === 'Running' && entity.ready === false);
 }
 
 function progress(job: Job, now: number) {
