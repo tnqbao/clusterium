@@ -22,6 +22,7 @@ archive = str(out / f"clusterium-{tag[1:]}.tgz")
 metadata = load(["helm", "show", "chart", archive])
 values = load(["helm", "show", "values", archive])
 require(metadata["version"] == metadata["appVersion"] == tag[1:], "chart version")
+require(values["agent"]["enabled"] is False, "Agent must be opt-in")
 for target in ("core", "agent"):
     image = values[target]["image"]
     require(image["repository"] == f"ghcr.io/tnqbao/clusterium-{target}" and image["tag"] == tag,
@@ -45,6 +46,8 @@ require(spec["destination"] == {"server": "https://kubernetes.default.svc", "nam
 
 raw = (out / "install.yaml").read_text()
 manifests = list(yaml.safe_load_all(raw))
+defaults = subprocess.check_output(["helm", "template", "clusterium", archive, "--namespace", "clusterium"])
+require(list(yaml.safe_load_all(defaults)) == manifests[1:], "chart defaults must match discovery-only install")
 by_kind = {obj["kind"]: obj for obj in manifests}
 require(len(by_kind) == len(manifests) and set(by_kind) == {
     "Namespace", "ServiceAccount", "ConfigMap", "ClusterRole", "ClusterRoleBinding", "Service", "Deployment"

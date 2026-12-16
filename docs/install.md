@@ -16,9 +16,13 @@ helm upgrade --install clusterium https://github.com/tnqbao/clusterium/releases/
 
 From a checkout of the same tag, substitute `./deploy/helm/clusterium` for the chart URL.
 
+### Upgrading an existing Helm release
+
+Earlier charts enabled the Agent by default. Review your saved overrides (`helm get values clusterium -n clusterium`) and explicitly choose `--set agent.enabled=true` to retain the DaemonSet or `--set agent.enabled=false` to remove it. Use a Boolean, not a quoted YAML string or `--set-string`. Reusing old values can preserve an earlier opt-in and old image tags, so also verify the image versions. A runtime pause is not the same as removing the Agent.
+
 ### Optional: watch observed traffic
 
-The chart itself **enables the Agent by default**. To opt in after the discovery-only install, use a compatible Linux cluster with cgroup v2, the default `cluster.local` DNS suffix and admission policies permitting the Agent's read-only cgroup mount plus `BPF` and `NET_ADMIN` capabilities. The Agent runs as root, not privileged. Review [capture and authentication requirements](telemetry-limitations.md) first. Discovery alone does not generate traffic lines.
+The chart defaults to **discovery only**. To opt in after the discovery-only install, use a compatible Linux cluster with cgroup v2, the default `cluster.local` DNS suffix and admission policies permitting the Agent's read-only cgroup mount plus `BPF` and `NET_ADMIN` capabilities. The Agent runs as root, not privileged. Review [capture and authentication requirements](telemetry-limitations.md) first. Discovery alone does not generate traffic lines.
 
 ```sh
 helm upgrade clusterium https://github.com/tnqbao/clusterium/releases/download/v1.1.4/clusterium-1.1.4.tgz \

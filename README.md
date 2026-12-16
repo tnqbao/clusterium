@@ -67,7 +67,7 @@ Open [localhost:8080](http://127.0.0.1:8080/). Choose **Pods → By node**, then
 
 ## Observe network traffic
 
-If you installed with Helm, rerun the command with `--set agent.enabled=true` instead of `false`. The Agent DaemonSet needs cgroup v2, Linux 5.8+ with eBPF ring buffers, and the `BPF` and `NET_ADMIN` capabilities. With the Agent enabled, the chart generates fresh TLS certificates on each render. Keep the YAML and Argo CD examples in discovery-only mode.
+The chart defaults to discovery only. For [existing Helm releases](docs/install.md#upgrading-an-existing-helm-release), choose the Agent setting explicitly on upgrade. To enable capture on a new Helm install, rerun the command with `--set agent.enabled=true` instead of `false`. The Agent DaemonSet needs cgroup v2, Linux 5.8+ with eBPF ring buffers, and the `BPF` and `NET_ADMIN` capabilities. With the Agent enabled, the chart generates fresh TLS certificates on each render. Keep the YAML and Argo CD examples in discovery-only mode.
 
 The Agent observes outbound TCP/UDP metadata, not packet payloads. A trip shows traffic direction, not a SQL query, message delivery or latency measurement. See [capture limits](docs/telemetry-limitations.md) and the [installation guide](docs/install.md) for details.
 

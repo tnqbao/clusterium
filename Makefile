@@ -57,7 +57,10 @@ check: fmt vet build race
 helm:
 	helm lint $(HELM_CHART)
 	helm template clusterium $(HELM_CHART) > /dev/null
-	helm template clusterium $(HELM_CHART) --set agent.captureControl.configMapName=clusterium-capture-control --show-only templates/agent-daemonset.yaml | grep -q CAPTURE_CONTROL_FILE
+	@if helm template clusterium $(HELM_CHART) --set-string agent.enabled=false > /dev/null 2>&1; then \
+		echo "Expected rejection of a string-valued agent.enabled" >&2; exit 1; \
+	fi
+	helm template clusterium $(HELM_CHART) --set agent.enabled=true --set agent.captureControl.configMapName=clusterium-capture-control --show-only templates/agent-daemonset.yaml | grep -q CAPTURE_CONTROL_FILE
 
 proto:
 	cd backend && protoc --go_out=. --go_opt=paths=source_relative --go-grpc_out=. --go-grpc_opt=paths=source_relative api/proto/v1/telemetry.proto
