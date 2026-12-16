@@ -236,3 +236,47 @@ single-replica Recreate strategy and the same private node storage on upgrade.
 Logout and rotation wait for already admitted, bounded changes. Remaining
 requests tied to the revoked session are canceled. A change already accepted
 by Kubernetes cannot be undone by logout; check resource status before retry.
+
+## Optional: switch cluster-wide eBPF capture
+
+This is separate from hiding traffic in one tab. Requires the browser Console,
+Agent builds with the projected capture switch, and operator opt-in. The
+owner's Admin session controls it; Viewer and namespace grants do not.
+No new endpoint is exposed by Core or the Agents.
+
+1. Create a **dedicated** switch once in the Agent release namespace. Example
+   below starts paused; use `true` instead to start with capture on.
+
+   ```sh
+   kubectl -n clusterium create configmap clusterium-capture-control --from-literal=enabled=false
+   kubectl -n clusterium label configmap clusterium-capture-control clusterium.io/capture-control=true
+   ```
+
+2. Set `agent.captureControl.configMapName=clusterium-capture-control` in
+   the reviewed Agent Helm values; roll out matching Agents and check each
+   node's reported capability. Do not use a subPath mount or let a GitOps
+   controller continuously overwrite `data.enabled`.
+3. Review [capture-control.yaml](capture-control.yaml) separately. This
+   optional Role grants the Console `get` and `patch` on **only** the named
+   ConfigMap. Kubernetes RBAC cannot constrain a patch to one key: do not
+   share this object with other configuration. Adjust namespaces, subject
+   and resource name together as needed. Leave the Role unbound to disable
+   the feature. The default manifest includes neither the grant nor the opt-in.
+4. Configure the Console with
+   `CONSOLE_CAPTURE_CONFIGMAP=clusterium/clusterium-capture-control`
+   (namespace/name). Use a dedicated restricted HTTPS origin.
+
+`GET /ops/private-console/v1/traffic-capture` reads the desired setting.
+A same-origin `PUT` accepts exactly the new boolean `enabled` and the last
+`resourceVersion` string. Both require the Console session and
+`X-Clusterium-Console: 1`. No browser-supplied patch, object name or namespace
+is accepted. Refresh on 409 (stale) or 503 (unavailable or uncertain result).
+
+A successful write **does not** prove the fleet has converged. Kubelet
+projection can take minutes or stall on a disconnected node. Check fresh
+`/api/v1/agents` heartbeats from each current Agent, excluding old sessions:
+`draining` is the final buffered data, `paused` confirms capture stopped,
+`ebpf:cgroup_skb` means active, and `initializing` is pending.
+`discovery-only` means attachment failed; `stop-failed` means teardown could
+not be verified. Investigate the affected node before restarting the Agent.
+Discovery and Agent heartbeats continue; old observations expire by Core TTL.
