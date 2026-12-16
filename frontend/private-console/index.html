@@ -117,6 +117,12 @@
       <strong>kubeconfig</strong><span class="server-badge" data-copy="Server-managed">Server-managed</span>
       <p data-copy="Change credentials in the deployment, not in this public dashboard.">Change credentials in the deployment, not in this public dashboard.</p>
     </fieldset>
+    <fieldset class="setting-group" id="settings-export" hidden>
+      <legend data-copy="Export settings">Export settings</legend>
+      <p data-copy="Download configuration for review. Credentials and unsaved edits are not included.">Download configuration for review. Credentials and unsaved edits are not included.</p>
+      <div class="actions"><button id="settings-export-download" type="button" data-copy="Download settings JSON">Download settings JSON</button></div>
+      <p id="settings-export-status" role="status"></p>
+    </fieldset>
     <fieldset class="setting-group" id="access-keys" hidden>
       <legend data-copy="Access keys">Access keys</legend>
       <p>Grant read access to selected namespaces. The public map is unchanged.</p>

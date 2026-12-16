@@ -147,6 +147,15 @@ The guest terminal uses only the existing map snapshot. A share link
 session, log and Control request. Browser cookies are Secure, HttpOnly,
 SameSite=Strict and scoped to `/ops/`.
 
+### Export nonsecret settings
+
+An authenticated owner can open **Settings → Export settings** and download
+`clusterium-settings.json` for review. It includes configured Console policy
+and the current browser's applied display preferences. Optional settings are
+omitted when their source is unavailable; an unavailable map is marked as such.
+The export does not include credentials, runtime inventory, or unapplied JSON
+edits. It is not an import format or a credential backup.
+
 ## Read-only access keys
 
 Only a signed-in owner can manage keys at `/ops/private-console/v1/keys`.

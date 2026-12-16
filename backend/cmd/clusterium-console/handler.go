@@ -140,6 +140,8 @@ func (c *console) servePrivate(w http.ResponseWriter, r *http.Request) {
 		c.trafficCapture(w, r)
 	case "/private-console/v1/control":
 		c.control(w, r)
+	case scopePath + "settings-export":
+		c.exportSettings(w, r)
 	default:
 		if c.scoped != nil && c.scoped.serve(w, r, c, adminCookie) {
 			return
