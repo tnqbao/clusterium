@@ -188,6 +188,8 @@ export interface ApplyDeltasResult {
   reason?: "no_snapshot" | "epoch_mismatch" | "sequence_gap" | "malformed_delta" | "capacity";
 }
 
+type FrameResult = "malformed" | "stale" | "snapshot" | "snapshot_required" | ApplyDeltasResult;
+
 export interface WebSocketLike {
   readonly readyState: number;
   onopen: ((event: unknown) => void) | null;
@@ -517,16 +519,26 @@ export class ClusterStore {
     return this.cachedSnapshot;
   }
 
+  applyStreamFrame(raw: unknown, mode: "snapshot-only" | "live"): FrameResult {
+    const msg = parseStreamMessage(raw);
+    if (!msg) return "malformed";
+    if (msg.type === "snapshot") {
+      return this.replaceValidatedSnapshot(msg.snapshot) ? "snapshot" : "stale";
+    }
+    if (mode === "snapshot-only") return "snapshot_required";
+
+    return this.applyDeltas(msg.deltas, msg.live === true);
+  }
+
   replaceSnapshot(raw: unknown): boolean {
     const snap = normalizeSnapshot(raw);
-    if (!snap || (this.hasSnapshot && snap.epoch === this.epoch && snap.sequence < this.sequence)) {
-      return false;
-    }
 
-    return this.replaceValidatedSnapshot(snap);
+    return snap !== null && this.replaceValidatedSnapshot(snap);
   }
 
   private replaceValidatedSnapshot(snap: Snapshot): boolean {
+    if (this.hasSnapshot && snap.epoch === this.epoch && snap.sequence < this.sequence) return false;
+
     this.entities.clear();
     for (const entity of snap.entities) {
       if (entity && typeof entity.uid === "string" && entity.uid !== "") {
@@ -1042,29 +1054,22 @@ export class ClusterClient {
   }
 
   private handleMessage(raw: unknown): void {
-    const msg = parseStreamMessage(raw);
-    if (!msg) {
-      this.requestFreshSnapshot("Received malformed stream message");
-      return;
+    const mode = this.status === "live" && !this.forceFreshSnapshot ? "live" : "snapshot-only";
+    const result = this.store.applyStreamFrame(raw, mode);
+    switch (result) {
+      case "malformed":
+        return this.requestFreshSnapshot("Received malformed stream message");
+      case "stale":
+        return this.requestFreshSnapshot("Received a stale snapshot");
+      case "snapshot_required":
+        return this.requestFreshSnapshot("Expected a fresh snapshot before deltas");
+      case "snapshot":
+        this.observations = [];
+        this.clearPodMotion();
+        this.baseline++;
+        return this.markLive();
     }
 
-    if (msg.type === "snapshot") {
-      this.observations = [];
-      this.clearPodMotion();
-      if (!this.store.replaceSnapshot(msg.snapshot)) {
-        this.requestFreshSnapshot("Received a stale snapshot");
-        return;
-      }
-      this.baseline++;
-      this.markLive();
-      return;
-    }
-
-    if (this.status !== "live" || this.forceFreshSnapshot) {
-      this.requestFreshSnapshot("Expected a fresh snapshot before deltas");
-      return;
-    }
-    const result = this.store.applyDeltas(msg.deltas, msg.live === true);
     if (result.resyncNeeded) {
       this.requestFreshSnapshot("Stream resync required (" + (result.reason ?? "unknown") + ")");
       return;
