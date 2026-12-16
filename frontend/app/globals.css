@@ -938,6 +938,16 @@ select:focus-visible {
   border-width: 0 2px 2px 0;
 }
 .pod-pin:hover, .pod-pin:focus-visible { outline: 2px solid #10232c; outline-offset: 2px; }
+@media (prefers-reduced-motion: no-preference) {
+  .pod-pin[data-pod-alert="crash"] > svg {
+    animation: pod-crash-shake 5s ease-in-out infinite;
+  }
+}
+@keyframes pod-crash-shake {
+  0%, 8%, 100% { transform: rotate(0); }
+  2%, 6% { transform: rotate(-12deg); }
+  4% { transform: rotate(12deg); }
+}
 .workspace [data-pod-state="pending"] { color: #ffdc68; }
 .workspace [data-pod-state="crash"] { color: #ff8896; }
 
