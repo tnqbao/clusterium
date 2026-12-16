@@ -12,7 +12,10 @@ export async function fetchModelBytes(
   const deadline = setTimeout(() => request.abort(), deadlineMs);
   try {
     const response = await fetch(url, { signal: request.signal });
-    if (!response.ok) throw new Error(`Model request failed: HTTP ${response.status}`);
+    if (!response.ok) {
+      request.abort();
+      throw new Error(`Model request failed: HTTP ${response.status}`);
+    }
     return await response.arrayBuffer();
   } finally {
     clearTimeout(deadline);

@@ -46,3 +46,24 @@ test("finished downloads remove their deadline and unmount listener", async (t) 
   scope.abort();
   assert.equal(fetch.mock.calls[0].arguments[1].signal?.aborted, false);
 });
+
+test("HTTP errors abort the unread response body", async (t) => {
+  const bodyCanceled = Promise.withResolvers<void>();
+  let requestSignal: AbortSignal | undefined;
+  t.mock.method(globalThis, "fetch", async (_url: string, { signal }: RequestInit) => {
+    assert.ok(signal);
+    requestSignal = signal;
+    return new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        signal.addEventListener("abort", () => {
+          controller.error(signal.reason);
+          bodyCanceled.resolve();
+        }, { once: true });
+      },
+    }, { highWaterMark: 0 }), { status: 503 });
+  });
+
+  await assert.rejects(fetchModelBytes("/models/tree.glb", new AbortController().signal), /HTTP 503/);
+  assert.equal(requestSignal?.aborted, true);
+  await bodyCanceled.promise;
+});
