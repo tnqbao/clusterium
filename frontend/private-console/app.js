@@ -6,6 +6,37 @@ const urlParams = new URLSearchParams(location.search);
 const privateView = urlParams.get("mode") === "private" && !urlParams.has("share");
 
 const copyVI = {
+  "Access keys": "Khóa truy cập",
+  "Clusterium sign-in failed. Check the key or try again later.": "Không đăng nhập được. Kiểm tra khóa hoặc thử lại sau.",
+  "Select a Pod on the map to see its details.": "Chọn một Pod trên bản đồ để xem chi tiết.",
+  "Grant read access to selected namespaces. The public map is unchanged.": "Cấp quyền đọc cho các namespace đã chọn. Bản đồ công khai không thay đổi.",
+  "Rotating the admin key invalidates all issued keys.": "Đổi khóa admin sẽ vô hiệu hóa mọi khóa đã cấp.",
+  "Key name": "Tên khóa",
+  "Expires in (hours)": "Hết hạn sau (giờ)",
+  "Use 1–48 characters. Start with a letter or digit; dots, dashes and underscores are allowed.": "Dùng 1–48 ký tự. Bắt đầu bằng chữ cái hoặc chữ số; có thể dùng dấu chấm, gạch ngang và gạch dưới.",
+  "Choose a namespace.": "Chọn một namespace.",
+  "Namespaces": "Namespace",
+  "Read permissions": "Quyền đọc",
+  "Pods (required)": "Pod (bắt buộc)",
+  "Pod logs": "Log Pod",
+  "Events": "Sự kiện",
+  "Create key": "Tạo khóa",
+  "Save this key now. It cannot be shown again.": "Lưu khóa ngay. Bạn sẽ không xem lại được.",
+  "Copy key": "Sao chép khóa",
+  "Key copied.": "Đã sao chép khóa.",
+  "Select and copy the key manually.": "Hãy chọn và sao chép khóa theo cách thủ công.",
+  "Done": "Xong",
+  "Active keys": "Khóa đang hoạt động",
+  "No active keys.": "Chưa có khóa đang hoạt động.",
+  "Expires": "Hết hạn",
+  "Revoke": "Thu hồi",
+  "Revoke this key and end its sessions?": "Thu hồi khóa này và kết thúc các phiên của khóa?",
+  "Confirm revocation": "Xác nhận thu hồi",
+  "Cannot load keys. Reopen Settings to retry.": "Không tải được khóa. Mở lại Cài đặt để thử lại.",
+  "Check the key name and permissions.": "Kiểm tra tên khóa và quyền.",
+  "Result unknown. Reopen Settings and check the active keys before retrying.": "Chưa rõ kết quả. Mở lại Cài đặt và kiểm tra danh sách khóa trước khi thử lại.",
+  "Sign out with clusterium logout before using another key.": "Dùng clusterium logout trước khi đăng nhập bằng khóa khác.",
+  "This key does not grant that command.": "Khóa này không có quyền chạy lệnh đó.",
   "Map display": "Hiển thị bản đồ",
   "Asset detail": "Chi tiết mô hình",
   "Simple": "Gọn",
@@ -246,6 +277,7 @@ function renderSettingsPage() {
 
   settings.hidden = !open;
   updatePageTitle();
+  syncKeyPanel();
   if (!open) {
     clearTimeout(settingTimer);
     settingRequest = undefined;
@@ -313,6 +345,7 @@ el("language").onchange = () => {
   prefs.language = el("language").value === "vi" ? "vi" : "en";
   updatePreferences();
   updateShareMode();
+  for (const label of el("access-keys").querySelectorAll("[data-key-copy]")) label.textContent = tr(label.dataset.keyCopy);
   renderNamespaceOptions();
   if (logAccess) installLogControls(logAccess);
   updateMode(expiry ? new Date(expiry).toISOString() : undefined);
@@ -374,7 +407,9 @@ const scope = () => mapNamespace;
 let mapNamespace = "", publicNamespaces = [], viewerNamespaces = [];
 let items = [];
 let current, inventoryRequest, logRequest, challengeRequest;
-let viewer = false, admin = false, logAccess, viewerTimer;
+let viewer = false, admin = false, logAccess, viewerTimer, scopedPermissions;
+const extraReads = ["deployments", "services", "events"];
+const mayRead = resource => admin || scopedPermissions?.has(resource);
 let expiry = 0, expiryTimer, canUnlock = false, truncated = false;
 
 function setNotice(message, error = false) {
@@ -412,6 +447,144 @@ async function consoleFetch(url, signal, method, body) {
   }
   return response;
 }
+
+const permissionLabels = {pods:"Pods (required)", logs:"Pod logs", events:"Events", services:"Services", deployments:"Deployments"};
+let keyManagement = false, keyRequest;
+
+function keyStatus(message = "", error = false) {
+  el("keys-note").dataset.keyCopy = message;
+  el("keys-note").textContent = tr(message);
+  el("keys-note").dataset.error = String(error);
+}
+
+function syncKeyPanel() {
+  keyRequest?.abort();
+  keyRequest = undefined;
+  el("issued-value").textContent = "";
+  el("key-issued").hidden = true;
+  keyStatus();
+  el("access-keys").hidden = !keyManagement || el("settings").hidden;
+  el("key-grant").hidden = true;
+  el("key-metadata").hidden = false;
+  el("key-name").value = "";
+  el("key-hours").value = "24";
+  for (const slot of ["key-list", "key-scopes", "key-permissions"]) el(slot).replaceChildren();
+  if (!el("access-keys").hidden) manageKeys("GET");
+}
+
+function showChoices(slot, values, permissions = false) {
+  for (const value of values) {
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.value = value;
+    input.checked = permissions && value === "pods";
+    input.disabled = input.checked;
+    const caption = node("span", permissions ? tr(permissionLabels[value]) : value);
+    if (permissions) caption.dataset.keyCopy = permissionLabels[value];
+    label.append(input, caption);
+    el(slot).append(label);
+  }
+}
+
+function showKeyItem(item) {
+  const row = document.createElement("li");
+  const name = node("strong", item.name);
+  const detail = document.createElement("small");
+  detail.textContent = [item.namespaces.join(", "), item.permissions.join(", "),
+    tr("Expires") + ": " + new Date(item.expiresAt).toLocaleString(prefs.language)].join(" · ");
+  const confirm = document.createElement("details");
+  const summary = node("summary", tr("Revoke"));
+  summary.dataset.keyCopy = "Revoke";
+  name.id = "key-" + item.id;
+  summary.setAttribute("aria-describedby", name.id);
+  const warning = node("p", tr("Revoke this key and end its sessions?"));
+  const revoke = node("button", tr("Confirm revocation"));
+  warning.dataset.keyCopy = "Revoke this key and end its sessions?";
+  revoke.dataset.keyCopy = "Confirm revocation";
+  revoke.type = "button";
+  revoke.onclick = () => manageKeys("DELETE", {id:item.id});
+  confirm.append(summary, warning, revoke);
+  row.append(name, detail, confirm);
+  el("key-list").append(row);
+}
+
+function showKeyList(data) {
+  const permissions = data.permissions.filter(permission => Object.hasOwn(permissionLabels, permission));
+  if (!permissions.includes("pods") || !Array.isArray(data.items) || !data.namespaces.length) throw new Error("Invalid key scope");
+  showChoices("key-scopes", data.namespaces);
+  showChoices("key-permissions", permissions, true);
+  for (const item of data.items) showKeyItem(item);
+  el("key-grant").hidden = false;
+  keyStatus(data.items.length ? "" : "No active keys.");
+}
+
+async function manageKeys(method, payload) {
+  if (keyRequest || !keyManagement || el("access-keys").hidden) return;
+  const task = new AbortController();
+  keyRequest = task;
+  el("access-keys").disabled = true;
+  keyStatus("Loading…");
+  try {
+    const response = await request("/keys", task.signal, method, JSON.stringify(payload));
+    const data = response.status === 204 ? null : await response.json();
+    if (task.signal.aborted) return;
+    if (method === "GET") {
+      showKeyList(data);
+    } else if (method === "POST") {
+      if (typeof data.key !== "string" || !/^[0-9a-f]{64}$/.test(data.key)) throw new Error("Invalid key");
+      el("key-grant").hidden = true;
+      el("key-issued").hidden = false;
+      el("issued-value").textContent = data.key;
+      el("key-metadata").hidden = true;
+      keyStatus();
+    } else {
+      keyRequest = undefined;
+      syncKeyPanel();
+    }
+  } catch (error) {
+    if (task.signal.aborted) return;
+    if (error.status === 401 || error.status === 403) {
+      loseViewer();
+      return;
+    }
+    if (method === "GET") keyStatus("Cannot load keys. Reopen Settings to retry.", true);
+    else if (error.status === 400 || error.status === 409) keyStatus("Check the key name and permissions.", true);
+    else keyStatus("Result unknown. Reopen Settings and check the active keys before retrying.", true);
+  } finally {
+    if (keyRequest === task) {
+      keyRequest = undefined;
+      el("access-keys").disabled = false;
+      if (!el("key-issued").hidden) el("issued-value").focus();
+    }
+  }
+}
+
+el("key-grant").onsubmit = event => {
+  event.preventDefault();
+  if (el("key-grant").hidden) return;
+  const checked = id => [...el(id).querySelectorAll("input:checked")].map(input => input.value);
+  const namespaces = checked("key-scopes");
+  if (!namespaces.length) {
+    keyStatus("Choose a namespace.", true);
+    return;
+  }
+
+  return manageKeys("POST", {
+    name:el("key-name").value.trim(), ttlHours:Number(el("key-hours").value),
+    namespaces, permissions:checked("key-permissions"),
+  });
+};
+el("dismiss-key").onclick = syncKeyPanel;
+el("copy-key").onclick = async () => {
+  if (el("key-issued").hidden) return;
+  try {
+    await navigator.clipboard.writeText(el("issued-value").textContent);
+    if (!el("key-issued").hidden) keyStatus("Key copied.");
+  } catch {
+    if (!el("key-issued").hidden) keyStatus("Select and copy the key manually.", true);
+  }
+};
 
 function updateMode(until) {
   clearTimeout(expiryTimer);
@@ -689,6 +862,7 @@ function loseViewer() {
   inventoryRequest = undefined;
   clearTimeout(viewerTimer);
   if (viewer) clearTerminal();
+  scopedPermissions = undefined;
   viewer = false;
   admin = false;
   setInspector(false);
@@ -699,6 +873,8 @@ function loseViewer() {
   el("account").open = false;
   el("viewer-logout").hidden = true;
   viewerNamespaces = [];
+  keyManagement = false;
+  syncKeyPanel();
   renderNamespaceOptions();
   canUnlock = false;
   updateMode();
@@ -721,17 +897,20 @@ async function refresh(session = false, inventory = true, stopSignal) {
       if (!identity.login || !Array.isArray(identity.namespaces) || identity.namespaces.length === 0) throw new Error("No namespace");
       viewer = true;
       admin = identity.admin === true && identity.login === "admin";
-      installLogControls(identity.logControls);
+      scopedPermissions = identity.login === "scoped" ? new Set(Array.isArray(identity.permissions) ? identity.permissions : []) : undefined;
+      installLogControls(!scopedPermissions || scopedPermissions.has("logs") ? identity.logControls : undefined);
       clearTimeout(viewerTimer);
       const remaining = Date.parse(identity.viewExpiresAt) - Date.now();
       if (Number.isFinite(remaining)) viewerTimer = setTimeout(loseViewer, Math.max(0, remaining));
       el("identity").textContent = identity.login;
       el("viewer-tools").hidden = false;
       el("viewer-logout").hidden = false;
-      el("blank").querySelector("p").textContent = tr("Select a Pod on the map to see its logs and details.");
-      canUnlock = identity.controlAvailable === true;
+      el("blank").querySelector("p").textContent = tr(logAccess ? "Select a Pod on the map to see its logs and details." : "Select a Pod on the map to see its details.");
+      canUnlock = !scopedPermissions && identity.controlAvailable === true;
       updateMode(identity.controlExpiresAt);
       viewerNamespaces = Array.from(new Set(identity.namespaces.slice(0, 12).filter(ns => typeof ns === "string" && namespaceName.test(ns))));
+      keyManagement = admin && identity.keyManagement === true;
+      syncKeyPanel();
       renderNamespaceOptions();
     }
     syncMapNamespace();
@@ -814,7 +993,13 @@ const commandHistory = [];
 let historyIndex = 0, historyDraft = "", activeCommand;
 let dockMode = "closed", lastDockMode = "compact";
 const dockOpen = () => dockMode !== "closed";
-function terminalIdentity() { return admin ? "admin" : viewer ? "viewer" : "guest"; }
+
+function terminalIdentity() {
+  if (scopedPermissions) return "scoped";
+
+  return admin ? "admin" : viewer ? "viewer" : "guest";
+}
+
 function drawPrompt(target) {
   const user = node("span", terminalIdentity() + "@clusterium");
   user.className = "terminal-user";
@@ -982,7 +1167,7 @@ function kubectlCompletion(value) {
   if (!/^kubectl(?: |$)/.test(value) || value.length >= 384) return "";
   const choices = ["kubectl get pods", "kubectl describe pod "];
   if (logAccess && viewer) choices.push("kubectl logs ");
-  if (admin) choices.push("kubectl get deployments", "kubectl get services", "kubectl get events");
+  for (const resource of extraReads) if (mayRead(resource)) choices.push("kubectl get " + resource);
   // A complete command is a stopping point. Offer flags after a space.
   if (value.startsWith("kubectl get pods ")) choices.push("kubectl get pods -A", "kubectl get pods -n ");
   let result = choices.find(choice => choice.startsWith(value) && choice !== value);
@@ -1179,9 +1364,13 @@ function terminalHelpText() {
     "  kubectl describe pod NAME [-n NAMESPACE]",
   ];
   if (viewer && logAccess) commands.push("  kubectl logs NAME [-n NAMESPACE] [-c CONTAINER] [--previous]");
+  if (scopedPermissions) {
+    for (const resource of extraReads) if (mayRead(resource)) commands.push("  kubectl get " + resource + " -n NAMESPACE");
+  }
   if (!urlParams.has("share")) {
     commands.push("", tr("Clusterium commands"));
-    if (admin) commands.push("  clusterium logout · clusterium update-key",
+    if (scopedPermissions) commands.push("  clusterium logout");
+    else if (admin) commands.push("  clusterium logout · clusterium update-key",
       tr("update-key shows how to rotate the key on the trusted console host."));
     else commands.push("  clusterium login", "",
       tr("On the trusted Console node, create the first admin key:"),
@@ -1224,7 +1413,7 @@ async function query(line, signal) {
   if (input === "whoami") { rememberCommand("whoami"); printTerminal(terminalIdentity(), "whoami"); return; }
   const scoped = entered.startsWith("kubectl ") && (writeAdminCommand(input) || readAdminCommand(input));
   if (scoped) { await runAdminKubeCommand(scoped, entered, signal); return; }
-  if (/^kubectl +rollout +restart(?: |$)/.test(entered)) {
+  if (!scopedPermissions && /^kubectl +rollout +restart(?: |$)/.test(entered)) {
     el("query").value = entered;
     printTerminal("Use kubectl rollout restart deployment/NAME -n NAMESPACE or kubectl rollout restart statefulset/NAME -n NAMESPACE.");
     return;
@@ -1302,6 +1491,10 @@ function beginAdminAuth() {
     printTerminal("Admin login is unavailable in the shared view. Open Clusterium directly.");
     return;
   }
+  if (scopedPermissions) {
+    printTerminal(tr("Sign out with clusterium logout before using another key."));
+    return;
+  }
   if (admin) {
     printTerminal("Already signed in as admin. Use clusterium logout to end the session.");
     return;
@@ -1357,7 +1550,7 @@ el("admin-auth").onsubmit = async event => {
     if (response.status !== 204) throw new Error("Unexpected sign-in result");
     location.assign("/?mode=private");
   } catch {
-    if (!attempt.signal.aborted) printTerminal("Admin sign-in failed. Check the key or try again later.");
+    if (!attempt.signal.aborted) printTerminal(tr("Clusterium sign-in failed. Check the key or try again later."));
   } finally {
     if (keyExchange === attempt) {
       keyExchange = undefined;
@@ -1371,7 +1564,7 @@ async function clusteriumCommand(input, signal) {
   if (/^clusterium\s+login$/i.test(input)) {
     beginAdminAuth();
   } else if (/^clusterium\s+logout$/i.test(input)) {
-    if (!admin) { printTerminal("No active admin session."); return; }
+    if (!admin && !scopedPermissions) { printTerminal("No active admin session."); return; }
     try {
       const response = await consoleFetch("/ops/auth/key", signal, "DELETE");
       if (response.status !== 204) throw new Error("Unexpected sign-out result");
@@ -1379,6 +1572,8 @@ async function clusteriumCommand(input, signal) {
     } catch {
       if (!signal.aborted) printTerminal("Could not sign out. Try again.");
     }
+  } else if (scopedPermissions) {
+    printTerminal(tr("This key does not grant that command."));
   } else if (/^clusterium\s+update-key$/i.test(input)) {
     printTerminal(admin
       ? "On the trusted console host, run sudo /usr/local/sbin/clusterium update-key. The browser cannot rotate or display the key."
@@ -1434,8 +1629,8 @@ function readRows(resource, objects, namespace) {
   ];
 }
 async function runAdminKubeCommand(scoped, command, signal) {
-  if (!admin) {
-    printTerminal("Admin access required. Type clusterium login.");
+  if (scoped.action ? !admin : !mayRead(scoped.resource)) {
+    printTerminal(scopedPermissions ? tr("This key does not grant that command.") : "Admin access required. Type clusterium login.");
     return;
   }
   const {namespace, resource} = scoped;
@@ -1571,6 +1766,8 @@ el("query-form").onsubmit = async event => {
   }
 };
 window.addEventListener("pagehide", () => {
+  keyManagement = false;
+  syncKeyPanel();
   interruptCommand();
   closeAdminAuth(false);
   dismissAdminConfirmation(false);
@@ -1584,7 +1781,8 @@ window.addEventListener("pageshow", e => { if (e.persisted && privateView) refre
 el("viewer-logout").onclick = async () => {
   el("viewer-logout").disabled = true;
   try {
-    await signOutViewer();
+    if (scopedPermissions) await consoleFetch("/ops/auth/key", new AbortController().signal, "DELETE");
+    else await signOutViewer();
     // Clear retained Pod details and restore the public map.
     location.replace("/");
   } catch {
