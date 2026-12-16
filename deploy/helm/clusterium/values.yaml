@@ -44,7 +44,8 @@ core:
   affinity: {}
 
 agent:
-  enabled: true
+  # Opt in to node-level eBPF capture with a Boolean, not a quoted string.
+  enabled: false
   image:
     repository: ghcr.io/tnqbao/clusterium-agent
     tag: v1.1.4
