@@ -526,11 +526,13 @@ export class ClusterStore {
       return this.replaceValidatedSnapshot(msg.snapshot) ? "snapshot" : "stale";
     }
     if (mode === "snapshot-only") return "snapshot_required";
+
     return this.applyDeltas(msg.deltas, msg.live === true);
   }
 
   replaceSnapshot(raw: unknown): boolean {
     const snap = normalizeSnapshot(raw);
+
     return snap !== null && this.replaceValidatedSnapshot(snap);
   }
 
