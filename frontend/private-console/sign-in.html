@@ -2,13 +2,13 @@
 <html lang="vi"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer"><meta name="color-scheme" content="dark">
-<title>Đăng nhập · Clusterium Ops</title>
-<link rel="stylesheet" href="style.css"><script defer src="sign-in.js"></script>
+<title>Đăng nhập · Clusterium</title>
+<link rel="stylesheet" href="/ops/style.css"><script defer src="/ops/sign-in.js"></script>
 </head><body>
-<header><div class="brand">Cluster<span>ium</span></div><strong>Ops console</strong></header>
+<header class="topbar"><a class="brand" href="/"><img src="/clusterium-icon.png" alt=""><strong>Cluster<span>ium</span></strong></a></header>
 <main class="sign-in">
  <form id="sign-in">
-  <h1 id="title">Đăng nhập console</h1>
+  <h1 id="title">Đăng nhập Viewer</h1>
   <p id="intro">Đăng nhập tài khoản Viewer để xem pod và log. Control vẫn có bước xác thực riêng.</p>
   <label>Username <input id="username" name="username" value="viewer" autocomplete="username" maxlength="64" required></label>
   <label id="password-label">Password <input id="password" name="password" type="password" autocomplete="current-password" maxlength="128" required></label>

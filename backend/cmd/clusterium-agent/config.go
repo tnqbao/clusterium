@@ -30,6 +30,7 @@ type Config struct {
 	BatchInterval time.Duration
 	MaxKeys       int
 	PprofAddr     string
+	ControlFile   string
 }
 
 func loadConfig(getenv func(string) string) (Config, error) {
@@ -47,6 +48,7 @@ func loadConfig(getenv func(string) string) (Config, error) {
 		BatchInterval: parsePositiveSetting(getenv, "BATCH_INTERVAL", defaultBatchInterval, time.ParseDuration, "a positive duration", &errs),
 		MaxKeys:       parsePositiveSetting(getenv, "MAX_KEYS", defaultMaxKeys, strconv.Atoi, "a positive integer", &errs),
 		PprofAddr:     optionalEnv(getenv, "PPROF_ADDR", "", validateLoopbackAddr, &errs),
+		ControlFile:   optionalEnv(getenv, "CAPTURE_CONTROL_FILE", "", nil, &errs),
 	}
 
 	if cfg.MaxKeys > defaultMaxKeys {
