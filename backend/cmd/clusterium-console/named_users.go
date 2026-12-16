@@ -8,15 +8,28 @@ import (
 	"encoding/hex"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 )
 
 func (c *console) namedAPI(w http.ResponseWriter, r *http.Request, s *accessSession) bool {
 	path := r.URL.Path
+	ownerTokenAccount := ""
+	if rest, found := strings.CutPrefix(path, scopePath+"users/"); found {
+		if target, ok := strings.CutSuffix(rest, "/tokens"); ok {
+			if _, valid := hex32(target); !valid {
+				problem(w, "Invalid account id", 400)
+				return true
+			}
+			ownerTokenAccount = target
+		}
+	}
 	switch path {
 	case scopePath + "users", scopePath + "users/reset", scopePath + "account/password", scopePath + "account/tokens":
 	default:
-		return false
+		if ownerTokenAccount == "" {
+			return false
+		}
 	}
 	if c.web == nil || r.URL.RawPath != "" || r.URL.RawQuery != "" || r.URL.ForceQuery ||
 		(r.Method != http.MethodGet && (!c.requireSameOrigin(r) || r.Header.Get("Content-Type") != "application/json")) {
@@ -35,13 +48,17 @@ func (c *console) namedAPI(w http.ResponseWriter, r *http.Request, s *accessSess
 			problem(w, "Member password sign-in required", 403)
 			return true
 		}
-		c.namedTokens(w, r, s)
+		c.namedTokens(w, r, s, "")
 	default:
 		if !c.hasAdmin(r) {
 			problem(w, "Owner session required", 403)
 			return true
 		}
-		c.namedUsers(w, r, path == scopePath+"users/reset")
+		if ownerTokenAccount != "" {
+			c.namedTokens(w, r, nil, ownerTokenAccount)
+		} else {
+			c.namedUsers(w, r, path == scopePath+"users/reset")
+		}
 	}
 
 	return true

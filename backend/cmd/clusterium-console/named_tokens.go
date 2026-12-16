@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-func (c *console) namedTokens(w http.ResponseWriter, r *http.Request, s *accessSession) {
+func (c *console) namedTokens(w http.ResponseWriter, r *http.Request, s *accessSession, ownerTarget string) {
 	var in accessGrant
 	var hours int
 	switch r.Method {
@@ -33,14 +33,31 @@ func (c *console) namedTokens(w http.ResponseWriter, r *http.Request, s *accessS
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	now := c.now()
-	if r.Context().Err() != nil || g.namedSessionLocked(r, now) != s {
+	if r.Context().Err() != nil || g.named == nil {
 		namedReply(w, nil, 401)
 		return
 	}
+	target := ownerTarget
+	if target != "" {
+		if g.activeLocked(r, now, false).IsZero() {
+			namedReply(w, nil, 403)
+			return
+		}
+	} else {
+		if s == nil || g.namedSessionLocked(r, now) != s || !s.password || s.owner {
+			namedReply(w, nil, 401)
+			return
+		}
+		target = s.accountID
+	}
 	next := slices.Clone(g.named.users)
 	for i, u := range next {
-		if u.ID != s.accountID {
+		if u.ID != target {
 			continue
+		}
+		if !u.Active || u.Role != "member" {
+			namedReply(w, nil, 403)
+			return
 		}
 		result, status := g.tokenOperation(&u, r.Method, in, hours, now)
 		if r.Method != http.MethodGet && (status == 200 || status == 204) {
@@ -52,7 +69,7 @@ func (c *console) namedTokens(w http.ResponseWriter, r *http.Request, s *accessS
 		namedReply(w, result, status)
 		return
 	}
-	namedReply(w, nil, 401)
+	namedReply(w, nil, 404)
 }
 
 func (g *adminGate) tokenOperation(u *namedUser, method string, in accessGrant, hours int, now time.Time) (any, int) {

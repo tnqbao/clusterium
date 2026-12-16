@@ -21,6 +21,14 @@ func (c *console) accountAuth(w http.ResponseWriter, r *http.Request) {
 		problem(w, "Forbidden", 403)
 		return
 	}
+	g := &c.web.admin
+	g.mu.Lock()
+	configured := g.enabled && g.named != nil
+	g.mu.Unlock()
+	if !configured {
+		problem(w, "Named accounts disabled", 503)
+		return
+	}
 	if r.Method == http.MethodDelete {
 		c.clearAdmin(w, r)
 		c.clearViewer(w, r)
