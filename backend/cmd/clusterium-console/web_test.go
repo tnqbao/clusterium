@@ -44,7 +44,7 @@ func TestBrowserGateDoesNotExposeInventory(t *testing.T) {
 	if w := req("POST", "/ops/auth/enroll", c.origin.String(), `{"username":"viewer","password":"test password only"}`, nil); w.Code != 403 {
 		t.Fatal(w.Code)
 	}
-	if w := req("GET", "/ops/", "", "", nil); w.Code != 303 || w.Header().Get("Location") != "/ops/sign-in.html" {
+	if w := req("GET", "/ops/", "", "", nil); w.Code != 303 || w.Header().Get("Location") != "/sign-in" {
 		t.Fatal(w.Code)
 	}
 	c.ui = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

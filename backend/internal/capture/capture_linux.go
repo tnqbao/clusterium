@@ -57,34 +57,35 @@ func readDropCounter(m *ebpf.Map) (uint64, bool) {
 }
 
 type captureSession struct {
-	objs      captureObjects
-	lnk       link.Link
-	rd        *ringbuf.Reader
-	sample    uint32
-	hasBTF    bool
-	closeOnce sync.Once
+	objs       captureObjects
+	lnk        link.Link
+	rd         *ringbuf.Reader
+	sample     uint32
+	hasBTF     bool
+	readerOnce sync.Once
+	readerErr  error
 }
 
 func (s *captureSession) closeReader() {
 	if s != nil && s.rd != nil {
-		_ = s.rd.Close()
+		s.readerOnce.Do(func() { s.readerErr = s.rd.Close() })
 	}
 }
 
-func (s *captureSession) close() {
-	if s == nil {
-		return
+func (s *captureSession) close() error {
+	s.closeReader()
+	var detachErr error
+	if s.lnk != nil {
+		detachErr = s.lnk.Close()
 	}
-	s.closeOnce.Do(func() {
-		s.closeReader()
-		if s.lnk != nil {
-			_ = s.lnk.Close()
-		}
-		_ = s.objs.Close()
-	})
+	if err := errors.Join(s.readerErr, detachErr, s.objs.Close()); err != nil {
+		return errors.Join(ErrCleanup, err)
+	}
+
+	return nil
 }
 
-func openCaptureSession(root string, sample uint32) (*captureSession, error) {
+func openCaptureSession(root string, sample uint32) (_ *captureSession, err error) {
 	if err := detectCgroupV2(root); err != nil {
 		return nil, err
 	}
@@ -108,7 +109,7 @@ func openCaptureSession(root string, sample uint32) (*captureSession, error) {
 	cleanup := true
 	defer func() {
 		if cleanup {
-			sess.close()
+			err = errors.Join(err, sess.close())
 		}
 	}()
 
@@ -200,7 +201,6 @@ func runPlatform(ctx context.Context, root string, sample uint32, emit func(Pack
 	if err != nil {
 		return err
 	}
-	defer sess.close()
 
 	if ready != nil {
 		ready(fmt.Sprintf("cgroup_skb/egress attached at %s (btf=%t, sample=%d)", root, sess.hasBTF, sess.sample))
@@ -219,5 +219,6 @@ func runPlatform(ctx context.Context, root string, sample uint32, emit func(Pack
 	close(stopCh)
 	sess.closeReader()
 	wg.Wait()
-	return readErr
+
+	return errors.Join(readErr, sess.close())
 }

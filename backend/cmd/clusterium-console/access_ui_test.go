@@ -23,7 +23,8 @@ func TestEmbeddedBrowserWorkspace(t *testing.T) {
 		"/settings":         `id="settings-title"`,
 		"/ops/style.css":    ".topbar",
 		"/ops/app.js":       "/ops/private-console/v1",
-		"/ops/sign-in.html": `src="sign-in.js"`,
+		"/sign-in":          `src="/ops/sign-in.js"`,
+		"/ops/sign-in.html": `src="/ops/sign-in.js"`,
 		"/ops/sign-in.js":   "auth/view",
 	} {
 		r := httptest.NewRequest("GET", c.origin.String()+path, nil)
