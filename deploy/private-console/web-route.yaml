@@ -37,6 +37,20 @@ spec:
                 name: clusterium-private-console
                 port:
                   name: http
+          - path: /settings
+            pathType: Exact
+            backend:
+              service:
+                name: clusterium-private-console
+                port:
+                  name: http
+          - path: /sign-in
+            pathType: Exact
+            backend:
+              service:
+                name: clusterium-private-console
+                port:
+                  name: http
           - path: /ops
             pathType: Prefix
             backend:

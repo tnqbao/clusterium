@@ -28,7 +28,7 @@ type browserGate struct {
 }
 
 func (g *browserGate) authorized(r *http.Request, now time.Time) bool {
-	if !g.admin.active(r, now, false).IsZero() {
+	if !g.admin.active(r, now, false).IsZero() || g.admin.accessSession(r, now) != nil || g.admin.namedSession(r, now) != nil {
 		return true
 	}
 	v, err := r.Cookie(viewCookie)
@@ -74,10 +74,32 @@ func (g *browserGate) enroll(token string, input loginInput, now time.Time) int 
 }
 
 func (c *console) browserHandler(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path == "/" && r.Method == http.MethodGet {
+	if r.Method == http.MethodGet && r.URL.Path == webPrefix+"/settings" {
+		target := "/settings"
+		if r.URL.RawQuery != "" {
+			target += "?" + r.URL.RawQuery
+		}
+		http.Redirect(w, r, target, http.StatusTemporaryRedirect)
+		return
+	}
+	if r.Method == http.MethodGet && r.URL.Path == "/" {
+		query := r.URL.Query()
+		mode := query.Get("mode")
+		// Session cookies are scoped to /ops/. The sign-in page can resume an existing session.
+		if mode != "guest" && mode != "private" && query.Get("share") != "view" {
+			http.Redirect(w, r, "/sign-in", http.StatusSeeOther)
+			return
+		}
+	}
+	if r.Method == http.MethodGet && (r.URL.Path == "/" || r.URL.Path == "/settings" || r.URL.Path == "/sign-in") {
 		// The workspace shell is public; its data and control APIs still require
 		// a scoped Viewer session below. Never put credentials or Pod data here.
-		c.ui.ServeHTTP(w, r)
+		shell := r.Clone(r.Context())
+		shell.URL.Path, shell.URL.RawPath = "/", ""
+		if r.URL.Path == "/sign-in" {
+			shell.URL.Path = "/sign-in.html"
+		}
+		c.ui.ServeHTTP(w, shell)
 		return
 	}
 	if r.URL.Path == webPrefix && r.Method == http.MethodGet {
@@ -86,7 +108,7 @@ func (c *console) browserHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == webPrefix+"/" && r.Method == http.MethodGet {
 		if !c.web.authorized(r, c.now()) {
-			http.Redirect(w, r, webPrefix+"/sign-in.html", http.StatusSeeOther)
+			http.Redirect(w, r, "/sign-in", http.StatusSeeOther)
 			return
 		}
 		http.Redirect(w, r, "/?mode=private", http.StatusSeeOther)
@@ -102,6 +124,10 @@ func (c *console) browserHandler(w http.ResponseWriter, r *http.Request) {
 		http.StripPrefix(webPrefix, c.ui).ServeHTTP(w, r)
 		return
 	}
+	if path == "/auth/account" {
+		c.accountAuth(w, r)
+		return
+	}
 	if path == "/auth/key" {
 		c.keyAuth(w, r)
 		return
@@ -111,7 +137,7 @@ func (c *console) browserHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !c.web.authorized(r, c.now()) {
-		problem(w, "Sign in to Clusterium Ops", 401)
+		problem(w, "Sign in to Clusterium", 401)
 		return
 	}
 	http.StripPrefix(webPrefix, http.HandlerFunc(c.servePrivate)).ServeHTTP(w, r)

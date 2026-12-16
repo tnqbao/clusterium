@@ -28,6 +28,7 @@ type console struct {
 	now        func() time.Time
 	requests   chan struct{}
 	scoped     *scopedOps
+	capture    *captureSwitch
 }
 
 func problem(w http.ResponseWriter, message string, code int) { http.Error(w, message, code) }
@@ -88,7 +89,22 @@ func (c *console) servePrivate(w http.ResponseWriter, r *http.Request) {
 		problem(w, "Forbidden", 403)
 		return
 	}
+	var account *accessSession
+	if c.web != nil {
+		account = c.web.admin.namedSession(r, c.now())
+	}
+	if c.namedAPI(w, r, account) {
+		return
+	}
+	if account != nil && !account.owner {
+		c.serveAccess(w, r, account)
+		return
+	}
 	if c.web != nil && len(r.CookiesNamed(adminCookie)) > 0 {
+		if s := c.web.admin.accessSession(r, c.now()); s != nil {
+			c.serveAccess(w, r, s)
+			return
+		}
 		scoped, release, ok := c.web.admin.bind(r, c.now())
 		if !ok {
 			problem(w, "Admin session expired", 401)
@@ -98,6 +114,8 @@ func (c *console) servePrivate(w http.ResponseWriter, r *http.Request) {
 		r = scoped
 	}
 	switch r.URL.Path {
+	case scopePath + "keys":
+		c.accessKeys(w, r)
 	case "/private-console/v1/session":
 		if r.Method != http.MethodGet {
 			problem(w, "Method not allowed", 405)
@@ -106,10 +124,17 @@ func (c *console) servePrivate(w http.ResponseWriter, r *http.Request) {
 		v := map[string]any{"login": c.login, "namespaces": c.namespaces, "controlAvailable": c.origin.Scheme == "https" && c.step.configured()}
 		// This response is available only after server-side authentication.
 		// Public shells never contain actionable log controls.
-		v["logControls"] = []string{"dock", "inspector", "load", "quick"}
+		v["logControls"] = logControls()
 		if c.web != nil {
 			if until := c.web.admin.active(r, c.now(), false); !until.IsZero() {
 				v["login"], v["admin"], v["controlAvailable"] = "admin", true, false
+				v["keyManagement"] = c.web.admin.managesKeys()
+				if account != nil {
+					v["accountId"], v["username"], v["accountManagement"] = account.accountID, account.username, true
+				}
+				c.web.admin.mu.Lock()
+				v["userManagement"] = c.web.admin.named != nil
+				c.web.admin.mu.Unlock()
 				v["viewExpiresAt"] = until.UTC().Format(time.RFC3339Nano)
 				reply(w, v)
 				return
@@ -128,14 +153,22 @@ func (c *console) servePrivate(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		reply(w, v)
+	case "/private-console/v1/traffic-capture":
+		c.trafficCapture(w, r)
 	case "/private-console/v1/control":
 		c.control(w, r)
+	case scopePath + "settings-export":
+		c.exportSettings(w, r)
 	default:
 		if c.scoped != nil && c.scoped.serve(w, r, c, adminCookie) {
 			return
 		}
 		c.inventory(w, r)
 	}
+}
+
+func logControls() []string {
+	return []string{"dock", "inspector", "load", "quick"}
 }
 
 type loginInput struct {
