@@ -144,6 +144,21 @@ dialog .actions { justify-content: flex-end; margin-bottom: 0; }
 #key-list li { display: grid; gap: 5px; padding: 10px 0; border-top: 1px solid var(--line); }
 #key-list summary { width: fit-content; cursor: pointer; }
 #key-list small { color: var(--muted); }
+#console-users, #account-access, #account-issued { overflow-wrap: anywhere; }
+.access-form { display: grid; gap: 10px; justify-items: start; }
+.access-form > label, .access-form .key-fields > label { display: grid; gap: 4px; }
+.access-form fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+.access-form fieldset > div { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 4px; }
+.access-form fieldset label { cursor: pointer; padding: 4px 0; }
+#password-settings form { margin-block: 10px; }
+#account-access h2 { font-size: 14px; margin: 0; }
+#account-secret { display: block; user-select: all; color: var(--mint); }
+#account-status:empty, .access-list:empty { display: none; }
+#account-status[data-error=true], .access-list summary { color: #ffaaa4; }
+.access-list { margin: 0; padding: 0; list-style: none; }
+.access-list li { display: grid; gap: 5px; padding: 10px 0; border-top: 1px solid var(--line); }
+.access-list summary { width: fit-content; cursor: pointer; }
+.access-list small { color: var(--muted); }
 .server-badge { justify-self: start; color: var(--mint); font-size: 11px; }
 
 .share-mode { display: grid; gap: 5px; margin-top: 10px; font-size: 13px; }
