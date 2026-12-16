@@ -16,6 +16,24 @@ This document describes the exact boundaries, kernel requirements, sampling/loss
   - The Helm DaemonSet grants `CAP_BPF` and `CAP_NET_ADMIN` (`privileged: false`, `allowPrivilegeEscalation: false`, `runAsUser: 0`).
   - Host LSM policies (SELinux/AppArmor), seccomp profiles, `kernel.unprivileged_bpf_disabled`, or missing capabilities/cgroup2 can still block BPF loading or attachment.
   - When capture initialization fails, `clusterium-agent` logs the error, sets its capability to `discovery-only`, marks `/readyz` ready, and continues sending capability heartbeats to `clusterium-core`.
+- **Optional runtime capture switch**:
+  - To opt in, pre-create a dedicated ConfigMap in the release namespace with
+    `data.enabled: "false"` or `"true"`. Set `agent.captureControl.configMapName` to
+    its name and use the matching Agent build. No additional Agent RBAC is needed.
+    Without this setting, capture still starts as before. The ConfigMap is
+    independent of Helm so an upgrade does not reset a runtime pause.
+  - Kubelet projects the key into a read-only directory. Agents poll it every
+    two seconds **after** propagation, which can take minutes. A missing or
+    malformed local value pauses capture; an unreachable API server can leave
+    the last projection in place. This is a cost control, not a security boundary.
+  - Pause cancels the capture worker and waits for its eBPF link, ring buffer,
+    and maps to close. Already observed packets can finish delivery
+    (`draining`); old flows expire by Core TTL. Verify fresh `paused` heartbeats
+    on each current Agent rather than relying on the desired setting alone.
+    Discovery, Agent readiness and heartbeat traffic continue. A subsequent
+    `"true"` starts capture again; a failed attach reports `discovery-only`.
+    A teardown error reports `stop-failed` instead of acknowledging a pause;
+    investigate the affected node before restarting the Agent.
 - **Passive metadata only (no payload or packet modification)**:
   - The eBPF program reads only L3/L4 header fields via `bpf_skb_load_bytes`, `bpf_skb_cgroup_id(skb)`, and `skb->len`. It always returns `1` (allow) and never inspects application payloads or drops/modifies packets.
 - **`skb->len` is not wire-exact**:
