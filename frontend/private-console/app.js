@@ -37,6 +37,8 @@ const copyVI = {
   "Terminal commands": "Lệnh terminal",
   "Kubernetes commands": "Lệnh Kubernetes",
   "Clusterium commands": "Lệnh Clusterium",
+  "On the trusted Console node, create the first admin key:": "Tạo khóa admin lần đầu trên node Console tin cậy:",
+  "Use the private file path printed on that node. Paste the key only into the masked login prompt, not into the command.": "Dùng đường dẫn tệp riêng được in trên node đó. Chỉ dán khóa vào ô đăng nhập ẩn, không gõ kèm lệnh.",
   "Keyboard shortcuts": "Phím tắt",
   "Scoped admin commands": "Lệnh admin theo phạm vi",
   "Namespace and Kubernetes permissions still apply.": "Vẫn áp dụng phạm vi namespace và quyền Kubernetes.",
@@ -1181,7 +1183,10 @@ function terminalHelpText() {
     commands.push("", tr("Clusterium commands"));
     if (admin) commands.push("  clusterium logout · clusterium update-key",
       tr("update-key shows how to rotate the key on the trusted console host."));
-    else commands.push("  clusterium login");
+    else commands.push("  clusterium login", "",
+      tr("On the trusted Console node, create the first admin key:"),
+      "  sudo /usr/local/sbin/clusterium init-key",
+      tr("Use the private file path printed on that node. Paste the key only into the masked login prompt, not into the command."));
   }
   if (admin) commands.push("", tr("Scoped admin commands"),
     "  kubectl get deployments|services|events -n NAMESPACE",

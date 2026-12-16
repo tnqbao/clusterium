@@ -668,6 +668,8 @@ test("the command guide and typed help share the same role-scoped commands", asy
     assert.match(guide, /Ctrl\+L: Clear screen/);
     assert.equal(guide.includes("kubectl logs"), expected === "viewer" || expected === "admin");
     assert.equal(guide.includes("clusterium login"), expected === "guest" || expected === "viewer");
+    assert.equal(guide.includes("sudo /usr/local/sbin/clusterium init-key"), expected === "guest" || expected === "viewer");
+    assert.equal(guide.includes("masked login prompt"), expected === "guest" || expected === "viewer");
     assert.equal(guide.includes("clusterium update-key"), expected === "admin");
     assert.equal(guide.includes("kubectl scale deployment"), expected === "admin");
     assert.equal(guide.includes("kubectl rollout restart statefulset/NAME -n NAMESPACE"), expected === "admin");
