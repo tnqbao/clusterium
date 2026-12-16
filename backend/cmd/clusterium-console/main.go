@@ -99,12 +99,12 @@ func run(ctx context.Context) error {
 	}
 	ops := &console{web: web, origin: origin, login: login, access: access, namespaces: namespaces, src: kubePods{k}, ui: ui, now: time.Now, requests: make(chan struct{}, 8)}
 	if web != nil {
-		if err := web.admin.openAccess(ctx, "/console/access-keys.json", namespaces, ops.now()); err != nil {
-			slog.Warn("delegated console access disabled: check registry permissions and format")
-		}
 		ops.scoped, err = newScopedOps(cfg, k, namespaces, os.Getenv("CONSOLE_WRITE_DEPLOYMENTS"), os.Getenv("CONSOLE_WRITE_WORKLOADS"), ops.now)
 		if err != nil {
 			return err
+		}
+		if err := web.admin.openAccess(ctx, "/console/access-keys.json", namespaces, ops.now()); err != nil {
+			slog.Warn("delegated console access disabled: check registry permissions and format")
 		}
 	}
 	var view net.Listener
