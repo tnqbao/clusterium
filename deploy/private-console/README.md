@@ -289,3 +289,29 @@ projection can take minutes or stall on a disconnected node. Check fresh
 `discovery-only` means attachment failed; `stop-failed` means teardown could
 not be verified. Investigate the affected node before restarting the Agent.
 Discovery and Agent heartbeats continue; old observations expire by Core TTL.
+
+## Optional personal accounts
+
+Browser Console installations can set `CONSOLE_NAMED_ACCOUNTS=true`
+to enable **Settings > Users & Access**. This is off by default. Apply the
+existing HTTPS protections and preserve the Console's private state directory
+across restarts. No new Kubernetes permissions or public map restrictions
+are added by this setting.
+
+Sign in with the trusted operator's device key first. It can enroll at most
+one named Owner and is required to reset that Owner. An Owner can invite or
+revoke members and set their allowed namespaces and read permissions. Share
+the one-time setup or reset code privately; it expires after 30 minutes.
+The recipient opens `/sign-in`, enters the code and sets their own password.
+No default password is installed. Named Owners retain the Console's existing
+bounded Admin actions; members get only the intersection of their grants and
+the Kubernetes RBAC of the Console ServiceAccount.
+
+An active member or an Owner managing that member can issue or revoke that
+member's expiring app tokens. Tokens inherit the member's read scope and
+cannot manage users, credentials or workloads. A token is displayed only
+once and is used in the same masked key form as the device key. Resetting or
+changing a password revokes the user's existing sessions and app tokens.
+Revoking the user also invalidates those credentials. Rotating the trusted
+device key invalidates named accounts, sessions and tokens associated with
+its previous verifier; re-enroll accounts afterward.
