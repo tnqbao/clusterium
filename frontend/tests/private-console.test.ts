@@ -299,7 +299,7 @@ test("Settings export requires server authorization and can omit an unavailable 
     if (url.endsWith("/traffic-capture") || url.endsWith("/keys")) return {status: 404};
   }});
   await owner.get("settings-export-download").onclick!();
-  assert.deepEqual(owner.downloads, []);
+  assert.equal(owner.downloads.length, 0);
   allowed = true;
   await owner.get("settings-export-download").onclick!();
   const file = JSON.parse(await owner.downloads[0].text());

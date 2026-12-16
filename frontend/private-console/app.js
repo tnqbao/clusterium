@@ -264,6 +264,7 @@ function renderSettingsPage() {
   el("account").open = false;
   settings.scrollTop = 0;
   el("settings-title").focus();
+  committedMapExport = undefined;
   settingReady = false;
   settingDraftDirty = false;
   mapSettingControls(false);
