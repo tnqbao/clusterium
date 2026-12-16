@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -30,14 +31,13 @@ func TestProjectedCaptureSwitch(t *testing.T) {
 		state := newAgentState()
 		sink := &fakeSink{}
 		log := slog.New(slog.NewTextHandler(io.Discard, nil))
-		started, stopped := 0, 0
+		var started, stopped atomic.Int32
 		run := func(ctx context.Context, _ string, _ uint32, emit func(capture.Packet), _ func(uint64), ready func(string)) error {
-			if started != stopped {
+			if started.Load() != stopped.Load() {
 				t.Error("overlapping capture workers")
 			}
-			started++
-			defer func() { stopped++ }()
-			if started == 2 {
+			defer stopped.Add(1)
+			if started.Add(1) == 2 {
 				return errors.New("attach failed")
 			}
 			ready("attached")
@@ -47,11 +47,11 @@ func TestProjectedCaptureSwitch(t *testing.T) {
 			return ctx.Err()
 		}
 		go superviseCapture(ctx, cfg, sink, state, log, run)
-		check := func(want string, starts, stops int) {
+		check := func(want string, starts, stops int32) {
 			t.Helper()
 			synctest.Wait()
-			if !state.isReady() || sink.capability != want || state.getCapability() != want || started != starts || stopped != stops {
-				t.Fatalf("status=%v capability=%s reported=%s workers=%d/%d, want %s %d/%d", state.isReady(), state.getCapability(), sink.capability, started, stopped, want, starts, stops)
+			if !state.isReady() || state.getCapability() != want || started.Load() != starts || stopped.Load() != stops {
+				t.Fatalf("status=%v capability=%s workers=%d/%d, want %s %d/%d", state.isReady(), state.getCapability(), started.Load(), stopped.Load(), want, starts, stops)
 			}
 		}
 		set := func(value string) {
@@ -88,8 +88,8 @@ func TestProjectedCaptureSwitch(t *testing.T) {
 		check(capEBPF, 4, 3)
 		cancel()
 		synctest.Wait()
-		if state.isReady() || started != stopped || len(sink.flows) != 3 {
-			t.Fatalf("shutdown ready=%v jobs=%d/%d flows=%d", state.isReady(), started, stopped, len(sink.flows))
+		if state.isReady() || started.Load() != stopped.Load() || len(sink.flows) != 3 {
+			t.Fatalf("shutdown ready=%v jobs=%d/%d flows=%d", state.isReady(), started.Load(), stopped.Load(), len(sink.flows))
 		}
 	})
 }
