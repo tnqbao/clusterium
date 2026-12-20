@@ -13,6 +13,7 @@ import {
   isRenderableEntity,
   nodeComponentHints,
   resolveAssetId,
+  resolveStyledAssetId,
   scopeCityEntities,
 } from "../src/city-layout";
 import type { Aggregate, Edge, Entity } from "../src/live";
@@ -631,4 +632,18 @@ test("a measured flow admits its actual Service before the derived edge", () => 
 test("only the system kube-dns Service shares CoreDNS architecture", () => {
   assert.equal(resolveAssetId(makeEntity("dns", { kind: "Service", name: "kube-dns", namespace: "kube-system" })), "coredns-directory");
   assert.equal(resolveAssetId(makeEntity("same-name", { kind: "Service", name: "kube-dns", namespace: "production" })), "kube-proxy-switchyard");
+});
+
+test("Pod annotation hints choose allowlisted models independently of names and map styles", () => {
+  const asset = {
+    asset_id: "application-urban-tower", classification_source: "asset_hint",
+    category: "Application", matched_rule: "asset-hint", evidence: "fixture", confidence: 1,
+  };
+  const pod = makeEntity("custom-release-pod", {namespace: "custom-namespace", asset});
+  for (const style of ["simple", "detailed"] as const) {
+    assert.equal(resolveStyledAssetId(pod, style), asset.asset_id);
+  }
+
+  const invalid = {...pod, asset: {...asset, asset_id: "../../external.glb"}};
+  assert.notEqual(resolveStyledAssetId(invalid, "simple"), invalid.asset.asset_id);
 });

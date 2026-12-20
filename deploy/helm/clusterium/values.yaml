@@ -28,7 +28,8 @@ core:
   replaySize: 8192
   assetOverrides: {}
   pprofAddr: ""
-  podAnnotations: {}
+  podAnnotations:
+    clusterium.io/asset: application-urban-tower
   podLabels: {}
   resources:
     requests:
@@ -64,7 +65,8 @@ agent:
   maxKeys: 4096
   pprofAddr: ""
   tokenExpirationSeconds: 3600
-  podAnnotations: {}
+  podAnnotations:
+    clusterium.io/asset: application-compact
   podLabels: {}
   resources:
     requests:
