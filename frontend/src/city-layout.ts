@@ -75,6 +75,9 @@ export interface CityLayoutResult {
   bounds: { west: number; east: number; north: number; south: number };
 }
 
+const MIN_ISLAND_PITCH = 48;
+const ISLAND_CLEARANCE = 16;
+
 export class LayoutMemory {
   mode: GroupMode | null = null;
   readonly islandCoords = new Map<
@@ -82,16 +85,16 @@ export class LayoutMemory {
     { gx: number; gz: number; seed: number; offsetX?: number; offsetZ?: number }
   >();
   readonly islandPlots = new Map<string, Map<string, number>>();
-  gridStepX = 96;
-  gridStepZ = 84;
+  gridStepX = MIN_ISLAND_PITCH;
+  gridStepZ = MIN_ISLAND_PITCH;
 
   resetIfModeChanged(mode: GroupMode): boolean {
     if (this.mode === mode) return false;
     this.mode = mode;
     this.islandCoords.clear();
     this.islandPlots.clear();
-    this.gridStepX = 96;
-    this.gridStepZ = 84;
+    this.gridStepX = MIN_ISLAND_PITCH;
+    this.gridStepZ = MIN_ISLAND_PITCH;
     return true;
   }
 }
@@ -615,8 +618,8 @@ export function computeCityLayout(
 
     const maxHalfX = Math.max(Math.abs(localMinX - centerOffsetX), Math.abs(localMaxX - centerOffsetX));
     const maxHalfZ = Math.max(Math.abs(localMinZ - centerOffsetZ), Math.abs(localMaxZ - centerOffsetZ));
-    neededStepX = Math.max(neededStepX, Math.max(width, maxHalfX * 2) + 22);
-    neededStepZ = Math.max(neededStepZ, Math.max(depth, maxHalfZ * 2) + 22);
+    neededStepX = Math.max(neededStepX, Math.max(width, maxHalfX * 2) + ISLAND_CLEARANCE);
+    neededStepZ = Math.max(neededStepZ, Math.max(depth, maxHalfZ * 2) + ISLAND_CLEARANCE);
 
     rawIslands.push({
       key,

@@ -31,6 +31,7 @@ import {
 import { fetchModelBytes } from "./asset-load";
 import { AssetLoadQueue, type AssetStyle } from "./asset-style";
 import { mapText, type MapLanguage } from './map-copy';
+import { mapControlText } from './i18n/map-controls';
 
 export interface CityProps {
   entities: readonly Entity[];
@@ -356,6 +357,9 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
   const [assetRevision, refreshAssets] = useState(0);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [paused, setPaused] = useState(false);
+  const [showPodNames, setShowPodNames] = useState(true);
+  const showPodNamesRef = useRef(showPodNames);
+  showPodNamesRef.current = showPodNames;
   const [isMobile, setIsMobile] = useState(false);
   // Leave enough space for node names when the role text is wider.
   const stackIslandRole = isMobile || language === 'vi';
@@ -383,6 +387,7 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
   const selectedRef = useRef(selected);
+  const hoveredBuildingRef = useRef<string | null>(null);
   const telemetryLiveRef = useRef(telemetryLive);
   telemetryLiveRef.current = telemetryLive;
   const showTrafficRef = useRef(showTraffic);
@@ -407,6 +412,24 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
     return () => mq.removeEventListener('change', apply);
   }, []);
 
+  useEffect(() => {
+    try {
+      setShowPodNames(window.localStorage.getItem('clusterium.pod-names') !== 'off');
+    } catch {
+      // A restricted browser can still toggle names for this tab.
+    }
+  }, []);
+
+  function togglePodNames() {
+    const enabled = !showPodNames;
+    setShowPodNames(enabled);
+    try {
+      window.localStorage.setItem('clusterium.pod-names', enabled ? 'on' : 'off');
+    } catch {
+      // Keep the current preference even when it cannot be saved.
+    }
+  }
+
   const projectOverlayLabels = useCallback(() => {
     const engine = engineRef.current;
     const host = hostRef.current;
@@ -418,6 +441,7 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
     engine.camera.updateMatrixWorld(true);
     const curLayout = layoutRef.current;
     const curSelected = selectedRef.current;
+    const hoveredBuilding = hoveredBuildingRef.current;
     const mobile = w <= 500;
     const padX = mobile ? 6 : 10;
     const topSafe = mobile ? 50 : 52;
@@ -435,6 +459,7 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
       estH: number,
       force: boolean,
       lift = 0,
+      keepInView = false,
     ) => {
       if (!el) return;
       vec.set(wx, wy, wz).project(engine.camera);
@@ -448,22 +473,32 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
       let px = (vec.x * 0.5 + 0.5) * w;
       let py = (-vec.y * 0.5 + 0.5) * h - lift;
 
-      if (force) {
+      const minY = boxH + topSafe;
+      const maxY = h - bottomSafe;
+      const overlaps = (box: (typeof occupied)[number]) =>
+        occupied.some((q) => box.l < q.r + 6 && box.r > q.l - 6 && box.t < q.b + 4 && box.b > q.t - 4);
+      const badgeBox = (y: number) => ({ l: px - boxW / 2, r: px + boxW / 2, t: y - boxH, b: y });
+
+      if (force || keepInView) {
         px = THREE.MathUtils.clamp(px, boxW / 2 + padX, Math.max(boxW / 2 + padX, w - boxW / 2 - padX));
-        py = THREE.MathUtils.clamp(py, boxH + topSafe, Math.max(boxH + topSafe, h - bottomSafe));
+        py = THREE.MathUtils.clamp(py, minY, Math.max(minY, maxY));
       }
 
-      const box = { l: px - boxW / 2, r: px + boxW / 2, t: py - boxH, b: py };
-      const outOfSafeBounds = box.l < padX || box.r > w - padX || box.t < topSafe || box.b > h - bottomSafe;
-      if (
-        !force &&
-        (outOfSafeBounds ||
-          occupied.some((q) => box.l < q.r + 6 && box.r > q.l - 6 && box.t < q.b + 4 && box.b > q.t - 4))
-      ) {
-        el.style.visibility = 'hidden';
-        return;
+      if (!force) {
+        // At narrow widths, give island and incident badges a nearby clear row.
+        const step = boxH + 5;
+        const candidates = keepInView ? [py, py - step, py + step, py - 2 * step, py + 2 * step] : [py];
+        const safeY = candidates.find((y) =>
+          y >= minY && y <= maxY && px - boxW / 2 >= padX &&
+          px + boxW / 2 <= w - padX && !overlaps(badgeBox(y)));
+        if (safeY === undefined) {
+          el.style.visibility = 'hidden';
+          return;
+        }
+        py = safeY;
       }
-      occupied.push(box);
+
+      occupied.push(badgeBox(py));
       el.style.transform = `translate3d(${Math.round(px)}px, ${Math.round(py)}px, 0) translate(-50%, -100%)`;
       el.style.visibility = 'visible';
     };
@@ -486,7 +521,9 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
       const b = curLayout.buildingByUid.get(curSelected);
       if (b) {
         const y = roof(b.uid) + 0.75;
-        place(buildingLabelElsRef.current.get(b.uid), b.x, y, b.z, Math.min(maxLabelW, b.entity.name.length * 7 + 28), 32, true, liftForAlert(b.uid));
+        const label = buildingLabelElsRef.current.get(b.uid);
+        if (label) label.style.pointerEvents = 'auto';
+        place(label, b.x, y, b.z, Math.min(maxLabelW, b.entity.name.length * 7 + 28), 32, true, liftForAlert(b.uid));
       }
     }
 
@@ -500,45 +537,43 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
         Math.min(maxLabelW, isl.title.length * 7.2 + 34),
         28,
         false,
+        0,
+        true,
       );
     }
 
-    // 3. Remaining building labels: at overview with >12 buildings, show island banners + selected only;
-    //    reveal extra building labels when zoomed in sufficiently.
-    const buildingsCount = curLayout.buildings.length;
     const isZoomedIn = engine.camera.zoom >= Math.max(1.05, engine.fitZoom * 1.35);
-    const isDeepZoom = engine.camera.zoom >= Math.max(1.4, engine.fitZoom * 1.8);
-    const hideAllExtra = buildingsCount > 12 && !isZoomedIn;
+    const showOtherResources = curLayout.buildings.length <= 12 || isZoomedIn;
 
-    if (hideAllExtra) {
-      for (const b of curLayout.buildings) {
-        if (b.uid === curSelected) continue;
-        const el = buildingLabelElsRef.current.get(b.uid);
-        if (el) el.style.visibility = 'hidden';
-      }
-      return;
-    }
-
-    const placeBuilding = (b: BuildingPlacement) => {
+    const placeBuilding = (b: BuildingPlacement, force = false) => {
       const el = buildingLabelElsRef.current.get(b.uid);
       const y = roof(b.uid) + 0.55;
-      place(el, b.x, y, b.z, Math.min(maxLabelW, b.entity.name.length * 6.6 + 22), 28, false, liftForAlert(b.uid));
+      place(el, b.x, y, b.z, Math.min(maxLabelW, b.entity.name.length * 6.6 + 22), 28, force, liftForAlert(b.uid), alertElsRef.current.has(b.uid));
     };
 
-    // Prioritize non-pod buildings first, then pods when zoomed deep enough or small cluster.
-    for (const b of curLayout.buildings) {
-      if (b.uid === curSelected || b.kindNorm === 'pod') continue;
-      placeBuilding(b);
+    // Leave room for incident names before laying out ordinary Pod labels.
+    for (const uid of alertElsRef.current.keys()) {
+      const b = curLayout.buildingByUid.get(uid);
+      if (b && uid !== curSelected) placeBuilding(b);
     }
+
     for (const b of curLayout.buildings) {
-      if (b.uid === curSelected || b.kindNorm !== 'pod') continue;
-      if (buildingsCount > 12 && !isDeepZoom) {
-        const el = buildingLabelElsRef.current.get(b.uid);
-        if (el) el.style.visibility = 'hidden';
-        continue;
+      if (b.uid === curSelected || alertElsRef.current.has(b.uid)) continue;
+      const el = buildingLabelElsRef.current.get(b.uid);
+      if (!el) continue;
+      el.style.pointerEvents = 'auto';
+      if (b.kindNorm === 'pod' ? showPodNamesRef.current : showOtherResources) {
+        placeBuilding(b);
+      } else {
+        el.style.visibility = 'hidden';
       }
-      placeBuilding(b);
+      if (b.uid === hoveredBuilding && el.style.visibility !== 'visible') {
+        // A label revealed by hover must not take the pointer away from its building.
+        el.style.pointerEvents = 'none';
+        placeBuilding(b, true);
+      }
     }
+
   }, []);
 
   // Initialize Three.js renderer, scene, controls, and clean unmount disposal once.
@@ -757,7 +792,7 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
 
         const b = engine.bounds;
         const target = new THREE.Vector3((b.west + b.east) / 2, GROUND_Y, (b.north + b.south) / 2);
-        const camOffset = new THREE.Vector3(96, 134, 124);
+        const camOffset = new THREE.Vector3(105, 115, 120);
 
         const spanW = Math.max(20, b.east - b.west);
         const spanD = Math.max(20, b.south - b.north);
@@ -815,8 +850,8 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
 
           const halfSpanX = Math.max(0.05, (maxX - minX) / 2);
           const halfSpanY = Math.max(0.05, (maxY - minY) / 2);
-          const extent = Math.max(halfSpanX, halfSpanY);
-          camera.zoom = THREE.MathUtils.clamp(0.86 / extent, controls.minZoom, controls.maxZoom);
+          const fitZoom = Math.min(0.94 / halfSpanX, 0.86 / halfSpanY);
+          camera.zoom = THREE.MathUtils.clamp(fitZoom, controls.minZoom, controls.maxZoom);
         } else {
           camera.zoom = 1;
         }
@@ -917,6 +952,10 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
       }
 
       renderer.render(scene, camera);
+      if (hoverAt && (hoverDirty || dampingMoved)) {
+        hoveredBuildingRef.current = findBuildingAt(...hoverAt);
+        hoverDirty = false;
+      }
       projectOverlayLabels();
 
       if ((dampingMoved || pulsing || trafficMoving || movingSites) && !rafId && !engine.disposed) {
@@ -931,33 +970,75 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
       if (!inControlsUpdate) engine.requestFrame();
     });
 
-    // Raycast building selection on click (with 5px drag guard).
+    // Reuse hit testing for clicks and mouse hover. Touch only selects on tap.
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
     let downPos: [number, number] | null = null;
+    let hoverAt: [number, number] | null = null;
+    let hoverDirty = false;
 
-    const onPointerDown = (e: PointerEvent) => {
-      downPos = [e.clientX, e.clientY];
-    };
-    const onPointerUp = (e: PointerEvent) => {
-      if (!downPos || Math.hypot(e.clientX - downPos[0], e.clientY - downPos[1]) > 5) return;
+    const findBuildingAt = (clientX: number, clientY: number): string | null => {
       const rect = renderer.domElement.getBoundingClientRect();
-      if (!rect.width || !rect.height) return;
-      pointer.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+      if (!rect.width || !rect.height) return null;
+      pointer.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
       raycaster.setFromCamera(pointer, camera);
       const hits = raycaster.intersectObjects(buildingsGroup.children, true);
+
       for (const hit of hits) {
         let cur: THREE.Object3D | null = hit.object;
         while (cur?.visible && !cur.userData?.uid) cur = cur.parent;
-        if (cur?.visible && cur.userData?.uid) {
-          onSelectRef.current(String(cur.userData.uid));
-          return;
+
+        if (cur?.visible && cur.userData?.uid && layoutRef.current.buildingByUid.has(cur.userData.uid)) {
+          return String(cur.userData.uid);
         }
       }
+
+      return null;
+    };
+
+    const clearHover = () => {
+      hoverAt = null;
+      hoverDirty = false;
+      if (hoveredBuildingRef.current === null) return;
+
+      hoveredBuildingRef.current = null;
+      engine.requestFrame();
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (e.pointerType !== 'mouse' || e.buttons) {
+        clearHover();
+        return;
+      }
+
+      hoverAt = [e.clientX, e.clientY];
+      hoverDirty = true;
+      engine.requestFrame();
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      clearHover();
+      downPos = [e.clientX, e.clientY];
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      const start = downPos;
+      downPos = null;
+      if (!start || e.button !== 0 || Math.hypot(e.clientX - start[0], e.clientY - start[1]) > 5) return;
+      const uid = findBuildingAt(e.clientX, e.clientY);
+      if (uid) onSelectRef.current(uid);
+    };
+
+    const onPointerCancel = () => {
+      downPos = null;
+      clearHover();
     };
 
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
+    renderer.domElement.addEventListener('pointermove', onPointerMove);
+    renderer.domElement.addEventListener('pointerleave', clearHover);
+    renderer.domElement.addEventListener('pointercancel', onPointerCancel);
 
     const ro = new ResizeObserver(resize);
     ro.observe(host);
@@ -985,6 +1066,10 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
       document.removeEventListener('visibilitychange', onVisibilityChange);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      renderer.domElement.removeEventListener('pointermove', onPointerMove);
+      renderer.domElement.removeEventListener('pointerleave', clearHover);
+      renderer.domElement.removeEventListener('pointercancel', onPointerCancel);
+      hoveredBuildingRef.current = null;
       controls.dispose();
       engine.trips.dispose();
       engine.motion.dispose();
@@ -1020,7 +1105,7 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
   // Reproject measured badges when the label text or layout changes.
   useEffect(() => {
     engineRef.current?.requestFrame();
-  }, [reducedMotion, paused, language, isMobile]);
+  }, [reducedMotion, paused, language, isMobile, showPodNames]);
 
   // Reconcile land, decorative streets, and Pod buildings.
   useEffect(() => {
@@ -1623,9 +1708,9 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
               lineHeight: 1.3,
               padding: isMobile ? '3px 7px' : '4px 9px',
               borderRadius: 999,
-              background: '#102630',
-              border: '1px solid #75bbae',
-              color: '#ffffff',
+              background: 'var(--map-control-bg, #102630)',
+              border: '1px solid var(--map-control-border, #75bbae)',
+              color: 'var(--map-control-text, #fff)',
               fontSize: isMobile ? 10 : 11,
               fontWeight: 700,
               letterSpacing: '0.03em',
@@ -1635,12 +1720,12 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
             }}
           >
             {controlPlaneIslands.has(isl.key) && (
-              <span className="island-badge-role" style={{ color: '#ffcf75', gridColumn: stackIslandRole ? '1 / -1' : undefined }}>
+              <span className="island-badge-role" style={{ color: 'var(--map-role, #ffcf75)', gridColumn: stackIslandRole ? '1 / -1' : undefined }}>
                 {t("Control plane")}
               </span>
             )}
             <span title={isl.title} style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{isl.title}</span>
-            <span style={{ fontWeight: 500, fontSize: isMobile ? 9 : 10, color: '#88e5cd' }}>
+            <span style={{ fontWeight: 500, fontSize: isMobile ? 9 : 10, color: 'var(--cyan-500, #88e5cd)' }}>
               {resourceKind === 'pod' && isl.key.startsWith('node:')
                 ? `${isl.buildings.filter((building) => building.kindNorm === 'pod').length} pods`
                 : `${isl.buildings.length} shown`}
@@ -1677,11 +1762,14 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
 
         {layout.buildings.map((b) => {
           const isSel = selected === b.uid;
+          const isContextOnly = b.kindNorm === 'pod' && !showPodNames && !isSel && !podAlert(b.entity);
           return (
             <button
               key={b.uid}
               type="button"
               onClick={() => onSelect(b.uid)}
+              data-building-label={b.uid}
+              tabIndex={isContextOnly ? -1 : undefined}
               ref={(el) => {
                 if (el) buildingLabelElsRef.current.set(b.uid, el);
                 else buildingLabelElsRef.current.delete(b.uid);
@@ -1699,9 +1787,9 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
                 textAlign: 'center',
                 padding: isMobile ? '2px 5px' : '3px 7px',
                 borderRadius: 6,
-                background: isSel ? 'rgba(13, 148, 136, 0.96)' : 'rgba(33, 53, 61, 0.86)',
-                border: isSel ? '1px solid #99f6e4' : '1px solid rgba(206, 224, 226, 0.45)',
-                color: '#f8fcfc',
+                background: isSel ? 'var(--map-selection-bg, #0d9488)' : 'var(--map-control-bg, rgba(33, 53, 61, 0.86))',
+                border: isSel ? '1px solid var(--cyan-500, #99f6e4)' : '1px solid var(--map-control-border, rgba(206, 224, 226, 0.45))',
+                color: 'var(--map-control-text, #f8fcfc)',
                 fontSize: isMobile ? 10 : 11,
                 fontWeight: 600,
                 lineHeight: 1.15,
@@ -1730,7 +1818,7 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
                   maxWidth: '100%',
                   fontSize: isMobile ? 8 : 9,
                   fontWeight: 500,
-                  color: isSel ? '#ccfbf1' : '#b7d4d8',
+                  color: isSel ? 'var(--map-control-text, #ccfbf1)' : 'var(--map-control-text, #b7d4d8)',
                 }}
               >
                 {b.entity.resource_kind || b.entity.kind}
@@ -1759,6 +1847,13 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
           zIndex: 6,
         }}
       >
+        {resourceKind === 'pod' && (
+          <button type="button" aria-pressed={showPodNames} onClick={togglePodNames}
+            title={mapControlText(language, "podNames.hint")}
+            style={showPodNames ? { ...btnStyle, background: '#d1fae5', borderColor: '#78af9b' } : btnStyle}>
+            {mapControlText(language, "podNames.label")}
+          </button>
+        )}
         <button type="button" style={btnStyle} disabled={reducedMotion} aria-pressed={paused}
           title={t("Pause illustrative model motion; it does not represent network traffic")}
           onClick={() => setPaused((value) => !value)}>
@@ -1804,9 +1899,9 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
             maxWidth: isMobile ? 'calc(100% - 16px)' : 'min(460px, calc(100% - 290px))',
             padding: isMobile ? '5px 8px' : '7px 11px',
             borderRadius: 8,
-            background: 'rgba(251, 247, 238, 0.93)',
-            border: '1px solid rgba(182, 166, 136, 0.75)',
-            color: '#263a40',
+            background: 'var(--map-control-bg, rgba(251, 247, 238, 0.93))',
+            border: '1px solid var(--map-control-border, rgba(182, 166, 136, 0.75))',
+            color: 'var(--map-control-text, #263a40)',
             fontSize: isMobile ? 10 : 12,
             boxShadow: '0 2px 8px rgba(32, 56, 64, 0.12)',
             zIndex: 6,
@@ -1828,9 +1923,9 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
 const controlBtnStyle: React.CSSProperties = {
   padding: '6px 10px',
   borderRadius: 7,
-  border: '1px solid rgba(173, 157, 128, 0.85)',
-  background: 'rgba(251, 247, 238, 0.94)',
-  color: '#20343b',
+  border: '1px solid var(--map-control-border, rgba(173, 157, 128, 0.85))',
+  background: 'var(--map-control-bg, rgba(251, 247, 238, 0.94))',
+  color: 'var(--map-control-text, #20343b)',
   fontSize: 12,
   fontWeight: 600,
   cursor: 'pointer',
