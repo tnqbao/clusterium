@@ -5,7 +5,7 @@ import { runInNewContext } from "node:vm";
 
 // Run the shipped shell and submit handler, not a second command parser. The
 // only network responses are the fixture Viewer session and one Pod.
-type ClickEvent = {target: Element; button: number; detail: number; ctrlKey?: boolean};
+type ClickEvent = {target: Element; button: number; detail: number; ctrlKey?: boolean; preventDefault?(): void;};
 type KeyModifiers = { shiftKey?: boolean; isComposing?: boolean; ctrlKey?: boolean; metaKey?: boolean };
 type KeyEvent = KeyModifiers & { target: Element; key: string; preventDefault(): void };
 
@@ -29,6 +29,7 @@ class Element {
   scrollTop = 0;
   scrollHeight = 0;
   open = false;
+  scrollIntoView() {}
   attrs = new Map<string, string>();
   classList = { toggle() {} };
   focus() {}
@@ -36,6 +37,7 @@ class Element {
   showModal() { this.open = true; }
   close() { this.open = false; }
   download = "";
+  href = "";
   click() {}
   interactive = false;
   closest() { return this.interactive ? this : null; }
@@ -62,7 +64,7 @@ class Element {
 
 type FixtureCall = {url: string; body?: string; method: string; headers: Record<string,string>};
 type FixtureResponse = {status: number; data?: unknown; actionError?: string};
-async function workspace(search: string, options: {pathname?: string; admin?: boolean; reply?: (call: FixtureCall) => FixtureResponse | undefined} = {}) {
+async function workspace(search: string, options: {pathname?: string; admin?: boolean; display?: string; reply?: (call: FixtureCall) => FixtureResponse | undefined} = {}) {
   const script = await readFile(new URL("../private-console/app.js", import.meta.url), "utf8");
   const elements = new Map<string, Element>();
   let focused: Element;
@@ -95,7 +97,7 @@ async function workspace(search: string, options: {pathname?: string; admin?: bo
   let onMessage: (event: object) => void;
   let popstate: () => void;
   const route = {
-    pathname: options.pathname ?? "/", search, origin: "https://console.example.org",
+    pathname: options.pathname ?? "/", search, hash: "", origin: "https://console.example.org",
     assign(url: string) { navigations.push(url); },
     replace(url: string) { navigations.push(url); },
   };
@@ -103,7 +105,8 @@ async function workspace(search: string, options: {pathname?: string; admin?: bo
   const downloads: Blob[] = [];
   const downloadLinks: Element[] = [];
   const mapWindow = {
-    postMessage(data: {type: string; id: number; mode: string; inset: number}) {
+    postMessage(data: {type: string; id: number; mode: string; inset: number; theme: string}) {
+      if (data.type === "clusterium:display") themes.push(data.theme);
       if (data.type === "clusterium:map-settings") settingsReads.push(data.id);
       if (data.type === "clusterium:public-pods") publicQueries.push(data.id);
       if (data.type === "clusterium:terminal-dock") dockMessages.push({mode: data.mode, inset: data.inset});
@@ -113,7 +116,14 @@ async function workspace(search: string, options: {pathname?: string; admin?: bo
   const session = { login: options.admin ? "admin" : "viewer", admin: options.admin === true, namespaces: ["storefront"], logControls: ["load", "dock"] };
   const items = [{ uid: "id-1", namespace: "storefront", name: "api-0", phase: "Running",
     node_name: "worker-east", containers: [{ name: "api", ready: true, restarts: 7 }] }];
+  const sectionLink = focusable();
+  sectionLink.dataset = {settingsSection: "appearance"};
+  get("settings-section-links").querySelectorAll = () => [sectionLink];
+  const themes: string[] = [];
+  let display = options.display ?? "{}";
+  const documentElement = {dataset: {} as Record<string,string>};
   runInNewContext(script, {
+    localStorage: {getItem: () => display, setItem: (_: string, value: string) => { display = value; }},
     URLSearchParams, Blob, URL: class extends URL {
       static createObjectURL(blob: Blob) { downloads.push(blob); return "blob:test"; }
       static revokeObjectURL() {}
@@ -125,9 +135,11 @@ async function workspace(search: string, options: {pathname?: string; admin?: bo
       replaceState(state: unknown, _: string, path: string) {
         this.state = state;
         navigations.push(path);
-        route.pathname = path.split("?")[0];
+        route.pathname = path.split(/[?#]/)[0];
+        route.hash = path.includes("#") ? "#" + path.split("#")[1] : "";
       },
       back() { route.pathname = "/"; popstate(); },
+      go(delta: number) { assert.equal(delta, -2); this.back(); },
     },
     window: { getSelection: () => pageSelection, matchMedia: () => viewport,
       ResizeObserver: class {
@@ -140,7 +152,7 @@ async function workspace(search: string, options: {pathname?: string; admin?: bo
       },
     },
     document: {
-      get activeElement() { return focused; }, documentElement: {},
+      get activeElement() { return focused; }, documentElement,
       getElementById: get, querySelector: get, querySelectorAll: () => [], addEventListener() {},
       createElement: focusable, createTextNode: () => new Element(),
       body: {append: (anchor: Element) => { downloadLinks.push(anchor); }},
@@ -163,7 +175,13 @@ async function workspace(search: string, options: {pathname?: string; admin?: bo
   });
   await new Promise<void>(resolve => setImmediate(resolve));
   return {
-    get, requests, calls, navigations, publicQueries, dockMessages, settingsReads, downloads, downloadLinks,
+    get, requests, calls, navigations, publicQueries, dockMessages, settingsReads, downloads, downloadLinks, documentElement, themes, sectionLink,
+    display: () => display,
+    clickLink(id: string, ctrlKey = false) {
+      let prevented = false;
+      get(id).onclick!({target: get(id), button: 0, detail: 1, ctrlKey, preventDefault() { prevented = true; }});
+      return prevented;
+    },
     mapMessage(data: object) { onMessage({origin: route.origin, source: mapWindow, data}); },
     navigate(pathname: string) { route.pathname = pathname; popstate(); },
     focused: () => focused,
@@ -228,6 +246,60 @@ test("Settings is a separate route; Back and Forward preserve the terminal", asy
   work.navigate("/");
   assert.equal(get("settings").hidden, true);
   assert.equal(get("query").value, "kubectl get pods");
+});
+
+test("Settings sidebar keeps mode, switches to a dedicated access route, and exits to the map", async () => {
+  const work = await workspace("?share=view");
+  const get = work.get;
+  get("open-settings").onclick!();
+  assert.equal(get("settings-general-page").hidden, false);
+  assert.equal(get("settings-access-page").hidden, true);
+  assert.equal(get("settings-access-link").href, "/settings/access?share=view");
+  assert.equal(work.clickLink("settings-access-link", true), false, "preserve modified clicks");
+  assert.equal(work.clickLink("settings-access-link"), true);
+  assert.equal(work.navigations.at(-1), "/settings/access?share=view");
+  assert.equal(get("settings-general-page").hidden, true);
+  assert.equal(get("settings-access-page").hidden, false);
+  assert.equal(get("settings-access-link").attrs.get("aria-current"), "page");
+  assert.equal(get("settings-title").textContent, "Users & Access");
+  assert.equal(get("settings-access-empty").hidden, false);
+  assert.deepEqual(work.requests, [], "shared links never make access API requests");
+  get("close-settings").onclick!();
+  assert.equal(get("workspace").hidden, false);
+});
+
+test("Settings subsection stays on General and focuses its section", async () => {
+  const work = await workspace("?mode=guest", {pathname: "/settings"});
+  let handled = false;
+  work.sectionLink.onclick!({target: work.sectionLink, button: 0, detail: 1, preventDefault() { handled = true; }});
+  assert.equal(handled, true);
+  assert.equal(work.navigations.at(-1), "/settings?mode=guest#appearance");
+  assert.equal(work.sectionLink.attrs.get("aria-current"), "location");
+  assert.equal(work.focused(), work.get("appearance"));
+  work.navigate("/");
+});
+
+test("Website theme selection is browser-local, restored on reload, and validated", async () => {
+  const work = await workspace("?mode=guest", {pathname: "/settings"});
+  assert.equal(work.documentElement.dataset.consoleTheme, "console");
+  work.get("theme-contrast").onclick!();
+  assert.equal(work.documentElement.dataset.consoleTheme, "contrast");
+  assert.equal(work.get("theme-contrast").attrs.get("aria-pressed"), "true");
+  assert.equal(work.get("theme-console").attrs.get("aria-pressed"), "false");
+  assert.equal(work.themes.at(-1), "contrast");
+  for (const theme of ["landing", "dusk", "sand"]) {
+    work.get("theme-" + theme).onclick!();
+    assert.equal(work.documentElement.dataset.consoleTheme, theme);
+    assert.equal(work.get("theme-" + theme).attrs.get("aria-pressed"), "true");
+    assert.equal(work.themes.at(-1), theme);
+  }
+  work.get("theme-contrast").onclick!();
+  const reloaded = await workspace("?mode=guest", {display: work.display()});
+  assert.equal(reloaded.documentElement.dataset.consoleTheme, "contrast");
+  const invalid = await workspace("?mode=guest", {display: '{"theme":"unknown"}'});
+  assert.equal(invalid.documentElement.dataset.consoleTheme, "console");
+  assert.deepEqual(work.requests, []);
+  work.navigate("/");
 });
 
 test("Settings deep links wait for the map, preserve shared mode and ignore stale mapping replies", async () => {
@@ -454,7 +526,7 @@ test("owner keys are scoped before issue, disclosed once, and cleared on Back", 
   const item = {id: "0".repeat(32), name: "support", namespaces: ["storefront"], permissions: ["pods", "logs"], expiresAt: "2030-01-01T01:00:00Z"};
   const raw = "a".repeat(64);
   let issued = false;
-  const work = await workspace("?mode=private", {pathname: "/settings", reply(call) {
+  const work = await workspace("?mode=private", {pathname: "/settings/access", reply(call) {
     if (call.url.endsWith("/session")) return {status: 200, data: {login: "admin", admin: true, keyManagement: true, namespaces: item.namespaces}};
     if (!call.url.endsWith("/keys")) return;
     if (call.method === "GET") return {status: 200, data: {
@@ -488,7 +560,7 @@ test("owner keys are scoped before issue, disclosed once, and cleared on Back", 
   work.navigate("/");
   assert.equal(get("issued-value").textContent, "");
   assert.equal(get("access-keys").hidden, true);
-  work.navigate("/settings");
+  work.navigate("/settings/access");
   await new Promise<void>(resolve => setImmediate(resolve));
   assert.equal(get("issued-value").textContent, "");
   assert.ok(get("key-list").content().includes(item.name));
@@ -507,7 +579,7 @@ test("a scoped key gets only its allowed reads, not owner, write or log controls
     }};
     if (call.url.endsWith("/auth/key")) return {status: 204};
   }});
-  work.navigate("/settings");
+  work.navigate("/settings/access");
   assert.equal(work.get("access-keys").hidden, true);
   work.navigate("/");
   const help = await work.submit("help");
@@ -953,7 +1025,7 @@ test("owner sets named user scope before receiving a code that clears on Back", 
   const code = "f".repeat(64);
   const account = {username:"ops-member", owner:false, namespaces:["storefront"], permissions:["pods","logs"]};
   let created = false;
-  const work = await workspace("?mode=private", {pathname:"/settings", reply(call) {
+  const work = await workspace("?mode=private", {pathname:"/settings/access", reply(call) {
     if (call.url.endsWith("/session")) return {status:200, data:{login:"admin", admin:true, userManagement:true, namespaces:["storefront"]}};
     if (!call.url.endsWith("/users")) return;
     if (call.method === "GET") return {status:200, data:{items:created ? [{id:"1".repeat(64), role:"member", active:false, ...account}] : [], namespaces:["storefront","billing"], permissions:["pods","logs"]}};
@@ -995,7 +1067,7 @@ test("personal account only displays its allowed controls and ends the account s
   assert.doesNotMatch(help, /kubectl (logs|scale|rollout|get (deployments|services))|update-key|init-key/);
   assert.match(help, /kubectl get events/);
   assert.equal(work.get("log-dock-slot").children.length, 0);
-  work.navigate("/settings");
+  work.navigate("/settings/access");
   await new Promise<void>(resolve => setImmediate(resolve));
   assert.equal(work.get("console-users").hidden, true);
   assert.equal(work.get("account-access").hidden, false);
@@ -1010,7 +1082,7 @@ test("personal account only displays its allowed controls and ends the account s
 test("only a bootstrap owner can enroll the first named owner, never revoke one", async () => {
   const namedOwner = {id:"1".repeat(64), username:"team-owner", role:"owner", active:true, namespaces:[], permissions:[]};
   for (const [passwordSession, existingOwner, offerOwner] of [[false,false,true],[false,true,false],[true,false,false]]) {
-    const work = await workspace("?mode=private", {pathname:"/settings", reply(call) {
+    const work = await workspace("?mode=private", {pathname:"/settings/access", reply(call) {
       if (call.url.endsWith("/session")) return {status:200, data:{
         login:"admin", admin:true, accountManagement:passwordSession, userManagement:true,
         username:passwordSession ? namedOwner.username : undefined, accountId:passwordSession ? namedOwner.id : undefined, namespaces:["storefront"],
@@ -1030,7 +1102,7 @@ test("only a bootstrap owner can enroll the first named owner, never revoke one"
 
 test("a named session creates an inherited read token and changes its password via typed endpoints", async () => {
   const key = "a".repeat(64);
-  const work = await workspace("?mode=private", {pathname:"/settings", reply(call) {
+  const work = await workspace("?mode=private", {pathname:"/settings/access", reply(call) {
     if (call.url.endsWith("/session")) return {status:200, data:{
       login:"scoped", admin:false, accountId:"2".repeat(64), accountManagement:true, username:"ops-member", namespaces:["storefront"], permissions:["pods"],
     }};
@@ -1070,7 +1142,7 @@ test("owner can issue and revoke a token for an active member, never for owner o
   const token = {id:"4".repeat(32), name:"monitor", namespaces:member.namespaces, permissions:member.permissions, expiresAt:"2031-01-01T00:00:00Z"};
   let issued = false;
 
-  const work = await workspace("?mode=private", {pathname:"/settings", reply(call) {
+  const work = await workspace("?mode=private", {pathname:"/settings/access", reply(call) {
     if (call.url.endsWith("/session")) return {status:200, data:{
       login:"admin", admin:true, username:owner.username, accountId:owner.id, accountManagement:true,
       userManagement:true, namespaces:["storefront"],

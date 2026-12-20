@@ -7,6 +7,25 @@ const privateView = urlParams.get("mode") === "private" && !urlParams.has("share
 el("workspace-home").href = privateView ? "/?mode=private" : urlParams.get("share") === "view" ? "/?share=view" : "/?mode=guest";
 
 const copyVI = {
+  "Settings navigation": "Điều hướng cài đặt",
+  "General": "Chung",
+  "Workspace preferences": "Tùy chọn không gian làm việc",
+  "Configure how Clusterium looks and how the map displays your cluster.": "Tùy chỉnh giao diện Clusterium và cách bản đồ hiển thị cụm.",
+  "Manage user accounts, access keys, and app tokens according to your permissions.": "Quản lý tài khoản, khóa truy cập và token ứng dụng theo quyền của bạn.",
+  "Named users": "Tài khoản người dùng",
+  "Appearance": "Giao diện",
+  "General sections": "Các mục cài đặt chung",
+  "Website theme": "Giao diện trang web",
+  "Console Dark": "Console tối",
+  "Clusterium Light": "Clusterium sáng",
+  "High Contrast": "Tương phản cao",
+  "Midnight Violet": "Tím đêm",
+  "Warm Sand": "Cát ấm",
+  "Applies to the map, terminal, inspector, and sign-in in this browser.": "Áp dụng cho bản đồ, terminal, bảng chi tiết và trang đăng nhập trên trình duyệt này.",
+  "No access settings for this session": "Phiên này không có quyền cài đặt truy cập",
+  "Viewer and scoped-key sessions only have the access already granted to them.": "Phiên Viewer và phiên dùng khóa giới hạn chỉ có các quyền đã được cấp.",
+  "Sign in to manage access": "Đăng nhập để quản lý quyền truy cập",
+  "Access controls depend on the permissions of your signed-in account.": "Các tùy chọn truy cập phụ thuộc vào quyền của tài khoản đăng nhập.",
   "Users & Access": "Người dùng và quyền truy cập",
   "Give each person their own sign-in and only the namespaces and permissions they need. This does not change the public map.": "Cấp tài khoản riêng và chỉ chọn namespace, quyền cần thiết. Bản đồ công khai không thay đổi.",
   "Create user": "Tạo người dùng",
@@ -249,11 +268,16 @@ const copyVI = {
   "Pod name is ambiguous. Add -n NAMESPACE.": "Trùng tên Pod. Thêm -n NAMESPACE.",
   "Log output is shown in the Pod inspector.": "Log hiển thị trong bảng Chi tiết Pod."
 };
+const websiteThemes = ["console", "landing", "contrast", "dusk", "sand"];
 const prefs = (() => {
   try {
     const value = JSON.parse(localStorage.getItem("clusterium.display.v1") || "{}");
-    return {language: value.language === "vi" ? "vi" : "en", traffic: value.resourcesOnly !== true && value.traffic !== false};
-  } catch { return {language: "en", traffic: true}; }
+    return {
+      language: value.language === "vi" ? "vi" : "en",
+      traffic: value.resourcesOnly !== true && value.traffic !== false,
+      theme: websiteThemes.includes(value.theme) ? value.theme : "console",
+    };
+  } catch { return {language: "en", traffic: true, theme: "console"}; }
 })();
 const tr = text => prefs.language === "vi" && Object.hasOwn(copyVI, text) ? copyVI[text] : text;
 const staticCopy = [...document.querySelectorAll("button, strong, span, h2, h3, p, [data-copy]")].flatMap(node => {
@@ -263,11 +287,14 @@ const staticCopy = [...document.querySelectorAll("button, strong, span, h2, h3, 
 });
 function syncMapPreferences() {
   el("map").contentWindow?.postMessage({type:"clusterium:display", language:prefs.language,
-    showTraffic:prefs.traffic, mapSettings:true}, location.origin);
+    showTraffic:prefs.traffic, theme:prefs.theme, mapSettings:true}, location.origin);
 }
 function updatePreferences() {
   document.documentElement.lang = prefs.language;
+  document.documentElement.dataset.consoleTheme = prefs.theme;
+  for (const theme of websiteThemes) el("theme-" + theme).setAttribute("aria-pressed", String(theme === prefs.theme));
   updatePageTitle();
+  renderAccessAvailability();
   for (const [node, key] of staticCopy) node.textContent = tr(key);
   for (const node of document.querySelectorAll("[data-label]")) node.setAttribute("aria-label", tr(node.dataset.label));
   el("open-settings").title = tr("Settings");
@@ -331,6 +358,9 @@ function receiveMapSetting(data) {
 }
 
 const settingsPath = "/settings";
+const accessPath = settingsPath + "/access";
+let settingsPage = "";
+const isAccessPage = () => settingsPage === accessPath;
 
 const captureReportWindow = 60_000;
 let captureSetting, captureRequest, captureReport, captureNotice = "";
@@ -394,7 +424,7 @@ function syncCaptureControl(allowed = admin) {
   clearCaptureReport();
   captureRequest = captureSetting = undefined;
   el("capture-review").hidden = true;
-  el("capture-control").hidden = !privateView || !allowed || el("settings").hidden;
+  el("capture-control").hidden = !privateView || !allowed || !settingsPage || isAccessPage();
   if (!el("capture-control").hidden) requestCaptureSetting();
 }
 
@@ -464,25 +494,67 @@ el("capture-confirm").onclick = () => {
 };
 
 function updatePageTitle() {
-  document.title = el("settings").hidden ? "Clusterium" : tr("Settings") + " · Clusterium";
+  const label = isAccessPage() ? "Users & Access" : "General";
+  document.title = settingsPage ? tr(label) + " · " + tr("Settings") + " · Clusterium" : "Clusterium";
+  el("settings-title").textContent = tr(label);
+  el("settings-summary").textContent = tr(isAccessPage()
+    ? "Manage user accounts, access keys, and app tokens according to your permissions."
+    : "Configure how Clusterium looks and how the map displays your cluster.");
+}
+
+function renderAccessAvailability() {
+  const allowed = keyManagement || accountSession?.manage || accountSession?.passwordSession;
+  el("settings-access-empty").hidden = !isAccessPage() || allowed === true;
+  el("settings-access-empty-title").textContent = tr(viewer ? "No access settings for this session" : "Sign in to manage access");
+  el("settings-access-empty-description").textContent = tr(viewer
+    ? "Viewer and scoped-key sessions only have the access already granted to them."
+    : "Access controls depend on the permissions of your signed-in account.");
+  el("settings-access-sign-in").hidden = viewer;
+}
+
+const settingsSectionLinks = [...el("settings-section-links").querySelectorAll("[data-settings-section]")];
+
+function renderSettingsSection() {
+  const section = location.pathname === settingsPath ? location.hash.slice(1) : "";
+  for (const link of settingsSectionLinks) {
+    const active = link.dataset.settingsSection === section;
+    link.setAttribute("aria-current", active ? "location" : "false");
+    if (active) {
+      const target = el(section);
+      target.scrollIntoView({block: "start"});
+      target.focus({preventScroll: true});
+    }
+  }
 }
 
 function renderSettingsPage() {
   const settings = el("settings");
-  const open = location.pathname === settingsPath;
+  const path = location.pathname;
+  const page = path === settingsPath || path === accessPath ? path : "";
+  const open = Boolean(page);
   el("workspace").hidden = open;
   el("workspace-tools").hidden = open;
   el("terminal-dock").hidden = open;
   el("close-settings").hidden = !open;
-  if (settings.hidden === !open) return;
+  if (settingsPage === page) {
+    renderSettingsSection();
+    return;
+  }
 
+  const wasOpen = Boolean(settingsPage);
+  settingsPage = page;
   settings.hidden = !open;
+  el("settings-general-page").hidden = isAccessPage();
+  el("settings-access-page").hidden = !isAccessPage();
+  el("settings-general-link").setAttribute("aria-current", isAccessPage() ? "false" : "page");
+  el("settings-access-link").setAttribute("aria-current", isAccessPage() ? "page" : "false");
   updatePageTitle();
+  renderAccessAvailability();
   syncSettingsExport();
   syncKeyPanel();
   renderAccountSettings();
+  syncCaptureControl();
   if (!open) {
-    syncCaptureControl();
     clearTimeout(settingTimer);
     settingRequest = undefined;
     el("open-settings").focus();
@@ -491,21 +563,53 @@ function renderSettingsPage() {
   el("account").open = false;
   settings.scrollTop = 0;
   el("settings-title").focus();
-  committedMapExport = undefined;
-  settingReady = false;
-  settingDraftDirty = false;
-  mapSettingControls(false);
-  syncCaptureControl();
-  requestMapSetting("read");
+  renderSettingsSection();
+  if (!wasOpen) {
+    committedMapExport = undefined;
+    settingReady = false;
+    settingDraftDirty = false;
+    mapSettingControls(false);
+    requestMapSetting("read");
+  }
+}
+
+for (const [id, path] of [["settings-general-link", settingsPath], ["settings-access-link", accessPath]]) {
+  const link = el(id);
+  link.href = path + location.search;
+  link.onclick = event => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    if (location.pathname === path) return;
+    const workspaceDepth = history.state?.workspaceDepth;
+    history.pushState(workspaceDepth ? {workspaceDepth: workspaceDepth + 1} : null, "", path + location.search);
+    renderSettingsPage();
+  };
+}
+for (const link of settingsSectionLinks) {
+  const path = settingsPath + location.search + "#" + link.dataset.settingsSection;
+  link.href = path;
+  link.onclick = event => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    const depth = history.state?.workspaceDepth;
+    if (location.pathname === settingsPath) history.replaceState(history.state, "", path);
+    else history.pushState(depth ? {workspaceDepth: depth + 1} : null, "", path);
+    renderSettingsPage();
+  };
 }
 
 el("open-settings").onclick = () => {
-  history.pushState({fromWorkspace: true}, "", settingsPath + location.search);
+  history.pushState({workspaceDepth: 1}, "", settingsPath + location.search);
   renderSettingsPage();
 };
 el("close-settings").onclick = () => {
-  if (history.state?.fromWorkspace) {
+  const depth = history.state?.workspaceDepth;
+  if (depth === 1) {
     history.back();
+    return;
+  }
+  if (depth > 1) {
+    history.go(-depth);
     return;
   }
 
@@ -513,6 +617,11 @@ el("close-settings").onclick = () => {
   renderSettingsPage();
 };
 window.addEventListener("popstate", renderSettingsPage);
+
+for (const theme of websiteThemes) el("theme-" + theme).onclick = () => {
+  prefs.theme = theme;
+  updatePreferences();
+};
 
 for (const button of el("settings").querySelectorAll("[data-map-style]")) {
   button.onclick = () => requestMapSetting("style", {style:button.dataset.mapStyle});
@@ -726,7 +835,7 @@ function syncTokenPanel() {
 
 function renderAccountSettings(tokenUser) {
   clearAccountSettings();
-  if (!accountSession || el("settings").hidden) return;
+  if (!accountSession || !isAccessPage()) return;
   if (accountSession.manage) managedTokenUser = tokenUser;
   el("console-users").hidden = !accountSession.manage;
   el("account-access").hidden = !accountSession.passwordSession;
@@ -828,7 +937,7 @@ function unpackAccountSettings(data, prefix) {
 }
 
 async function accountWork(run, failed, passwordChange = false) {
-  if (accountRequest || el("settings").hidden || !accountSession) return;
+  if (accountRequest || !isAccessPage() || !accountSession) return;
   const controller = new AbortController();
   accountRequest = controller;
   for (const id of accountPanels) el(id).disabled = true;
@@ -972,8 +1081,9 @@ function syncKeyPanel() {
   el("issued-value").textContent = "";
   el("key-issued").hidden = true;
   keyStatus();
-  el("access-keys").hidden = !keyManagement || el("settings").hidden;
+  el("access-keys").hidden = !keyManagement || !isAccessPage();
   el("key-grant").hidden = true;
+  el("access-keys").disabled = false;
   el("key-metadata").hidden = false;
   el("key-name").value = "";
   el("key-hours").value = "24";
@@ -1388,6 +1498,7 @@ function loseViewer() {
   syncKeyPanel();
   accountSession = undefined;
   clearAccountSettings();
+  renderAccessAvailability();
   updateAccountMenu();
   renderNamespaceOptions();
   canUnlock = false;
@@ -1438,6 +1549,7 @@ async function refresh(session = false, inventory = true, stopSignal) {
       keyManagement = admin && identity.keyManagement === true;
       syncKeyPanel();
       renderAccountSettings();
+      renderAccessAvailability();
       renderNamespaceOptions();
     }
     syncMapNamespace();
@@ -2234,6 +2346,7 @@ el("query-form").onsubmit = async event => {
 window.addEventListener("pagehide", () => {
   accountSession = undefined;
   clearAccountSettings();
+  renderAccessAvailability();
   keyManagement = false;
   syncKeyPanel();
   interruptCommand();
@@ -2262,7 +2375,7 @@ let committedMapExport, settingsExportRequest;
 
 function syncSettingsExport() {
   const group = el("settings-export");
-  group.hidden = !admin || el("settings").hidden;
+  group.hidden = !admin || settingsPage !== settingsPath;
   if (!group.hidden) return;
 
   settingsExportRequest?.abort();
@@ -2356,7 +2469,7 @@ async function optionalExportMetadata(path, signal) {
 }
 
 async function downloadSettingsExport() {
-  if (!admin || el("settings").hidden || settingsExportRequest) return;
+  if (!admin || settingsPage !== settingsPath || settingsExportRequest) return;
 
   const active = new AbortController();
   settingsExportRequest = active;
@@ -2370,7 +2483,7 @@ async function downloadSettingsExport() {
       optionalExportMetadata("/traffic-capture", active.signal),
       optionalExportMetadata("/keys", active.signal),
     ]);
-    if (active.signal.aborted || !admin || el("settings").hidden) return;
+    if (active.signal.aborted || !admin || settingsPage !== settingsPath) return;
     const config = {
       schema: "clusterium-settings",
       version: 1,
