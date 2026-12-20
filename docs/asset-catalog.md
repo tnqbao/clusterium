@@ -50,8 +50,9 @@ replacement sequence. The sample sends scheduled, Ready, terminating and
 removed events to the normal map renderer. It does not restart workloads.
 In the Pod map, Pending Pods awaiting a node stay in Inventory. Once a node
 is assigned, the foundation rises and a crane swings two prefabricated
-sections from a striped loading bay into place. Only an explicitly Ready,
-Running Pod lights green. Removal reverses the route to the same bay, roof
+sections from a striped loading bay into place. Waiting Pods can show an
+amber roof lamp. Pause motion stops crash icon sway without hiding warnings.
+Removal reverses the route to the same bay, roof
 first. Each rig stays in its lot; six sites share one motion budget, with no
 queue. The timings are illustrative, not rollout-duration measurements.
 
