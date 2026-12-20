@@ -57,154 +57,194 @@
     <div class="actions"><a id="open-selected-mode" href="/" data-copy="Open mode">Open mode</a><button id="close-share" type="button" data-copy="Close">Close</button><button class="primary" id="copy-share" type="button" data-copy="Copy link">Copy link</button></div>
   </dialog>
   <section id="settings" role="main" aria-labelledby="settings-title" hidden>
-    <h1 id="settings-title" tabindex="-1" data-copy="Settings">Settings</h1>
-    <label class="setting-language"><span data-copy="Language">Language</span><select id="language"><option value="en">English</option><option value="vi">Tiếng Việt</option></select></label>
-    <fieldset class="setting-group">
-      <legend data-copy="Monitoring">Monitoring</legend>
-      <div class="setting-switch">
-        <label id="traffic-label" data-copy="Show traffic on this map">Show traffic on this map</label>
-        <button id="show-traffic" class="traffic-switch" type="button" role="switch" aria-checked="true" aria-labelledby="traffic-label" aria-describedby="traffic-help"><span class="switch-track" aria-hidden="true"></span><span id="traffic-state" aria-hidden="true">On</span></button>
-      </div>
-      <p id="traffic-help" data-copy="When off, the map still updates resources but hides traffic lines and vehicles.">When off, the map still updates resources but hides traffic lines and vehicles.</p>
-      <p data-copy="Changes this browser only. It does not turn off node agents.">Changes this browser only. It does not turn off node agents.</p>
-    </fieldset>
-    <fieldset id="capture-control" class="setting-group" hidden>
-      <legend data-copy="Cluster-wide eBPF capture">Cluster-wide eBPF capture</legend>
-      <div class="setting-switch">
-        <strong id="capture-target"></strong>
-        <button id="capture-refresh" type="button" data-copy="Refresh status">Refresh status</button>
-      </div>
-      <p data-copy="Pausing stops traffic collection on configured nodes for everyone. Resource discovery continues. Changes can take a few minutes.">Pausing stops traffic collection on configured nodes for everyone. Resource discovery continues. Changes can take a few minutes.</p>
-      <p id="capture-feedback" role="status"></p>
-      <p id="capture-observed"></p>
-      <div id="capture-review" hidden>
-        <strong id="capture-question"></strong>
-        <div class="actions">
-          <button type="button" id="capture-cancel" data-copy="Cancel">Cancel</button>
-          <button type="button" id="capture-confirm" class="primary" data-copy="Confirm change">Confirm change</button>
+    <div class="settings-layout">
+      <nav class="settings-sidebar" aria-label="Settings navigation" data-label="Settings navigation">
+        <p class="settings-sidebar-title" data-copy="Settings">Settings</p>
+        <a id="settings-general-link" href="/settings" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="12" rx="2"/><path d="M8 21h8m-4-4v4"/></svg><span data-copy="General">General</span></a>
+        <div class="settings-section-links" id="settings-section-links" aria-label="General sections" data-label="General sections">
+          <a href="/settings#appearance" data-settings-section="appearance" data-copy="Appearance">Appearance</a>
+          <a href="/settings#monitoring" data-settings-section="monitoring" data-copy="Monitoring">Monitoring</a>
+          <a href="/settings#map-display" data-settings-section="map-display" data-copy="Map display">Map display</a>
+          <a href="/settings#cluster-connection" data-settings-section="cluster-connection" data-copy="Cluster connection">Cluster connection</a>
+        </div>
+        <a id="settings-access-link" href="/settings/access"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3"/><path d="M3 19v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2m5-6v6m-3-3h6"/></svg><span data-copy="Users &amp; Access">Users &amp; Access</span></a>
+      </nav>
+      <div class="settings-content">
+        <header class="settings-heading">
+          <p class="settings-eyebrow" data-copy="Workspace preferences">Workspace preferences</p>
+          <h1 id="settings-title" tabindex="-1">General</h1>
+          <p id="settings-summary">Configure how Clusterium looks and how the map displays your cluster.</p>
+        </header>
+        <div id="settings-general-page">
+          <fieldset class="setting-group" id="appearance" tabindex="-1">
+            <legend data-copy="Appearance">Appearance</legend>
+            <label class="setting-language"><span data-copy="Language">Language</span><select id="language"><option value="en">English</option><option value="vi">Tiếng Việt</option></select></label>
+            <strong data-copy="Website theme">Website theme</strong>
+            <div class="theme-options" role="group" aria-label="Website theme" data-label="Website theme" id="website-theme">
+              <button class="theme-option" id="theme-console" type="button" aria-pressed="true"><span class="theme-swatch" aria-hidden="true"></span><span data-copy="Console Dark">Console Dark</span></button>
+              <button class="theme-option" id="theme-landing" type="button" aria-pressed="false"><span class="theme-swatch" aria-hidden="true"></span><span data-copy="Clusterium Light">Clusterium Light</span></button>
+              <button class="theme-option" id="theme-contrast" type="button" aria-pressed="false"><span class="theme-swatch" aria-hidden="true"></span><span data-copy="High Contrast">High Contrast</span></button>
+              <button class="theme-option" id="theme-sand" type="button" aria-pressed="false"><span class="theme-swatch" aria-hidden="true"></span><span data-copy="Warm Sand">Warm Sand</span></button>
+              <button class="theme-option" id="theme-dusk" type="button" aria-pressed="false"><span class="theme-swatch" aria-hidden="true"></span><span data-copy="Midnight Violet">Midnight Violet</span></button>
+            </div>
+            <p data-copy="Applies to the map, terminal, inspector, and sign-in in this browser.">Applies to the map, terminal, inspector, and sign-in in this browser.</p>
+          </fieldset>
+          <fieldset class="setting-group" id="monitoring" tabindex="-1">
+            <legend data-copy="Monitoring">Monitoring</legend>
+            <div class="setting-switch">
+              <label id="traffic-label" data-copy="Show traffic on this map">Show traffic on this map</label>
+              <button id="show-traffic" class="traffic-switch" type="button" role="switch" aria-checked="true" aria-labelledby="traffic-label" aria-describedby="traffic-help"><span class="switch-track" aria-hidden="true"></span><span id="traffic-state" aria-hidden="true">On</span></button>
+            </div>
+            <p id="traffic-help" data-copy="When off, the map still updates resources but hides traffic lines and vehicles.">When off, the map still updates resources but hides traffic lines and vehicles.</p>
+            <p data-copy="Changes this browser only. It does not turn off node agents.">Changes this browser only. It does not turn off node agents.</p>
+          </fieldset>
+          <fieldset id="capture-control" class="setting-group" hidden>
+            <legend data-copy="Cluster-wide eBPF capture">Cluster-wide eBPF capture</legend>
+            <div class="setting-switch">
+              <strong id="capture-target"></strong>
+              <button id="capture-refresh" type="button" data-copy="Refresh status">Refresh status</button>
+            </div>
+            <p data-copy="Pausing stops traffic collection on configured nodes for everyone. Resource discovery continues. Changes can take a few minutes.">Pausing stops traffic collection on configured nodes for everyone. Resource discovery continues. Changes can take a few minutes.</p>
+            <p id="capture-feedback" role="status"></p>
+            <p id="capture-observed"></p>
+            <div id="capture-review" hidden>
+              <strong id="capture-question"></strong>
+              <div class="actions">
+                <button type="button" id="capture-cancel" data-copy="Cancel">Cancel</button>
+                <button type="button" id="capture-confirm" class="primary" data-copy="Confirm change">Confirm change</button>
+              </div>
+            </div>
+            <button id="capture-change" type="button" hidden></button>
+          </fieldset>
+          <fieldset class="setting-group" id="map-display" tabindex="-1">
+            <legend data-copy="Map display">Map display</legend>
+            <div class="setting-switch">
+              <span data-copy="Asset detail">Asset detail</span>
+              <div class="settings-map-style" role="group" aria-label="Asset detail" data-label="Asset detail">
+                <button type="button" data-map-style="simple" aria-pressed="false" disabled>Simple</button>
+                <button type="button" data-map-style="detailed" aria-pressed="false" disabled>Detailed</button>
+              </div>
+            </div>
+            <details id="settings-map-json">
+              <summary data-copy="Edit mapping JSON">Edit mapping JSON</summary>
+              <p data-copy="Starts with the registered mappings and objects in the current map view. Changes are local to this browser.">Starts with the registered mappings and objects in the current map view. Changes are local to this browser.</p>
+              <p data-copy="Edit asset, add hidden: true, or use hiddenKinds and hiddenTypes. AutoAsset is the original model.">Edit asset, add hidden: true, or use hiddenKinds and hiddenTypes. AutoAsset is the original model.</p>
+              <label class="settings-map-editor"><span data-copy="Mapping JSON">Mapping JSON</span>
+                <textarea id="settings-map-draft" rows="14" maxlength="48000" spellcheck="false" autocapitalize="off" disabled></textarea>
+              </label>
+              <div class="actions">
+                <input id="settings-map-file" type="file" accept=".json,application/json" hidden>
+                <button id="settings-map-open" type="button" disabled data-copy="Open JSON file">Open JSON file</button>
+                <button id="settings-map-download" type="button" disabled data-copy="Download JSON">Download JSON</button>
+                <button id="settings-map-defaults" type="button" disabled data-copy="Reset draft">Reset draft</button>
+                <button id="settings-map-apply" class="primary" type="button" disabled data-copy="Apply">Apply</button>
+              </div>
+            </details>
+            <p id="settings-map-status" role="status"></p>
+          </fieldset>
+          <fieldset class="setting-group" id="cluster-connection" tabindex="-1">
+            <legend data-copy="Cluster connection">Cluster connection</legend>
+            <strong>kubeconfig</strong><span class="server-badge" data-copy="Server-managed">Server-managed</span>
+            <p data-copy="Change credentials in the deployment, not in this public dashboard.">Change credentials in the deployment, not in this public dashboard.</p>
+          </fieldset>
+          <fieldset class="setting-group" id="settings-export" hidden>
+            <legend data-copy="Export settings">Export settings</legend>
+            <p data-copy="Download configuration for review. Credentials and unsaved edits are not included.">Download configuration for review. Credentials and unsaved edits are not included.</p>
+            <div class="actions"><button id="settings-export-download" type="button" data-copy="Download settings JSON">Download settings JSON</button></div>
+            <p id="settings-export-status" role="status"></p>
+          </fieldset>
+        </div>
+        <div id="settings-access-page" hidden>
+          <div class="setting-group settings-access-empty" id="settings-access-empty" hidden>
+            <strong id="settings-access-empty-title"></strong>
+            <p id="settings-access-empty-description"></p>
+            <a href="/sign-in" id="settings-access-sign-in" data-copy="Sign in">Sign in</a>
+          </div>
+          <fieldset class="setting-group" id="access-keys" hidden>
+            <legend data-copy="Access keys">Access keys</legend>
+            <p>Grant read access to selected namespaces. The public map is unchanged.</p>
+            <p>Rotating the admin key invalidates all issued keys.</p>
+            <form id="key-grant" autocomplete="off" hidden>
+              <div class="key-fields">
+                <label><span>Key name</span>
+                  <input id="key-name" required maxlength="48" pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,47}" placeholder="support-eu" aria-describedby="key-format" spellcheck="false">
+                </label>
+                <label><span>Expires in (hours)</span><input type="number" id="key-hours" min="1" max="720" value="24" required></label>
+              </div>
+              <p id="key-format">Use 1–48 characters. Start with a letter or digit; dots, dashes and underscores are allowed.</p>
+              <fieldset id="key-namespaces"><legend data-copy="Namespaces">Namespaces</legend><div id="key-scopes"></div></fieldset>
+              <fieldset><legend data-copy="Read permissions">Read permissions</legend><div id="key-permissions"></div></fieldset>
+              <button type="submit" class="primary">Create key</button>
+            </form>
+            <div id="key-issued" hidden>
+              <strong>Save this key now. It cannot be shown again.</strong>
+              <code id="issued-value" tabindex="0" translate="no"></code>
+              <div class="actions">
+                <button type="button" id="copy-key" class="primary">Copy key</button>
+                <button type="button" id="dismiss-key">Done</button>
+              </div>
+            </div>
+            <p role="status" id="keys-note"></p>
+            <div id="key-metadata"><strong>Active keys</strong><ul id="key-list"></ul></div>
+          </fieldset>
+          <fieldset class="setting-group" id="console-users" hidden>
+            <legend data-copy="Named users">Named users</legend>
+            <p data-copy="Give each person their own sign-in and only the namespaces and permissions they need. This does not change the public map.">Give each person their own sign-in and only the namespaces and permissions they need. This does not change the public map.</p>
+            <form id="user-create" class="access-form" autocomplete="off" hidden>
+              <label><span data-copy="Username">Username</span><input id="new-username" required maxlength="48" spellcheck="false" autocapitalize="off"></label>
+              <label id="user-role-settings" hidden><span data-copy="Account role">Account role</span>
+                <select id="user-role"><option value="member" data-copy="Member">Member</option><option value="owner" data-copy="Owner">Owner</option></select>
+              </label>
+              <p id="user-owner-help" data-copy="The owner can manage users and run enabled cluster actions. Only one named owner can be enrolled." hidden>The owner can manage users and run enabled cluster actions. Only one named owner can be enrolled.</p>
+              <div class="access-form" id="user-scope-choices">
+                <fieldset><legend data-copy="Namespaces">Namespaces</legend><div id="user-namespaces"></div></fieldset>
+                <fieldset><legend data-copy="Read permissions">Read permissions</legend><div id="user-permissions"></div></fieldset>
+              </div>
+              <button class="primary" type="submit" data-copy="Create user">Create user</button>
+            </form>
+            <ul class="access-list" id="user-list"></ul>
+          </fieldset>
+          <fieldset class="setting-group" id="account-access" hidden>
+            <legend data-copy="My account">My account</legend>
+            <details id="password-settings">
+              <summary data-copy="Change password">Change password</summary>
+              <form id="password-change" class="access-form">
+                <input id="account-username" name="username" autocomplete="username" type="text" hidden>
+                <label><span data-copy="Current password">Current password</span><input id="current-password" name="current-password" type="password" required maxlength="128" autocomplete="current-password"></label>
+                <label><span data-copy="New password">New password</span><input id="new-password" name="new-password" type="password" required maxlength="128" autocomplete="new-password"></label>
+                <button type="submit" data-copy="Change password">Change password</button>
+              </form>
+            </details>
+          </fieldset>
+          <fieldset class="setting-group" id="account-tokens" hidden>
+            <legend data-copy="App tokens">App tokens</legend>
+            <div id="token-owner" class="setting-switch" hidden>
+              <p><span data-copy="Member">Member</span>: <strong id="token-owner-name"></strong></p>
+              <button type="button" id="close-member-tokens" data-copy="Close">Close</button>
+            </div>
+            <p data-copy="App tokens inherit the account’s read permissions. They are not Kubernetes credentials.">App tokens inherit the account’s read permissions. They are not Kubernetes credentials.</p>
+            <form id="token-create" class="access-form" autocomplete="off" hidden>
+              <div class="key-fields">
+                <label><span data-copy="Token name">Token name</span><input id="app-token-name" required maxlength="48" spellcheck="false" autocapitalize="off"></label>
+                <label><span data-copy="Expires in (hours)">Expires in (hours)</span><input id="app-token-hours" type="number" min="1" max="720" value="24" required></label>
+              </div>
+              <button class="primary" type="submit" data-copy="Create token">Create token</button>
+            </form>
+            <ul class="access-list" id="token-list"></ul>
+          </fieldset>
+          <fieldset id="account-issued" class="setting-group" hidden>
+            <legend id="account-secret-heading"></legend>
+            <p id="account-secret-instructions"></p>
+            <code id="account-secret" tabindex="0" translate="no"></code>
+            <div class="actions">
+              <button class="primary" id="copy-account-secret" type="button" data-copy="Copy">Copy</button>
+              <button id="dismiss-account-secret" type="button" data-copy="Done">Done</button>
+            </div>
+          </fieldset>
+          <p id="account-status" role="status"></p>
         </div>
       </div>
-      <button id="capture-change" type="button" hidden></button>
-    </fieldset>
-    <fieldset class="setting-group">
-      <legend data-copy="Map display">Map display</legend>
-      <div class="setting-switch">
-        <span data-copy="Asset detail">Asset detail</span>
-        <div class="settings-map-style" role="group" aria-label="Asset detail" data-label="Asset detail">
-          <button type="button" data-map-style="simple" aria-pressed="false" disabled>Simple</button>
-          <button type="button" data-map-style="detailed" aria-pressed="false" disabled>Detailed</button>
-        </div>
-      </div>
-      <details id="settings-map-json">
-        <summary data-copy="Edit mapping JSON">Edit mapping JSON</summary>
-        <p data-copy="Starts with the registered mappings and objects in the current map view. Changes are local to this browser.">Starts with the registered mappings and objects in the current map view. Changes are local to this browser.</p>
-        <p data-copy="Edit asset, add hidden: true, or use hiddenKinds and hiddenTypes. AutoAsset is the original model.">Edit asset, add hidden: true, or use hiddenKinds and hiddenTypes. AutoAsset is the original model.</p>
-        <label class="settings-map-editor"><span data-copy="Mapping JSON">Mapping JSON</span>
-          <textarea id="settings-map-draft" rows="14" maxlength="48000" spellcheck="false" autocapitalize="off" disabled></textarea>
-        </label>
-        <div class="actions">
-          <input id="settings-map-file" type="file" accept=".json,application/json" hidden>
-          <button id="settings-map-open" type="button" disabled data-copy="Open JSON file">Open JSON file</button>
-          <button id="settings-map-download" type="button" disabled data-copy="Download JSON">Download JSON</button>
-          <button id="settings-map-defaults" type="button" disabled data-copy="Reset draft">Reset draft</button>
-          <button id="settings-map-apply" class="primary" type="button" disabled data-copy="Apply">Apply</button>
-        </div>
-      </details>
-      <p id="settings-map-status" role="status"></p>
-    </fieldset>
-    <fieldset class="setting-group">
-      <legend data-copy="Cluster connection">Cluster connection</legend>
-      <strong>kubeconfig</strong><span class="server-badge" data-copy="Server-managed">Server-managed</span>
-      <p data-copy="Change credentials in the deployment, not in this public dashboard.">Change credentials in the deployment, not in this public dashboard.</p>
-    </fieldset>
-    <fieldset class="setting-group" id="settings-export" hidden>
-      <legend data-copy="Export settings">Export settings</legend>
-      <p data-copy="Download configuration for review. Credentials and unsaved edits are not included.">Download configuration for review. Credentials and unsaved edits are not included.</p>
-      <div class="actions"><button id="settings-export-download" type="button" data-copy="Download settings JSON">Download settings JSON</button></div>
-      <p id="settings-export-status" role="status"></p>
-    </fieldset>
-    <fieldset class="setting-group" id="access-keys" hidden>
-      <legend data-copy="Access keys">Access keys</legend>
-      <p>Grant read access to selected namespaces. The public map is unchanged.</p>
-      <p>Rotating the admin key invalidates all issued keys.</p>
-      <form id="key-grant" autocomplete="off" hidden>
-        <div class="key-fields">
-          <label><span>Key name</span>
-            <input id="key-name" required maxlength="48" pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,47}" placeholder="support-eu" aria-describedby="key-format" spellcheck="false">
-          </label>
-          <label><span>Expires in (hours)</span><input type="number" id="key-hours" min="1" max="720" value="24" required></label>
-        </div>
-        <p id="key-format">Use 1–48 characters. Start with a letter or digit; dots, dashes and underscores are allowed.</p>
-        <fieldset id="key-namespaces"><legend data-copy="Namespaces">Namespaces</legend><div id="key-scopes"></div></fieldset>
-        <fieldset><legend data-copy="Read permissions">Read permissions</legend><div id="key-permissions"></div></fieldset>
-        <button type="submit" class="primary">Create key</button>
-      </form>
-      <div id="key-issued" hidden>
-        <strong>Save this key now. It cannot be shown again.</strong>
-        <code id="issued-value" tabindex="0" translate="no"></code>
-        <div class="actions">
-          <button type="button" id="copy-key" class="primary">Copy key</button>
-          <button type="button" id="dismiss-key">Done</button>
-        </div>
-      </div>
-      <p role="status" id="keys-note"></p>
-      <div id="key-metadata"><strong>Active keys</strong><ul id="key-list"></ul></div>
-    </fieldset>
-    <fieldset class="setting-group" id="console-users" hidden>
-      <legend data-copy="Users &amp; Access">Users &amp; Access</legend>
-      <p data-copy="Give each person their own sign-in and only the namespaces and permissions they need. This does not change the public map.">Give each person their own sign-in and only the namespaces and permissions they need. This does not change the public map.</p>
-      <form id="user-create" class="access-form" autocomplete="off" hidden>
-        <label><span data-copy="Username">Username</span><input id="new-username" required maxlength="48" spellcheck="false" autocapitalize="off"></label>
-        <label id="user-role-settings" hidden><span data-copy="Account role">Account role</span>
-          <select id="user-role"><option value="member" data-copy="Member">Member</option><option value="owner" data-copy="Owner">Owner</option></select>
-        </label>
-        <p id="user-owner-help" data-copy="The owner can manage users and run enabled cluster actions. Only one named owner can be enrolled." hidden>The owner can manage users and run enabled cluster actions. Only one named owner can be enrolled.</p>
-        <div class="access-form" id="user-scope-choices">
-          <fieldset><legend data-copy="Namespaces">Namespaces</legend><div id="user-namespaces"></div></fieldset>
-          <fieldset><legend data-copy="Read permissions">Read permissions</legend><div id="user-permissions"></div></fieldset>
-        </div>
-        <button class="primary" type="submit" data-copy="Create user">Create user</button>
-      </form>
-      <ul class="access-list" id="user-list"></ul>
-    </fieldset>
-    <fieldset class="setting-group" id="account-access" hidden>
-      <legend data-copy="My account">My account</legend>
-      <details id="password-settings">
-        <summary data-copy="Change password">Change password</summary>
-        <form id="password-change" class="access-form">
-          <input id="account-username" name="username" autocomplete="username" type="text" hidden>
-          <label><span data-copy="Current password">Current password</span><input id="current-password" name="current-password" type="password" required maxlength="128" autocomplete="current-password"></label>
-          <label><span data-copy="New password">New password</span><input id="new-password" name="new-password" type="password" required maxlength="128" autocomplete="new-password"></label>
-          <button type="submit" data-copy="Change password">Change password</button>
-        </form>
-      </details>
-    </fieldset>
-    <fieldset class="setting-group" id="account-tokens" hidden>
-      <legend data-copy="App tokens">App tokens</legend>
-      <div id="token-owner" class="setting-switch" hidden>
-        <p><span data-copy="Member">Member</span>: <strong id="token-owner-name"></strong></p>
-        <button type="button" id="close-member-tokens" data-copy="Close">Close</button>
-      </div>
-      <p data-copy="App tokens inherit the account’s read permissions. They are not Kubernetes credentials.">App tokens inherit the account’s read permissions. They are not Kubernetes credentials.</p>
-      <form id="token-create" class="access-form" autocomplete="off" hidden>
-        <div class="key-fields">
-          <label><span data-copy="Token name">Token name</span><input id="app-token-name" required maxlength="48" spellcheck="false" autocapitalize="off"></label>
-          <label><span data-copy="Expires in (hours)">Expires in (hours)</span><input id="app-token-hours" type="number" min="1" max="720" value="24" required></label>
-        </div>
-        <button class="primary" type="submit" data-copy="Create token">Create token</button>
-      </form>
-      <ul class="access-list" id="token-list"></ul>
-    </fieldset>
-    <fieldset id="account-issued" class="setting-group" hidden>
-      <legend id="account-secret-heading"></legend>
-      <p id="account-secret-instructions"></p>
-      <code id="account-secret" tabindex="0" translate="no"></code>
-      <div class="actions">
-        <button class="primary" id="copy-account-secret" type="button" data-copy="Copy">Copy</button>
-        <button id="dismiss-account-secret" type="button" data-copy="Done">Done</button>
-      </div>
-    </fieldset>
-    <p id="account-status" role="status"></p>
+    </div>
   </section>
   <dialog id="challenge" aria-labelledby="control-title">
     <form id="unlock" autocomplete="off">

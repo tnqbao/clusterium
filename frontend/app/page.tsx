@@ -15,6 +15,7 @@ import { useCatalogPreview } from "../src/useCatalogPreview";
 import { useRolloutPreview } from "../src/useRolloutPreview";
 
 import { mapText, type MapLanguage } from "../src/map-copy";
+import { isMapTheme, type MapTheme } from "../src/map-theme";
 import type { CityProps } from "../src/City";
 import { collectRelated, MAX_ROWS, namespaceScope, paginate, resourceViewTab, type PageSlice } from "../src/dashboard-state";
 import { groupModeForResource, type GroupMode, isRenderableEntity, nodeComponentHints, normalizeKind, podAlert, PRIMARY_RESOURCE_KINDS, scopeCityEntities } from "../src/city-layout";
@@ -294,6 +295,7 @@ export default function HomePage() {
   const [embedded, setEmbedded] = useState(false);
   const shellRef = useRef<HTMLDivElement>(null);
   const [language, setLanguage] = useState<MapLanguage>("en");
+  const [theme, setTheme] = useState<MapTheme>("console");
   const [showTraffic, setShowTraffic] = useState(true);
   const t = (label: string) => mapText(language, label);
   const [embeddedScope, setEmbeddedScope] = useState(false);
@@ -422,6 +424,7 @@ export default function HomePage() {
       if (event.data?.type === "clusterium:display") {
         if (event.data.language === "vi" || event.data.language === "en") setLanguage(event.data.language);
         if (typeof event.data.showTraffic === "boolean") setShowTraffic(event.data.showTraffic);
+        if (isMapTheme(event.data.theme)) setTheme(event.data.theme);
         if (event.data.mapSettings === true) setHostSettings(true);
         return;
       }
@@ -443,6 +446,14 @@ export default function HomePage() {
     if (embedded) window.parent.postMessage({ type: "clusterium:map-namespaces", namespaces: namespaces.slice(0, 512) }, window.location.origin);
   }, [embedded, namespaces]);
 
+  useEffect(() => {
+    try {
+      const { theme: stored } = JSON.parse(window.localStorage.getItem("clusterium.display.v1") || "{}") || {};
+      if (isMapTheme(stored)) setTheme(stored);
+    } catch {
+      // The host can still send a theme when browser storage is unavailable.
+    }
+  }, []);
   useEffect(() => { document.documentElement.lang = language; }, [language]);
 
   const podFlows = useMemo(() => allFlows.filter((f) => f.level === "pod"), [allFlows]);
@@ -576,7 +587,7 @@ export default function HomePage() {
   const agentEmptyMessage = !snapshot ? "Waiting for agent reports." : agents.length === 0 ? "No agent reports yet." : "No agents match the current filters.";
 
   return (
-    <div ref={shellRef} className={embedded ? "shell ops-embedded" : "shell"}>
+    <div ref={shellRef} data-map-theme={theme} className={embedded ? "shell ops-embedded" : "shell"}>
       <header className="topbar">
         <div className="brand">
           <img className="logo" src={`${publicPath}/clusterium-icon.png`} alt="Clusterium" width={28} height={28} />

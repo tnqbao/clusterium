@@ -32,66 +32,41 @@ spec:
         paths:
           - path: /
             pathType: Exact
-            backend:
+            backend: &console
               service:
                 name: clusterium-private-console
                 port:
                   name: http
           - path: /settings
             pathType: Exact
-            backend:
-              service:
-                name: clusterium-private-console
-                port:
-                  name: http
+            backend: *console
+          - path: /settings/access
+            pathType: Exact
+            backend: *console
           - path: /sign-in
             pathType: Exact
-            backend:
-              service:
-                name: clusterium-private-console
-                port:
-                  name: http
+            backend: *console
           - path: /ops
             pathType: Prefix
-            backend:
-              service:
-                name: clusterium-private-console
-                port:
-                  name: http
+            backend: *console
           # Only the resources needed by the embedded map. Core has no
           # end-user authentication: protect this entire host at the edge.
           - path: /_next/static
             pathType: Prefix
-            backend:
+            backend: &core
               service:
                 name: clusterium-core
                 port:
                   name: http
           - path: /models
             pathType: Prefix
-            backend:
-              service:
-                name: clusterium-core
-                port:
-                  name: http
+            backend: *core
           - path: /clusterium-icon.png
             pathType: Exact
-            backend:
-              service:
-                name: clusterium-core
-                port:
-                  name: http
+            backend: *core
           - path: /api/v1/topology
             pathType: Exact
-            backend:
-              service:
-                name: clusterium-core
-                port:
-                  name: http
+            backend: *core
           - path: /api/v1/stream
             pathType: Exact
-            backend:
-              service:
-                name: clusterium-core
-                port:
-                  name: http
+            backend: *core
