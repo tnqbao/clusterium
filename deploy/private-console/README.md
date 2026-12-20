@@ -120,8 +120,9 @@ Origin and WebSocket upgrades. Do not serve this host over plain HTTP.
    The renderer is offline and does not create DNS records, certificates or
    a console Deployment. When changing hosts update the console origin too.
    Do not overlap existing host routes. The dashboard (`/`), Settings
-   (`/settings`) and Viewer sign-in (`/sign-in`) each need an **Exact** route
-   to the console. Add both new routes on existing installations.
+   (`/settings`), Users & Access (`/settings/access`) and Viewer sign-in
+   (`/sign-in`) each need an **Exact** route to the console, including on
+   existing installations.
    Keep the `/ops` prefix for console assets, sign-in and authenticated APIs.
    Exact `/__map` rewrites to Core `/`; static assets, models and
    topology/stream requests go directly to Core. Keep access restrictions

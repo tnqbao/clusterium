@@ -1623,9 +1623,9 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
               lineHeight: 1.3,
               padding: isMobile ? '3px 7px' : '4px 9px',
               borderRadius: 999,
-              background: '#102630',
-              border: '1px solid #75bbae',
-              color: '#ffffff',
+              background: 'var(--map-control-bg, #102630)',
+              border: '1px solid var(--map-control-border, #75bbae)',
+              color: 'var(--map-control-text, #fff)',
               fontSize: isMobile ? 10 : 11,
               fontWeight: 700,
               letterSpacing: '0.03em',
@@ -1635,12 +1635,12 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
             }}
           >
             {controlPlaneIslands.has(isl.key) && (
-              <span className="island-badge-role" style={{ color: '#ffcf75', gridColumn: stackIslandRole ? '1 / -1' : undefined }}>
+              <span className="island-badge-role" style={{ color: 'var(--map-role, #ffcf75)', gridColumn: stackIslandRole ? '1 / -1' : undefined }}>
                 {t("Control plane")}
               </span>
             )}
             <span title={isl.title} style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{isl.title}</span>
-            <span style={{ fontWeight: 500, fontSize: isMobile ? 9 : 10, color: '#88e5cd' }}>
+            <span style={{ fontWeight: 500, fontSize: isMobile ? 9 : 10, color: 'var(--cyan-500, #88e5cd)' }}>
               {resourceKind === 'pod' && isl.key.startsWith('node:')
                 ? `${isl.buildings.filter((building) => building.kindNorm === 'pod').length} pods`
                 : `${isl.buildings.length} shown`}
@@ -1699,9 +1699,9 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
                 textAlign: 'center',
                 padding: isMobile ? '2px 5px' : '3px 7px',
                 borderRadius: 6,
-                background: isSel ? 'rgba(13, 148, 136, 0.96)' : 'rgba(33, 53, 61, 0.86)',
-                border: isSel ? '1px solid #99f6e4' : '1px solid rgba(206, 224, 226, 0.45)',
-                color: '#f8fcfc',
+                background: isSel ? 'var(--map-selection-bg, #0d9488)' : 'var(--map-control-bg, rgba(33, 53, 61, 0.86))',
+                border: isSel ? '1px solid var(--cyan-500, #99f6e4)' : '1px solid var(--map-control-border, rgba(206, 224, 226, 0.45))',
+                color: 'var(--map-control-text, #f8fcfc)',
                 fontSize: isMobile ? 10 : 11,
                 fontWeight: 600,
                 lineHeight: 1.15,
@@ -1730,7 +1730,7 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
                   maxWidth: '100%',
                   fontSize: isMobile ? 8 : 9,
                   fontWeight: 500,
-                  color: isSel ? '#ccfbf1' : '#b7d4d8',
+                  color: isSel ? 'var(--map-control-text, #ccfbf1)' : 'var(--map-control-text, #b7d4d8)',
                 }}
               >
                 {b.entity.resource_kind || b.entity.kind}
@@ -1804,9 +1804,9 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
             maxWidth: isMobile ? 'calc(100% - 16px)' : 'min(460px, calc(100% - 290px))',
             padding: isMobile ? '5px 8px' : '7px 11px',
             borderRadius: 8,
-            background: 'rgba(251, 247, 238, 0.93)',
-            border: '1px solid rgba(182, 166, 136, 0.75)',
-            color: '#263a40',
+            background: 'var(--map-control-bg, rgba(251, 247, 238, 0.93))',
+            border: '1px solid var(--map-control-border, rgba(182, 166, 136, 0.75))',
+            color: 'var(--map-control-text, #263a40)',
             fontSize: isMobile ? 10 : 12,
             boxShadow: '0 2px 8px rgba(32, 56, 64, 0.12)',
             zIndex: 6,
@@ -1828,9 +1828,9 @@ export default function City({ entities, selected, onSelect, filterKey, preferre
 const controlBtnStyle: React.CSSProperties = {
   padding: '6px 10px',
   borderRadius: 7,
-  border: '1px solid rgba(173, 157, 128, 0.85)',
-  background: 'rgba(251, 247, 238, 0.94)',
-  color: '#20343b',
+  border: '1px solid var(--map-control-border, rgba(173, 157, 128, 0.85))',
+  background: 'var(--map-control-bg, rgba(251, 247, 238, 0.94))',
+  color: 'var(--map-control-text, #20343b)',
   fontSize: 12,
   fontWeight: 600,
   cursor: 'pointer',

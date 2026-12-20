@@ -13,6 +13,7 @@ import (
 
 const (
 	webPrefix        = "/ops"
+	settingsPagePath = "/settings"
 	viewCookie       = "__Secure-clusterium-view"
 	webControlCookie = "__Secure-clusterium-control"
 	viewHashPath     = "/console/view-credentials.json"
@@ -73,33 +74,43 @@ func (g *browserGate) enroll(token string, input loginInput, now time.Time) int 
 	return 204
 }
 
-func (c *console) browserHandler(w http.ResponseWriter, r *http.Request) {
-	if r.Method == http.MethodGet && r.URL.Path == webPrefix+"/settings" {
-		target := "/settings"
+// serveBrowserPage routes exact public shell URLs. All data and control
+// requests continue through the credential checks in browserHandler.
+func (c *console) serveBrowserPage(w http.ResponseWriter, r *http.Request) bool {
+	var file string
+	switch r.URL.Path {
+	case webPrefix + settingsPagePath:
+		target := settingsPagePath
 		if r.URL.RawQuery != "" {
 			target += "?" + r.URL.RawQuery
 		}
 		http.Redirect(w, r, target, http.StatusTemporaryRedirect)
-		return
-	}
-	if r.Method == http.MethodGet && r.URL.Path == "/" {
+		return true
+	case "/":
 		query := r.URL.Query()
 		mode := query.Get("mode")
-		// Session cookies are scoped to /ops/. The sign-in page can resume an existing session.
+		// Session cookies are scoped to /ops/. Sign-in can resume an existing session.
 		if mode != "guest" && mode != "private" && query.Get("share") != "view" {
 			http.Redirect(w, r, "/sign-in", http.StatusSeeOther)
-			return
+			return true
 		}
+		file = "/"
+	case settingsPagePath, settingsPagePath + "/access":
+		file = "/"
+	case "/sign-in":
+		file = "/sign-in.html"
+	default:
+		return false
 	}
-	if r.Method == http.MethodGet && (r.URL.Path == "/" || r.URL.Path == "/settings" || r.URL.Path == "/sign-in") {
-		// The workspace shell is public; its data and control APIs still require
-		// a scoped Viewer session below. Never put credentials or Pod data here.
-		shell := r.Clone(r.Context())
-		shell.URL.Path, shell.URL.RawPath = "/", ""
-		if r.URL.Path == "/sign-in" {
-			shell.URL.Path = "/sign-in.html"
-		}
-		c.ui.ServeHTTP(w, shell)
+
+	shell := r.Clone(r.Context())
+	shell.URL.Path, shell.URL.RawPath = file, ""
+	c.ui.ServeHTTP(w, shell)
+	return true
+}
+
+func (c *console) browserHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet && c.serveBrowserPage(w, r) {
 		return
 	}
 	if r.URL.Path == webPrefix && r.Method == http.MethodGet {
