@@ -632,3 +632,26 @@ test("only the system kube-dns Service shares CoreDNS architecture", () => {
   assert.equal(resolveAssetId(makeEntity("dns", { kind: "Service", name: "kube-dns", namespace: "kube-system" })), "coredns-directory");
   assert.equal(resolveAssetId(makeEntity("same-name", { kind: "Service", name: "kube-dns", namespace: "production" })), "kube-proxy-switchyard");
 });
+
+test("small maps use compact island spacing without sacrificing clearance as islands grow", () => {
+  const memory = new LayoutMemory();
+  const small = [
+    makeEntity("pod-a", { node_name: "node-a" }),
+    makeEntity("pod-b", { node_name: "node-b" }),
+    makeEntity("pod-c", { node_name: "node-b" }),
+    makeEntity("pod-d", { node_name: "node-b" }),
+  ];
+  const first = computeCityLayout(small, [], null, "node", memory);
+  const [left, right] = first.islands;
+  assert.ok(right.cx - left.cx < 64, "a two-node map should not default to wide spacing");
+  assert.ok(right.xMin - left.xMax >= 16, "leave room between island shores");
+
+  const extra = Array.from({ length: 72 }, (_, i) =>
+    makeEntity(`extra-${i}`, { node_name: i % 2 ? "node-a" : "node-b" }),
+  );
+  const expanded = computeCityLayout([...small, ...extra], [], null, "node", memory);
+  assert.ok(expanded.islands[1].xMin - expanded.islands[0].xMax >= 16);
+  const entry = expanded.buildingByUid.get("pod-b");
+  const selected = computeCityLayout([...small, ...extra], [], "pod-b", "node", memory).buildingByUid.get("pod-b");
+  assert.deepEqual(selected, entry, "selection should not move the building");
+});
