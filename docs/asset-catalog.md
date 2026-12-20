@@ -50,8 +50,9 @@ replacement sequence. The sample sends scheduled, Ready, terminating and
 removed events to the normal map renderer. It does not restart workloads.
 In the Pod map, Pending Pods awaiting a node stay in Inventory. Once a node
 is assigned, the foundation rises and a crane swings two prefabricated
-sections from a striped loading bay into place. Only an explicitly Ready,
-Running Pod lights green. Removal reverses the route to the same bay, roof
+sections from a striped loading bay into place. Waiting Pods can show an
+amber roof lamp. Pause motion stops crash icon sway without hiding warnings.
+Removal reverses the route to the same bay, roof
 first. Each rig stays in its lot; six sites share one motion budget, with no
 queue. The timings are illustrative, not rollout-duration measurements.
 
@@ -97,3 +98,13 @@ Individual object entries can set `asset` to a registered ID instead of `hidden`
 A ClusterIP Service may reuse a backend model only when its declared EndpointSlices expose ready Pod targets in the same namespace and those Pods agree on the role and model. The map marks this as **Backend asset**; it does not indicate actual traffic or health of the Service. Empty, ambiguous, external and selector-only targets fall back instead of guessing. DNS and the distinct LoadBalancer silhouette retain their existing representations. ServiceLB Pods and metrics-server are recognized by their actual controller or image roles.
 
 **Settings → Map display** now owns the asset detail choice and JSON mapping editor. The initial document includes the registered defaults in `typeAssets` and current map objects keyed by UID, with names and their automatic asset (`autoAsset`). Saving an unchanged export does not create overrides or pin recognized product variants. Change an `asset` value to override an object, or set `hidden: true` to hide it locally. `defaultTypes` marks the type entries that came from the built-in catalog; remove a custom type entry or reset the draft to restore automatic selection.
+
+### Clusterium workload landmarks
+
+The standard Core, Agent, private Console, and asset gallery manifests set a
+`clusterium.io/asset` annotation on the Pod template. The map uses the existing
+allowlisted asset hint regardless of the Pod name or namespace, and retains an
+explicit hint in the simple and detailed map styles. Override the Core or Agent
+hint in their Helm `podAnnotations` values; edit the Console or gallery Pod
+template annotations if installed from the raw manifests. This affects visuals
+only; it does not change Pod health, traffic, or privileges.

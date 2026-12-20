@@ -7,7 +7,7 @@ core:
   replicaCount: 1
   image:
     repository: ghcr.io/tnqbao/clusterium-core
-    tag: v1.1.5
+    tag: v1.1.6
     pullPolicy: IfNotPresent
   serviceAccount:
     create: true
@@ -28,7 +28,8 @@ core:
   replaySize: 8192
   assetOverrides: {}
   pprofAddr: ""
-  podAnnotations: {}
+  podAnnotations:
+    clusterium.io/asset: application-urban-tower
   podLabels: {}
   resources:
     requests:
@@ -48,7 +49,7 @@ agent:
   enabled: false
   image:
     repository: ghcr.io/tnqbao/clusterium-agent
-    tag: v1.1.5
+    tag: v1.1.6
     pullPolicy: IfNotPresent
   serviceAccount:
     create: true
@@ -64,7 +65,8 @@ agent:
   maxKeys: 4096
   pprofAddr: ""
   tokenExpirationSeconds: 3600
-  podAnnotations: {}
+  podAnnotations:
+    clusterium.io/asset: application-compact
   podLabels: {}
   resources:
     requests:

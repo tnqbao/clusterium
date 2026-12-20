@@ -6,8 +6,10 @@ IMAGE_TAG ?= dev
 ARCH ?= $(shell $(GO) env GOARCH)
 HELM_CHART ?= deploy/helm/clusterium
 LDFLAGS ?= -s -w
+# CI has already run frontend-check when the Build stage starts.
+FRONTEND_PREREQUISITE ?= frontend
 
-.PHONY: all build build-core build-agent build-webui frontend test race vet fmt check helm proto bpf images clean
+.PHONY: all build build-core build-agent build-webui frontend frontend-install frontend-check frontend-export test race vet fmt check helm proto bpf images clean
 
 all: build
 
@@ -23,13 +25,21 @@ build-agent:
 	@bin_dir=$$(CDPATH= cd -- "$(BIN_DIR)" && pwd) || exit 1; \
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) $(GO_BACKEND) build -trimpath -ldflags="$(LDFLAGS)" -o "$$bin_dir/clusterium-agent" ./cmd/clusterium-agent
 
-frontend:
+frontend: frontend-install
+	$(MAKE) frontend-check
+	$(MAKE) frontend-export
+
+frontend-install:
 	$(NPM) --prefix frontend ci --ignore-scripts --no-audit --no-fund
+
+frontend-check:
 	$(NPM) --prefix frontend test
 	NEXT_TELEMETRY_DISABLED=1 $(NPM) --prefix frontend run typecheck
+
+frontend-export:
 	NEXT_TELEMETRY_DISABLED=1 $(NPM) --prefix frontend run build
 
-build-webui: frontend
+build-webui: $(FRONTEND_PREREQUISITE)
 	$(NPM) --prefix frontend run stage:embed
 	@mkdir -p "$(BIN_DIR)"
 	@bin_dir=$$(CDPATH= cd -- "$(BIN_DIR)" && pwd) || exit 1; \

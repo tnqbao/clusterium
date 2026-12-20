@@ -38,6 +38,8 @@ spec:
   template:
     metadata:
       labels: {app: clusterium-private-console}
+      annotations:
+        clusterium.io/asset: application-lowrise
     spec:
       serviceAccountName: clusterium-private-console
       nodeSelector: {kubernetes.io/hostname: CONSOLE_NODE_PLACEHOLDER}

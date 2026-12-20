@@ -37,14 +37,27 @@ class IngressTest(unittest.TestCase):
                     }])
                     paths.extend(p["path"] for p in route["rules"][0]["http"]["paths"])
                 self.assertCountEqual(paths, [
-                    "/", "/settings", "/sign-in", "/ops", "/__map", "/_next/static", "/models", "/clusterium-icon.png",
+                    "/", "/settings", "/settings/access", "/sign-in", "/ops", "/__map", "/_next/static", "/models", "/clusterium-icon.png",
                     "/api/v1/topology", "/api/v1/stream",
                 ])
-                for path in ("/settings", "/sign-in"):
-                    page, = (p for route in routes for p in route["rules"][0]["http"]["paths"]
-                             if p["path"] == path)
-                    self.assertEqual(page["pathType"], "Exact")
-                    self.assertEqual(page["backend"]["service"]["name"], "clusterium-private-console")
+                console_paths = {
+                    "/": "Exact", "/settings": "Exact", "/settings/access": "Exact",
+                    "/sign-in": "Exact", "/ops": "Prefix",
+                }
+                core_paths = {
+                    "/__map": "Exact", "/_next/static": "Prefix", "/models": "Prefix",
+                    "/clusterium-icon.png": "Exact", "/api/v1/topology": "Exact", "/api/v1/stream": "Exact",
+                }
+                for route in routes:
+                    for page in route["rules"][0]["http"]["paths"]:
+                        path = page["path"]
+                        if path in console_paths:
+                            path_type, service = console_paths[path], "clusterium-private-console"
+                        else:
+                            path_type, service = core_paths[path], "clusterium-core"
+                        with self.subTest(path=path):
+                            self.assertEqual(page["pathType"], path_type)
+                            self.assertEqual(page["backend"], {"service": {"name": service, "port": {"name": "http"}}})
                 preview, = self.routes("preview", host)
                 self.assertEqual([p["path"] for p in preview["rules"][0]["http"]["paths"]], ["/test"])
 

@@ -38,15 +38,16 @@ const labels = {
     offline: "Could not connect. Try again.",
   },
 };
-function savedLanguage() {
+function savedDisplay() {
   try {
-    if (JSON.parse(localStorage.getItem("clusterium.display.v1") || "{}")?.language === "en") return "en";
+    return JSON.parse(localStorage.getItem("clusterium.display.v1") || "{}") || {};
   } catch {
-    // The form still works if storage is unavailable.
+    return {};
   }
-  return "vi";
 }
-const language = savedLanguage();
+const display = savedDisplay();
+const language = display.language === "en" ? "en" : "vi";
+if (["console", "landing", "contrast", "dusk", "sand"].includes(display.theme)) document.documentElement.dataset.consoleTheme = display.theme;
 const copy = labels[language];
 document.documentElement.lang = language;
 document.title = copy.tab;

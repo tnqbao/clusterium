@@ -2,13 +2,9 @@ name: CI
 
 on:
   push:
-    branches:
-      - master
-      - develop
+    branches: [master, develop]
   pull_request:
-    branches:
-      - master
-      - develop
+    branches: [master, develop]
 
 permissions:
   contents: read
@@ -17,60 +13,114 @@ env:
   NEXT_TELEMETRY_DISABLED: "1"
 
 jobs:
-  verify:
-    name: Format, Vet, Build, Race, Images, and Helm
+  pre-test:
+    name: Pre-test (unit tests)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           persist-credentials: false
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
+      - uses: actions/setup-go@v5
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
-          cache: true
-
-      - name: Set up Helm
-        uses: azure/setup-helm@v4
+      - uses: actions/setup-node@v4
         with:
-          version: v3.22.1
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
+          node-version: "22"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
+      - name: Go unit and race tests
+        run: make fmt vet race
+      - name: Frontend unit tests and typecheck
+        run: make frontend-install && make frontend-check
 
-      - name: Check Go formatting
-        run: make fmt
-
-      - name: Run go vet
-        run: make vet
-
-      - name: Build static binaries
-        run: make build
-
-      - name: Run unit tests with race detector
-        run: make race
-
-      - name: Build and validate release artifacts without publishing
+  build:
+    name: Build
+    needs: pre-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      commit: ${{ steps.source.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Record checked-out source
+        id: source
+        run: printf 'commit=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Build binaries, embedded frontend and OCI images
         run: |
           tag=$(awk '/^version:/ {print "v" $2}' deploy/helm/clusterium/Chart.yaml)
-          make images ARCH=amd64 IMAGE_TAG="$tag"
+          go -C backend build ./...
+          make frontend-install
+          make build images ARCH=amd64 IMAGE_TAG="$tag" FRONTEND_PREREQUISITE=frontend-export
+      - name: Archive the build outputs for integration
+        run: |
+          tar -czf "$RUNNER_TEMP/clusterium-ci.tar.gz" \
+            bin/clusterium-core bin/clusterium-core-webui bin/clusterium-agent \
+            bin/oci-core bin/oci-agent backend/internal/webui/dist
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        id: upload
+        with:
+          name: clusterium-ci-build
+          path: ${{ runner.temp }}/clusterium-ci.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+
+  integration-test:
+    name: Integration test
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.22.1
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          path: ${{ runner.temp }}/clusterium-ci-build
+      - name: Restore the artifact from this build
+        env:
+          BUILD_COMMIT: ${{ needs.build.outputs.commit }}
+        run: |
+          test -n "$BUILD_COMMIT"
+          test "$(git rev-parse HEAD)" = "$BUILD_COMMIT"
+          tar --no-same-owner -xzf "$RUNNER_TEMP/clusterium-ci-build/clusterium-ci.tar.gz"
+          test -x bin/clusterium-core
+          test -x bin/clusterium-core-webui
+          test -x bin/clusterium-agent
+      - name: Validate release packaging and ingress without publishing
+        run: |
+          tag=$(awk '/^version:/ {print "v" $2}' deploy/helm/clusterium/Chart.yaml)
           /usr/bin/python3 -c 'import yaml' || (sudo apt-get update && sudo apt-get install -y python3-yaml)
           PYTHON=/usr/bin/python3 bash deploy/release/package.sh "$tag"
           /usr/bin/python3 deploy/test_ingress.py
-
-      - name: Verify embedded webui Go packages
+          make helm
+      - name: Verify the embedded UI integrations
         run: |
           go -C backend vet -tags webui ./internal/webui ./internal/httpapi ./cmd/clusterium-core ./cmd/clusterium-preview
           go -C backend test -race -tags webui ./internal/webui ./internal/httpapi ./cmd/clusterium-core ./cmd/clusterium-preview
-
-      - name: Verify optional console UI and authorization
+      - name: Verify the optional console UI and authorization
         run: |
           mkdir -p backend/cmd/clusterium-console/web
           cp frontend/private-console/{app.js,index.html,sign-in.html,sign-in.js,style.css} backend/cmd/clusterium-console/web/
@@ -79,30 +129,27 @@ jobs:
           python3 deploy/private-console/test_admin_key.py
           bash -n deploy/private-console/apply-with-key.sh
 
-      - name: Lint and template Helm chart
-        run: make helm
-
+  # Keep the established check names valid for existing branch protection.
   frontend:
     name: Frontend typecheck and tests
+    needs: pre-test
+    if: ${{ always() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: frontend
+    timeout-minutes: 2
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Set up Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - name: Install locked dependencies
-        run: npm ci --ignore-scripts --no-audit
-      - name: Check TypeScript
-        run: npm run typecheck
-      - name: Run frontend tests
-        run: npm test
+      - env:
+          PRE_TEST: ${{ needs.pre-test.result }}
+        run: test "$PRE_TEST" = success
+
+  verify:
+    name: Format, Vet, Build, Race, Images, and Helm
+    needs: [pre-test, build, integration-test]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          PRE_TEST: ${{ needs.pre-test.result }}
+          BUILD: ${{ needs.build.result }}
+          INTEGRATION_TEST: ${{ needs.integration-test.result }}
+        run: test "$PRE_TEST" = success && test "$BUILD" = success && test "$INTEGRATION_TEST" = success
