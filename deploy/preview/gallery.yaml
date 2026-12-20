@@ -14,6 +14,8 @@ spec:
     metadata:
       labels:
         app: clusterium-asset-preview
+      annotations:
+        clusterium.io/asset: application-campus
     spec:
       automountServiceAccountToken: false
       nodeSelector:

@@ -267,8 +267,12 @@ export function visualComponentType(entity: Entity, baseAsset = resolveAssetId(e
 
 export function resolveStyledAssetId(entity: Entity, style: AssetStyle): string {
   const asset = resolveAssetId(entity);
-  return entity.asset?.classification_source === "view_override"
-    ? asset : assetForStyle(asset, visualComponentType(entity, asset), style);
+  const source = entity.asset?.classification_source;
+  if ((source === "view_override" || source === "asset_hint") && entity.asset?.asset_id.trim() === asset) {
+    return asset;
+  }
+
+  return assetForStyle(asset, visualComponentType(entity, asset), style);
 }
 
 function buildingScale(kindNorm: string, assetId: string): number {

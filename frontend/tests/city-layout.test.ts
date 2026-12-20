@@ -13,6 +13,7 @@ import {
   isRenderableEntity,
   nodeComponentHints,
   resolveAssetId,
+  resolveStyledAssetId,
   scopeCityEntities,
 } from "../src/city-layout";
 import type { Aggregate, Edge, Entity } from "../src/live";
@@ -654,4 +655,18 @@ test("small maps use compact island spacing without sacrificing clearance as isl
   const entry = expanded.buildingByUid.get("pod-b");
   const selected = computeCityLayout([...small, ...extra], [], "pod-b", "node", memory).buildingByUid.get("pod-b");
   assert.deepEqual(selected, entry, "selection should not move the building");
+});
+
+test("Pod annotation hints choose allowlisted models independently of names and map styles", () => {
+  const asset = {
+    asset_id: "application-urban-tower", classification_source: "asset_hint",
+    category: "Application", matched_rule: "asset-hint", evidence: "fixture", confidence: 1,
+  };
+  const pod = makeEntity("custom-release-pod", {namespace: "custom-namespace", asset});
+  for (const style of ["simple", "detailed"] as const) {
+    assert.equal(resolveStyledAssetId(pod, style), asset.asset_id);
+  }
+
+  const invalid = {...pod, asset: {...asset, asset_id: "../../external.glb"}};
+  assert.notEqual(resolveStyledAssetId(invalid, "simple"), invalid.asset.asset_id);
 });
