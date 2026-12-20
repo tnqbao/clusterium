@@ -256,8 +256,11 @@ const prefs = (() => {
   } catch { return {language: "en", traffic: true}; }
 })();
 const tr = text => prefs.language === "vi" && Object.hasOwn(copyVI, text) ? copyVI[text] : text;
+const diagnosticsCopy = JSON.parse(el("diagnostics-copy").textContent);
+const diagnostic = key => diagnosticsCopy[key][prefs.language];
+
 const staticCopy = [...document.querySelectorAll("button, strong, span, h2, h3, p, [data-copy]")].flatMap(node => {
-  if (node.matches("#mode,#control") || node.children.length > 0 || node.closest("#output")) return [];
+  if (node.matches("#mode,#control,[data-diagnostic]") || node.children.length > 0 || node.closest("#output")) return [];
   const key = node.dataset.copy || node.textContent.trim();
   return Object.hasOwn(copyVI, key) ? [[node, key]] : [];
 });
@@ -269,6 +272,7 @@ function updatePreferences() {
   document.documentElement.lang = prefs.language;
   updatePageTitle();
   for (const [node, key] of staticCopy) node.textContent = tr(key);
+  renderDiagnosticCopy();
   for (const node of document.querySelectorAll("[data-label]")) node.setAttribute("aria-label", tr(node.dataset.label));
   el("open-settings").title = tr("Settings");
   el("open-command-guide").title = tr("Terminal commands");
@@ -597,7 +601,6 @@ const node = (tag, text) => {
 const segment = encodeURIComponent;
 const fmtTime = timestamp => new Date(timestamp).toLocaleTimeString(prefs.language === "vi" ? "vi-VN" : "en");
 const statusOf = pod => pod.pod_failure || pod.phase || tr("Unknown");
-const ready = pod => pod.ready === true ? tr("Yes") : pod.ready === false ? tr("No") : tr("Unknown");
 const containers = pod => Array.isArray(pod.containers) ? pod.containers : [];
 const readyCount = pod => {
   const list = containers(pod);
@@ -1158,18 +1161,229 @@ el("unlock").onsubmit = async event => {
   }
 };
 
+let logRows = [], logMatches = [], activeLogMatch = -1, logText = "";
+let logStatus = {key: "idle"}, logExpanded = false;
+
+function renderDiagnosticCopy() {
+  for (const label of document.querySelectorAll("[data-diagnostic]")) {
+    label.textContent = diagnostic(label.dataset.diagnostic);
+  }
+  for (const label of document.querySelectorAll("[data-diagnostic-label]")) {
+    label.setAttribute("aria-label", diagnostic(label.dataset.diagnosticLabel));
+  }
+  el("blank").querySelector("p").textContent = diagnostic(logAccess ? "pickLogs" : "pick");
+  for (const [id, key] of [["toggle-side", "logs"], ["show-logs", "logs"], ["load", "load"]]) {
+    const button = el(id);
+    if (button) button.textContent = diagnostic(key);
+  }
+  el("toggle-side")?.setAttribute("aria-label", diagnostic(el("side").hidden ? "show" : "hide"));
+  el("expand-log").lastElementChild.textContent = diagnostic(logExpanded ? "restore" : "expand");
+  if (current) renderPodOverview(current);
+  renderLogStatus();
+  renderLogMatches();
+}
+
+function renderLogStatus() {
+  const {key, time, truncated, unnumbered} = logStatus;
+  const text = diagnostic(key);
+  el("log-empty").textContent = text;
+  el("log-note").textContent = key === "idle" ? diagnostic("onDemand") : [
+    time ? text + " · " + fmtTime(time) : text,
+    truncated ? diagnostic("truncated") : "",
+    unnumbered ? diagnostic("unnumbered") : "",
+  ].filter(Boolean).join(" · ");
+}
+
+function renderLogMatches() {
+  const searching = !el("find-log").disabled && Boolean(el("find-log").value);
+  el("log-matches").textContent = logMatches.length ? (activeLogMatch + 1) + " / " + logMatches.length
+    : searching ? diagnostic("noMatches") : "";
+}
+
+
+function moveLogMatch(index) {
+  logMatches[activeLogMatch]?.removeAttribute("data-current");
+  activeLogMatch = index;
+  const row = logMatches[index];
+  if (row) {
+    row.dataset.current = "true";
+    const viewport = el("lines");
+    const rowTop = row.getBoundingClientRect().top;
+    viewport.scrollTop += rowTop - viewport.getBoundingClientRect().top - (el("log-table").hidden ? 12 : 40);
+  }
+  renderLogMatches();
+}
+
+function findLogLines() {
+  for (const row of logMatches) {
+    row.removeAttribute("data-match");
+    row.removeAttribute("data-current");
+  }
+  activeLogMatch = -1;
+  const query = el("find-log").value.toLowerCase();
+  logMatches = query
+    ? logRows.filter(({row, text}) => text.toLowerCase().includes(query) || row.textContent.toLowerCase().includes(query))
+      .map(({row}) => row)
+    : [];
+  for (const row of logMatches) row.dataset.match = "true";
+  el("log-back").disabled = el("log-next").disabled = !logMatches.length;
+  if (logMatches.length) moveLogMatch(0);
+  else renderLogMatches();
+}
+
+const logTimestamp = /^\d{4}-\d{2}-\d{2}[T ](\d{2}:\d{2}:\d{2})(\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?/;
+const numericLogLevels = new Map([[10, "TRACE"], [20, "DEBUG"], [30, "INFO"], [40, "WARN"], [50, "ERROR"], [60, "FATAL"]]);
+const logLevel = /^(TRACE|DEBUG|INFO(?:RMATION(?:AL)?)?|NOTICE|WARN(?:ING)?|ERR(?:OR)?|FATAL|PANIC|CRIT(?:ICAL)?)$/i;
+
+function parseLogLine(line) {
+  const prefixed = logTimestamp.exec(line);
+  const body = prefixed && /\s/.test(line.charAt(prefixed[0].length))
+    ? line.slice(prefixed[0].length).trimStart()
+    : line;
+  let time = body === line ? "" : prefixed[0];
+  let level = "", message = body;
+  if (/^\s*\{/.test(body)) {
+    // Read only known scalar fields, never treat arbitrary JSON as DOM markup.
+    // Malformed/truncated JSON and structured entries without a message still
+    // show their original content. Raw view keeps every field of parsed entries.
+    try {
+      const entry = JSON.parse(body);
+      const field = (...keys) => keys.map(key => entry[key]).find(value => typeof value === "string" && value.trim()) || "";
+      const entryTime = field("time", "timestamp", "ts", "@timestamp");
+      if (!time && logTimestamp.exec(entryTime)?.[0] === entryTime) time = entryTime;
+      if (!time && Number.isSafeInteger(entry.time) && entry.time >= 1e12 && entry.time < 1e13) {
+        time = new Date(entry.time).toISOString();
+      }
+      level = logLevel.exec(field("level", "severity", "levelname", "log.level").trim())?.[1]
+        || numericLogLevels.get(entry.level) || "";
+      message = field("message", "msg", "log") || body;
+    } catch { /* Invalid JSON is a plain log line. */ }
+  } else {
+    const prefixedLevel = /^(?:\[([a-z]+)\]|([A-Z]+))(?=\s|:|$)/i.exec(body);
+    const token = prefixedLevel?.[1] || prefixedLevel?.[2] || "";
+    if ((prefixedLevel?.[1] || token === token.toUpperCase()) && logLevel.test(token)) {
+      level = token;
+      message = body.slice(prefixedLevel[0].length).replace(/^:?\s*/, "") || body;
+    }
+  }
+  return {time, level: level.toUpperCase(), message};
+}
+
+function renderLogRow(text, line, raw) {
+  if (raw) {
+    const row = node("span", text + (line.end ? "\n" : ""));
+    row.className = "log-raw-line";
+    return row;
+  }
+  const {time, level, message} = parseLogLine(text);
+  const row = document.createElement("div");
+  row.className = "log-line";
+  row.setAttribute("role", "row");
+  const number = node("span", String(line.number));
+  number.className = "log-line-number";
+  const clock = time ? logTimestamp.exec(time) : null;
+  const timeCell = node("time", clock ? clock[1] + (clock[2]?.slice(0, 4) || "") : "—");
+  timeCell.className = "log-time";
+  if (time) {
+    timeCell.title = time;
+    timeCell.dateTime = time;
+  }
+  const levelCell = node("span", level || "—");
+  levelCell.className = "log-level";
+  if (/^WARN/.test(level)) row.dataset.level = "warn";
+  else if (/^(?:ERR|FATAL|PANIC|CRIT)/.test(level)) row.dataset.level = "error";
+  const messageCell = node("span", message);
+  messageCell.className = "log-message";
+  for (const cell of [number, timeCell, levelCell, messageCell]) {
+    cell.setAttribute("role", "cell");
+    row.append(cell);
+  }
+  return row;
+}
+
+function showLogText(text) {
+  logText = text;
+  const viewport = el("lines");
+  viewport.hidden = !text;
+  el("log-empty").hidden = Boolean(text);
+  if (!text) return false;
+
+  let lines = text.split("\n");
+  const trailingNewline = text.endsWith("\n");
+  if (trailingNewline) lines.pop();
+  // Respect the returned byte cap, but avoid creating excess DOM nodes if
+  // an upstream ignores the endpoint's tail limit.
+  const unnumbered = lines.length > 256;
+  const raw = el("raw-log").checked || unnumbered;
+  el("log-table").hidden = raw;
+  el("log-raw-output").hidden = !raw;
+  el("raw-log").disabled = unnumbered;
+  el("log-body").replaceChildren();
+  el("log-raw-output").replaceChildren();
+  logRows = [];
+  logMatches = [];
+  activeLogMatch = -1;
+  if (unnumbered) {
+    el("log-raw-output").textContent = text;
+  } else {
+    logRows = lines.map((source, i) => {
+      const end = i < lines.length - 1 || trailingNewline;
+      const value = raw ? source : source.replace(/\r$/, "");
+      return {row: renderLogRow(value, {number: i + 1, end}, raw), text: source};
+    });
+    el(raw ? "log-raw-output" : "log-body").replaceChildren(...logRows.map(({row}) => row));
+  }
+  el("find-log").disabled = unnumbered;
+  if (unnumbered) el("find-log").value = "";
+  viewport.scrollTop = viewport.scrollHeight;
+  findLogLines();
+  return unnumbered;
+}
+
 function clearLog() {
   logRequest?.abort();
   logRequest = undefined;
-  el("lines").textContent = "";
+  logRows = [];
+  logMatches = [];
+  activeLogMatch = -1;
+  logText = "";
+  el("log-body").replaceChildren();
+  el("log-raw-output").replaceChildren();
   el("lines").hidden = true;
-  el("log-note").textContent = tr("On demand · up to 100 lines / 64 KiB. No streaming or auto-refresh.");
+  el("raw-log").disabled = false;
+  el("find-log").value = "";
+  el("find-log").disabled = true;
+  el("log-back").disabled = el("log-next").disabled = el("clear-log").disabled = true;
+  el("log-matches").textContent = "";
+  el("log-empty").hidden = false;
+  logStatus = {key: "idle"};
+  renderLogStatus();
   const load = el("load");
   if (load) load.disabled = !current || !el("container").value;
 }
+
+function setLogExpansion(expanded) {
+  logExpanded = expanded;
+  el("side").classList.toggle("logs-expanded", expanded);
+  const button = el("expand-log");
+  button.setAttribute("aria-pressed", String(expanded));
+  button.lastElementChild.textContent = diagnostic(expanded ? "restore" : "expand");
+}
+
+el("find-log").oninput = findLogLines;
+el("find-log").onkeydown = event => {
+  if (event.key !== "Enter" || !logMatches.length) return;
+  event.preventDefault();
+  (event.shiftKey ? el("log-back") : el("log-next")).click();
+};
+el("log-back").onclick = () => moveLogMatch((activeLogMatch + logMatches.length - 1) % logMatches.length);
+el("log-next").onclick = () => moveLogMatch((activeLogMatch + 1) % logMatches.length);
+el("raw-log").onchange = () => { if (logText) showLogText(logText); };
+el("wrap-log").onchange = () => el("lines").classList.toggle("wrap-log", el("wrap-log").checked);
+el("expand-log").onclick = () => setLogExpansion(!logExpanded);
 el("previous").onchange = clearLog;
 el("container").onchange = () => { el("previous").checked = false; clearLog(); };
-el("clear-log").onclick = clearLog;
+el("clear-log").onclick = () => { clearLog(); el("load")?.focus(); };
 async function loadPodLogs(stopSignal) {
   const maxLogBytes = 64 * 1024;
   const load = el("load");
@@ -1185,7 +1399,9 @@ async function loadPodLogs(stopSignal) {
   const params = new URLSearchParams({ uid: pod.uid, container, previous: String(previous) });
   const url = podPath(pod.namespace) + "/" + segment(pod.name) + "/logs?" + params;
   load.disabled = true;
-  el("log-note").textContent = tr("Loading…");
+  el("clear-log").disabled = false;
+  logStatus = {key: "loading"};
+  renderLogStatus();
   try {
     const response = await request(url, signal);
     if (!/^text\/plain(?:;|$)/i.test(response.headers.get("Content-Type") || "")) throw new Error("Expected plain text");
@@ -1204,14 +1420,24 @@ async function loadPodLogs(stopSignal) {
       size += chunk.value.length;
     }
     if (signal.aborted || current !== pod) return;
-    el("lines").textContent = new TextDecoder().decode(bytes.subarray(0, size));
-    el("lines").hidden = size === 0;
-    el("lines").scrollTop = el("lines").scrollHeight;
-    const cut = response.headers.get("X-Clusterium-Truncated") === "true";
-    el("log-note").textContent = (size ? (previous ? tr("Previous") : tr("Current")) + " · " + fmtTime(Date.now()) : tr("No log lines returned.")) + (cut ? " · truncated" : "");
+    const unnumbered = showLogText(new TextDecoder().decode(bytes.subarray(0, size)));
+    logStatus = {
+      key: !size ? "empty" : previous ? "previous" : "current",
+      time: size ? Date.now() : undefined,
+      truncated: response.headers.get("X-Clusterium-Truncated") === "true",
+      unnumbered,
+    };
+    renderLogStatus();
+    el("clear-log").disabled = !size;
   } catch (error) {
     if (!signal.aborted && (error.status === 401 || error.status === 403)) loseViewer();
-    else if (!signal.aborted) el("log-note").textContent = errorMessage(error);
+    else if (!signal.aborted) {
+      const key = {404: "notFound", 409: "stale", 429: "rateLimited"}[error.status]
+        || (error.name === "TimeoutError" ? "timeout" : "error");
+      logStatus = {key};
+      renderLogStatus();
+      el("clear-log").disabled = true;
+    }
   } finally {
     if (logRequest === active) {
       if (stopSignal?.aborted) clearLog();
@@ -1225,26 +1451,27 @@ function installLogControls(granted) {
     const root = el(slot);
     root.replaceChildren();
     if (!logAccess?.includes(capability)) return null;
-    const control = node("button", tr(label));
+    const control = node("button", diagnostic(label));
     control.type = "button";
     control.id = id;
     control.onclick = fn;
     root.append(control);
     return control;
   };
-  const dock = button("dock", "log-dock-slot", "toggle-side", "Logs", () => setInspector(el("side").hidden));
+  const dock = button("dock", "log-dock-slot", "toggle-side", "logs", () => setInspector(el("side").hidden));
   if (dock) {
     dock.className = "dock-tab";
     dock.setAttribute("aria-controls", "side");
-    dock.setAttribute("aria-label", tr(el("side").hidden ? "Show logs" : "Hide logs"));
+    dock.setAttribute("aria-label", diagnostic(el("side").hidden ? "show" : "hide"));
     dock.setAttribute("aria-expanded", String(!el("side").hidden));
   }
-  const tab = button("inspector", "log-tab-slot", "show-logs", "Logs", () => showLogs(true));
+  const tab = button("inspector", "log-tab-slot", "show-logs", "logs", () => showLogs(true));
   if (tab) {
     tab.disabled = !current || !containers(current).length;
+    tab.setAttribute("aria-controls", "logs");
     tab.setAttribute("aria-pressed", String(!el("logs").hidden));
   }
-  const load = button("load", "log-load-slot", "load", "Load logs", () => loadPodLogs());
+  const load = button("load", "log-load-slot", "load", "load", () => loadPodLogs());
   if (load) {
     load.className = "primary";
     load.disabled = Boolean(logRequest) || !current || !el("container").value;
@@ -1253,20 +1480,30 @@ function installLogControls(granted) {
 function setInspector(open) {
   open = open && viewer;
   if (open && smallViewport()) setDock("closed", false);
-  if (!open) clearLog();
+  if (!open) {
+    setLogExpansion(false);
+    clearLog();
+  }
   el("side").hidden = !open;
   document.querySelector("main").classList.toggle("collapsed", !open);
-  el("toggle-side")?.setAttribute("aria-label", open ? tr("Hide logs") : tr("Show logs"));
+  el("toggle-side")?.setAttribute("aria-label", diagnostic(open ? "hide" : "show"));
   el("toggle-side")?.setAttribute("aria-expanded", String(open));
 }
 el("close-side").onclick = () => { setInspector(false); (el("toggle-side") || el("toggle")).focus(); };
-el("side").onkeydown = event => { if (event.key === "Escape") el("close-side").click(); };
+el("side").onkeydown = event => {
+  if (event.key !== "Escape" || event.defaultPrevented) return;
+  if (logExpanded) {
+    setLogExpansion(false);
+    el("expand-log").focus();
+  } else el("close-side").click();
+};
 const mobileViewport = window.matchMedia("(max-width:720px)");
 const smallViewport = () => mobileViewport.matches;
 
 function showLogs(logs) {
   logs = logs && Boolean(logAccess);
-  clearLog();
+  if (logs !== !el("logs").hidden) clearLog();
+  if (!logs) setLogExpansion(false);
   el("info").hidden = logs;
   el("logs").hidden = !logs;
   el("show-info").setAttribute("aria-pressed", String(!logs));
@@ -1279,33 +1516,73 @@ function choose(pod, manual = true) {
   el("blank").hidden = Boolean(pod);
   el("selected").hidden = !pod;
   el("previous").checked = false;
-  for (const id of ["details", "containers", "container", "scope", "name"]) el(id).replaceChildren();
+  clearLog();
+  for (const id of ["pod-summary", "details", "containers", "container", "scope", "name"]) el(id).replaceChildren();
   showLogs(false);
+  if (el("show-logs")) el("show-logs").disabled = !pod || !containers(pod).length;
   if (!pod) return;
   el("name").textContent = pod.name;
   el("scope").textContent = pod.namespace + " / Pod";
+  renderPodOverview(pod);
+  for (const c of containers(pod)) el("container").add(new Option(c.name, c.name));
+  if (el("load")) el("load").disabled = !el("container").value;
+  if (manual) setInspector(true);
+}
+
+function renderPodOverview(pod) {
+  for (const id of ["pod-summary", "details", "containers"]) el(id).replaceChildren();
+  const containerReadiness = readyCount(pod);
+  const restartCount = restarts(pod);
+  const statusTone = pod.pod_failure || pod.phase === "Failed" ? "error"
+    : pod.ready === true ? "ready" : pod.phase === "Pending" ? "pending" : "";
+  const summary = [
+    [diagnostic("status"), pod.pod_failure || pod.phase || diagnostic("unknown"), statusTone],
+    [diagnostic("ready"), diagnostic(pod.ready === true ? "yes" : pod.ready === false ? "no" : "unknown") + (containerReadiness === "—" ? "" : " · " + containerReadiness), pod.ready === true ? "ready" : ""],
+    [diagnostic("restarts"), restartCount, restartCount > 0 ? "pending" : ""],
+  ];
+  for (const [key, value, tone] of summary) {
+    const label = document.createElement("div");
+    const metric = node("dd", value);
+    if (tone) metric.dataset.tone = tone;
+    label.append(node("dt", key), metric);
+    el("pod-summary").append(label);
+  }
   const details = [
-    [tr("Status"), statusOf(pod)], [tr("Ready"), ready(pod)], [tr("Restarts"), restarts(pod)],
-    ["Node", pod.node_name || "Unscheduled"], ["Pod IP", pod.ips?.join(", ")], [tr("Created"), pod.created], ["UID", pod.uid],
+    [diagnostic("node"), pod.node_name || diagnostic("unscheduled")], [diagnostic("ip"), pod.ips?.join(", ")],
+    [diagnostic("created"), pod.created], [diagnostic("uid"), pod.uid],
   ];
   for (const [key, value] of details) {
     if (value !== undefined && value !== "") el("details").append(node("dt", key), node("dd", value));
   }
   for (const c of containers(pod)) {
     const article = document.createElement("article");
+    const title = document.createElement("div");
+    title.className = "container-title";
+    title.append(node("strong", c.name));
     if (logAccess) {
-      const logs = node("button", tr("Logs"));
-      logs.onclick = () => { el("container").value = c.name; el("previous").checked = false; showLogs(true); };
-      article.append(logs);
+      const logs = node("button", diagnostic("logs"));
+      logs.type = "button";
+      logs.setAttribute("aria-label", diagnostic("logs") + ": " + c.name);
+      logs.onclick = () => {
+        el("container").value = c.name;
+        el("previous").checked = false;
+        clearLog();
+        showLogs(true);
+        el("load")?.focus();
+      };
+      title.append(logs);
     }
-    const info = [c.state, c.ready == null ? "" : c.ready ? tr("Ready") : "Not ready", "Restarts: " + (c.restarts ?? "—")].filter(Boolean);
-    article.append(node("strong", c.name), node("small", info.join(" · ")), node("small", c.image || ""));
+    const state = [c.state, c.ready == null ? "" : diagnostic(c.ready ? "ready" : "notReady")].filter(Boolean);
+    state.push(diagnostic("restarts") + ": " + (c.restarts ?? "—"));
+    article.append(title, node("small", state.join(" · ")));
+    if (c.image) {
+      const image = node("small", c.image);
+      image.className = "container-image";
+      article.append(image);
+    }
     el("containers").append(article);
-    el("container").add(new Option(c.name, c.name));
   }
-  if (!containers(pod).length) el("containers").textContent = tr("No container details available.");
-  if (el("show-logs")) el("show-logs").disabled = !containers(pod).length;
-  if (manual) setInspector(true);
+  if (!containers(pod).length) el("containers").textContent = diagnostic("noContainers");
 }
 
 function renderNamespaceOptions() {
@@ -1354,9 +1631,13 @@ window.addEventListener("message", event => {
   if (!privateView || event.data?.type !== "clusterium:pod-selected") return;
   const pod = items.find(item => item.uid === event.data.uid && item.namespace === event.data.namespace
     && (!scope() || scope() === item.namespace));
-  if (!pod) return;
+  if (!pod || !viewer) return;
+  const sameOpenLog = current?.uid === pod.uid && !el("side").hidden && !el("logs").hidden;
+  if (sameOpenLog) return;
   choose(pod);
+  if (!logAccess || !el("container").value) return;
   showLogs(true);
+  void loadPodLogs();
 });
 function resetInventory() {
   items = [];
@@ -1431,7 +1712,7 @@ async function refresh(session = false, inventory = true, stopSignal) {
       updateAccountMenu();
       el("viewer-tools").hidden = false;
       el("viewer-logout").hidden = false;
-      el("blank").querySelector("p").textContent = tr(logAccess ? "Select a Pod on the map to see its logs and details." : "Select a Pod on the map to see its details.");
+      el("blank").querySelector("p").textContent = diagnostic(logAccess ? "pickLogs" : "pick");
       canUnlock = !scopedPermissions && identity.controlAvailable === true;
       updateMode(identity.controlExpiresAt);
       viewerNamespaces = Array.from(new Set(identity.namespaces.slice(0, 12).filter(ns => typeof ns === "string" && namespaceName.test(ns))));
@@ -1999,8 +2280,26 @@ async function query(line, signal) {
     }
     const pod = visible[0];
     choose(pod);
-    printTerminal([pod.namespace + "/" + pod.name, "Status: " + statusOf(pod), "Node: " + (pod.node_name || "Unscheduled"),
-      "Ready: " + readyCount(pod), "Restarts: " + restarts(pod)].join("\n"), command);
+    const description = [
+      pod.namespace + "/" + pod.name,
+      diagnostic("status") + ": " + (pod.pod_failure || pod.phase || diagnostic("unknown")),
+      diagnostic("node") + ": " + (pod.node_name || diagnostic("unscheduled")),
+      diagnostic("ready") + ": " + readyCount(pod),
+      diagnostic("restarts") + ": " + restarts(pod),
+      diagnostic("ip") + ": " + (pod.ips?.join(", ") || "—"),
+      diagnostic("created") + ": " + (pod.created || "—"),
+      diagnostic("uid") + ": " + pod.uid,
+    ];
+    if (containers(pod).length) {
+      description.push("", diagnostic("containers") + ":");
+      for (const container of containers(pod)) {
+        const info = [container.name, container.state,
+          container.ready == null ? "" : diagnostic(container.ready ? "ready" : "notReady"),
+          diagnostic("restarts") + ": " + (container.restarts ?? "—"), container.image].filter(Boolean);
+        description.push("  " + info.join(" · "));
+      }
+    }
+    printTerminal(description.join("\n"), command);
   } else {
     const rows = visible.slice(0, 500);
     printPodTable((scope() || "Authorized namespaces") + " · " + rows.length + (truncated || visible.length > rows.length ? " (partial)" : ""),
