@@ -273,30 +273,66 @@
       <iframe id="map" src="/__map?view=ops-map" title="Cluster topology map" referrerpolicy="no-referrer"></iframe>
       <span role="status" id="notice"></span>
     </section>
-    <aside id="side" aria-label="Pod inspector" hidden>
-      <div class="panel-heading"><strong>Pod inspector</strong><button type="button" id="close-side" aria-label="Close Pod inspector">×</button></div>
-      <div id="blank"><strong>No Pod selected</strong><p>Pick one on the map to see its details and logs here.</p></div>
+    <aside id="side" aria-label="Pod inspector" data-diagnostic-label="panel" hidden>
+      <div class="panel-heading">
+        <strong data-diagnostic="panel">Pod inspector</strong>
+        <button type="button" id="close-side" aria-label="Close Pod inspector" data-diagnostic-label="close">×</button>
+      </div>
+      <div id="blank"><strong data-diagnostic="noPod">No Pod selected</strong><p>Pick one on the map to see its details and logs here.</p></div>
       <div id="selected" hidden>
-        <small id="scope"></small>
-        <h2 id="name"></h2>
-        <nav class="tabs" aria-label="Inspector">
-          <button type="button" id="show-info" aria-pressed="true">Overview</button>
+        <header class="pod-identity">
+          <small id="scope"></small>
+          <h2 id="name"></h2>
+        </header>
+        <nav class="tabs" aria-label="Pod inspector" data-diagnostic-label="panel">
+          <button data-diagnostic="overview" type="button" id="show-info" aria-pressed="true" aria-controls="info">Overview</button>
           <span id="log-tab-slot"></span>
         </nav>
-        <section id="info">
-          <dl id="details"></dl>
-          <h3>Containers</h3>
-          <div id="containers"></div>
+        <section id="info" aria-labelledby="show-info">
+          <dl id="pod-summary" class="pod-summary"></dl>
+          <section class="pod-card">
+            <h3 data-diagnostic="placement">Placement</h3>
+            <dl id="details"></dl>
+          </section>
+          <section class="pod-card">
+            <h3 data-diagnostic="containers">Containers</h3>
+            <div id="containers"></div>
+          </section>
         </section>
-        <section id="logs" hidden>
-          <label><span>Container</span> <select id="container"></select></label>
-          <div class="actions">
-            <label><input type="checkbox" id="previous"> <span>Previous instance</span></label>
+        <section id="logs" aria-label="Logs" data-diagnostic-label="logs" hidden>
+          <div class="log-source">
+            <label class="log-container"><span data-diagnostic="container">Container</span><select id="container"></select></label>
+            <label><input type="checkbox" id="previous"><span data-diagnostic="previousInstance">Previous instance</span></label>
             <span id="log-load-slot"></span>
-            <button id="clear-log" type="button">Clear</button>
+          </div>
+          <div class="log-tools">
+            <label class="log-search"><span data-diagnostic="find">Find line</span><input type="search" id="find-log" maxlength="256" autocomplete="off" spellcheck="false" aria-controls="lines" disabled></label>
+            <div class="log-match-tools">
+              <button type="button" id="log-back" data-diagnostic-label="previousMatch" aria-label="Previous match" disabled>↑</button>
+              <button type="button" id="log-next" data-diagnostic-label="nextMatch" aria-label="Next match" disabled>↓</button>
+              <output role="status" id="log-matches"></output>
+            </div>
+            <label><input type="checkbox" id="wrap-log"><span data-diagnostic="wrap">Wrap lines</span></label>
+            <label><input type="checkbox" id="raw-log" aria-controls="lines"><span data-diagnostic="raw">Raw log</span></label>
+            <button type="button" id="expand-log" aria-pressed="false" aria-controls="side"><span>Expand</span></button>
+            <button data-diagnostic="clear" id="clear-log" type="button" disabled>Clear</button>
           </div>
           <p role="status" id="log-note"></p>
-          <pre tabindex="0" id="lines" hidden aria-label="Container log output"></pre>
+          <div class="log-viewport">
+            <p id="log-empty">Load logs to view the latest lines.</p>
+            <div tabindex="0" id="lines" role="region" hidden aria-label="Container log output" data-diagnostic-label="output">
+              <div id="log-table" role="table" aria-label="Log snapshot" data-diagnostic-label="snapshot">
+                <div class="log-column-head" role="row">
+                  <span role="columnheader" aria-label="Line" data-diagnostic-label="line">#</span>
+                  <span role="columnheader" data-diagnostic="time">Time</span>
+                  <span role="columnheader" data-diagnostic="level">Level</span>
+                  <span role="columnheader" data-diagnostic="message">Message</span>
+                </div>
+                <div id="log-body" role="rowgroup"></div>
+              </div>
+              <pre id="log-raw-output" hidden></pre>
+            </div>
+          </div>
         </section>
       </div>
     </aside>
@@ -337,5 +373,65 @@
       </section>
     </div>
   </footer>
+  <!-- Inert diagnostics locale data; read by the deferred workspace script. -->
+  <script type="application/json" id="diagnostics-copy">
+  {
+    "panel": {"en": "Pod inspector", "vi": "Chi tiết Pod"},
+    "close": {"en": "Close Pod inspector", "vi": "Đóng chi tiết Pod"},
+    "noPod": {"en": "No Pod selected", "vi": "Chưa chọn Pod"},
+    "pick": {"en": "Select a Pod on the map to see its details.", "vi": "Chọn Pod trên bản đồ để xem chi tiết."},
+    "pickLogs": {"en": "Select a Pod on the map to see its logs and details.", "vi": "Chọn Pod trên bản đồ để xem log và chi tiết."},
+    "overview": {"en": "Overview", "vi": "Tổng quan"},
+    "placement": {"en": "Placement", "vi": "Vị trí"},
+    "containers": {"en": "Containers", "vi": "Container"},
+    "container": {"en": "Container", "vi": "Container"},
+    "status": {"en": "Status", "vi": "Trạng thái"},
+    "ready": {"en": "Ready", "vi": "Sẵn sàng"},
+    "notReady": {"en": "Not ready", "vi": "Chưa sẵn sàng"},
+    "yes": {"en": "Yes", "vi": "Có"},
+    "no": {"en": "No", "vi": "Không"},
+    "unknown": {"en": "Unknown", "vi": "Không rõ"},
+    "restarts": {"en": "Restarts", "vi": "Lần khởi động lại"},
+    "node": {"en": "Node", "vi": "Node"},
+    "unscheduled": {"en": "Unscheduled", "vi": "Chưa xếp lịch"},
+    "ip": {"en": "Pod IP", "vi": "IP của Pod"},
+    "created": {"en": "Created", "vi": "Ngày tạo"},
+    "uid": {"en": "UID", "vi": "UID"},
+    "noContainers": {"en": "No container details available.", "vi": "Không có thông tin container."},
+    "logs": {"en": "Logs", "vi": "Log"},
+    "show": {"en": "Show logs", "vi": "Mở log"},
+    "hide": {"en": "Hide logs", "vi": "Ẩn log"},
+    "previousInstance": {"en": "Previous instance", "vi": "Phiên trước"},
+    "load": {"en": "Load logs", "vi": "Tải log"},
+    "find": {"en": "Find line", "vi": "Tìm dòng"},
+    "previousMatch": {"en": "Previous match", "vi": "Kết quả trước"},
+    "nextMatch": {"en": "Next match", "vi": "Kết quả tiếp theo"},
+    "noMatches": {"en": "No matches", "vi": "Không có kết quả"},
+    "wrap": {"en": "Wrap lines", "vi": "Xuống dòng"},
+    "raw": {"en": "Raw log", "vi": "Log gốc"},
+    "expand": {"en": "Expand", "vi": "Mở rộng"},
+    "restore": {"en": "Restore", "vi": "Thu gọn"},
+    "clear": {"en": "Clear", "vi": "Xóa"},
+    "output": {"en": "Container log output", "vi": "Nội dung log container"},
+    "snapshot": {"en": "Log snapshot", "vi": "Bản ghi log"},
+    "line": {"en": "Line", "vi": "Dòng"},
+    "time": {"en": "Time", "vi": "Thời gian"},
+    "level": {"en": "Level", "vi": "Mức độ"},
+    "message": {"en": "Message", "vi": "Nội dung"},
+    "idle": {"en": "Load logs to view the latest lines.", "vi": "Tải log để xem các dòng mới nhất."},
+    "onDemand": {"en": "On demand · up to 100 lines / 64 KiB. No streaming or auto-refresh.", "vi": "Đọc theo yêu cầu · tối đa 100 dòng / 64 KiB. Không phát liên tục hay tự làm mới."},
+    "loading": {"en": "Loading…", "vi": "Đang tải…"},
+    "empty": {"en": "No log lines returned.", "vi": "Không có dòng log nào."},
+    "current": {"en": "Current", "vi": "Hiện tại"},
+    "previous": {"en": "Previous", "vi": "Phiên trước"},
+    "truncated": {"en": "truncated", "vi": "đã cắt bớt"},
+    "unnumbered": {"en": "Showing the returned log lines without numbering.", "vi": "Hiển thị các dòng log trả về mà không đánh số."},
+    "notFound": {"en": "Resource not found. Refresh the inventory.", "vi": "Không tìm thấy tài nguyên. Hãy tải lại danh sách."},
+    "stale": {"en": "Pod changed. Refresh and select it again.", "vi": "Pod đã thay đổi. Hãy tải lại danh sách rồi chọn lại Pod."},
+    "rateLimited": {"en": "Rate limit reached. Try again later.", "vi": "Đã đạt giới hạn yêu cầu. Hãy thử lại sau."},
+    "timeout": {"en": "Request timed out.", "vi": "Yêu cầu hết thời gian chờ."},
+    "error": {"en": "Request failed. Check your connection and retry.", "vi": "Yêu cầu thất bại. Hãy kiểm tra kết nối rồi thử lại."}
+  }
+  </script>
 </body>
 </html>

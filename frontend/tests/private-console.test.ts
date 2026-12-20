@@ -18,6 +18,7 @@ class Element {
     this.selectionEnd = end;
   }
   oninput?: () => void;
+  onchange?: () => void;
   onkeydown?: (event: KeyEvent) => void;
   textContent = "";
   children: Element[] = [];
@@ -62,10 +63,20 @@ class Element {
   content(): string { return [this.textContent, ...this.children.map(node => node.content())].join(" "); }
 }
 
+const logFixture = [
+  '2026-12-20T00:00:00.123456789Z {"level":"warn","msg":"sample log","request_id":"fixture-only"}',
+  '{"time":1797724800000,"level":50,"message":"standalone JSON"}',
+  '2026-12-20T00:00:02Z ERROR plain log',
+  '2026-12-20T00:00:03Z {"level":"bad"',
+  '<div>literal text</div>',
+].join("\n") + "\n";
+
 type FixtureCall = {url: string; body?: string; method: string; headers: Record<string,string>};
 type FixtureResponse = {status: number; data?: unknown; actionError?: string};
 async function workspace(search: string, options: {pathname?: string; admin?: boolean; display?: string; reply?: (call: FixtureCall) => FixtureResponse | undefined} = {}) {
   const script = await readFile(new URL("../private-console/app.js", import.meta.url), "utf8");
+  const shell = await readFile(new URL("../private-console/index.html", import.meta.url), "utf8");
+  const embeddedDiagnostics = shell.match(/<script type="application\/json" id="diagnostics-copy">([\s\S]*?)<\/script>/)![1];
   const elements = new Map<string, Element>();
   let focused: Element;
   function focusable() {
@@ -77,10 +88,16 @@ async function workspace(search: string, options: {pathname?: string; admin?: bo
     if (!elements.has(id)) elements.set(id, focusable());
     return elements.get(id)!;
   }
+  get("diagnostics-copy").textContent = embeddedDiagnostics;
   focused = get("query");
   get("dock").append(get("query"), get("output"));
   get("dock").inert = true;
   get("terminal-dock").dataset = {mode: "closed"};
+  const selector = get("container");
+  Object.assign(selector, {
+    add(option: Element) { selector.append(option); if (selector.children.length === 1) selector.value = option.value; },
+    replaceChildren() { selector.children = []; selector.value = ""; },
+  });
   const viewport = {
     matches: false,
     change: () => {},
@@ -113,7 +130,7 @@ async function workspace(search: string, options: {pathname?: string; admin?: bo
     },
   };
   Object.assign(get("map"), {contentWindow: mapWindow});
-  const session = { login: options.admin ? "admin" : "viewer", admin: options.admin === true, namespaces: ["storefront"], logControls: ["load", "dock"] };
+  const session = { login: options.admin ? "admin" : "viewer", admin: options.admin === true, namespaces: ["storefront"], logControls: ["load", "dock", "inspector"] };
   const items = [{ uid: "id-1", namespace: "storefront", name: "api-0", phase: "Running",
     node_name: "worker-east", containers: [{ name: "api", ready: true, restarts: 7 }] }];
   const sectionLink = focusable();
@@ -127,7 +144,10 @@ async function workspace(search: string, options: {pathname?: string; admin?: bo
     URLSearchParams, Blob, URL: class extends URL {
       static createObjectURL(blob: Blob) { downloads.push(blob); return "blob:test"; }
       static revokeObjectURL() {}
-    }, AbortController, AbortSignal, TextEncoder, Date, clearTimeout, setTimeout, Option: Element,
+    }, AbortController, AbortSignal, TextEncoder, TextDecoder, Date, clearTimeout, setTimeout,
+    Option: class extends Element {
+      constructor(label: string, value: string) { super(); this.textContent = label; this.value = value; }
+    },
     location: route,
     history: {
       state: null as unknown,
@@ -169,6 +189,14 @@ async function workspace(search: string, options: {pathname?: string; admin?: bo
         const wait = holdInventory;
         holdInventory = undefined;
         await wait(signal);
+      }
+      if (url.includes("/logs?")) {
+        const line = new TextEncoder().encode(logFixture);
+        return {
+          ok: true,
+          headers: new Headers({"Content-Type": "text/plain; charset=utf-8"}),
+          body: new ReadableStream({start(controller) { controller.enqueue(line); controller.close(); }}),
+        };
       }
       return { ok: true, json: async () => url.endsWith("/session") ? session : { items } };
     },
@@ -223,6 +251,72 @@ async function workspace(search: string, options: {pathname?: string; admin?: bo
     },
   };
 }
+
+test("map Pod selection loads current logs once, using the verified inventory and container", async () => {
+  const work = await workspace("?mode=private");
+  const select = {type: "clusterium:pod-selected", uid: "id-1", namespace: "storefront"};
+  work.mapMessage({...select, namespace: "not-allowed"});
+  work.mapMessage(select);
+  work.mapMessage(select);
+  const reads = work.calls.filter(call => call.url.includes("/logs?"));
+  assert.equal(reads.length, 1);
+  assert.equal(reads[0].method, "GET");
+  const url = new URL(reads[0].url, "https://console.example.org");
+  assert.equal(url.pathname, "/ops/private-console/v1/namespaces/storefront/pods/api-0/logs");
+  assert.deepEqual(Object.fromEntries(url.searchParams), {uid: "id-1", container: "api", previous: "false"});
+  assert.equal(work.get("logs").hidden, false);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  const rows = work.get("log-body").children;
+  assert.equal(rows.length, 5);
+  assert.deepEqual(Array.from(rows[0].children, cell => cell.textContent), ["1", "00:00:00.123", "WARN", "sample log"]);
+  assert.equal(rows[1].children[2].textContent, "ERROR");
+  assert.equal(rows[1].children[3].textContent, "standalone JSON");
+  assert.equal(rows[2].children[3].textContent, "plain log");
+  assert.equal(rows[3].children[3].textContent, '{"level":"bad"');
+  assert.equal(rows[4].children[3].textContent, "<div>literal text</div>");
+  work.get("raw-log").checked = true;
+  work.get("raw-log").onchange?.();
+  assert.equal(work.get("log-raw-output").children.map(row => row.textContent).join(""), logFixture);
+  assert.equal(work.calls.filter(call => call.url.includes("/logs?")).length, 1);
+});
+
+test("switching the diagnostics language retains the loaded log and overview", async () => {
+  const work = await workspace("?mode=private");
+  work.mapMessage({type: "clusterium:pod-selected", uid: "id-1", namespace: "storefront"});
+  await new Promise<void>(resolve => setImmediate(resolve));
+  const rows = work.get("log-body").children;
+  const initialCalls = work.calls.length;
+  const language = work.get("language");
+  assert.match(work.get("log-note").textContent, /^Current/);
+  assert.match(work.get("pod-summary").content(), /Status.*Ready.*Restarts/);
+
+  language.value = "vi";
+  language.onchange?.();
+  assert.equal(work.get("load").textContent, "Tải log");
+  assert.match(work.get("log-note").textContent, /^Hiện tại/);
+  assert.match(work.get("pod-summary").content(), /Trạng thái.*Sẵn sàng.*Lần khởi động lại/);
+  assert.equal(work.get("log-body").children, rows);
+  assert.equal(work.get("logs").hidden, false);
+  assert.equal(work.calls.length, initialCalls);
+
+  language.value = "en";
+  language.onchange?.();
+  assert.equal(work.get("load").textContent, "Load logs");
+  assert.match(work.get("log-note").textContent, /^Current/);
+  assert.equal(work.calls.length, initialCalls);
+});
+
+test("map Pod selection never requests logs without permission", async () => {
+  const work = await workspace("?mode=private", {
+    reply: call => call.url.endsWith("/session") ? {status: 200, data: {
+      login: "scoped", namespaces: ["storefront"], permissions: ["pods"], logControls: ["load", "inspector"],
+    }} : undefined,
+  });
+  work.mapMessage({type: "clusterium:pod-selected", uid: "id-1", namespace: "storefront"});
+  assert.equal(work.get("info").hidden, false);
+  assert.equal(work.get("logs").hidden, true);
+  assert.equal(work.calls.some(call => call.url.includes("/logs?")), false);
+});
 
 test("Settings is a separate route; Back and Forward preserve the terminal", async () => {
   const work = await workspace("?mode=private");
@@ -520,6 +614,13 @@ test("Viewer can list Pods and see readiness and restart counts in the actual te
     "/ops/private-console/v1/namespaces/storefront/pods",
     "/ops/private-console/v1/namespaces/storefront/pods",
   ]);
+});
+
+test("describe Pod shows read-only inventory metadata and per-container state", async () => {
+  const work = await workspace("?mode=private");
+  const output = await work.submit("kubectl describe pod api-0 -n storefront");
+  assert.match(output, /storefront\/api-0 .*Node: worker-east .*UID: id-1 .*Containers: api · Ready · Restarts: 7/);
+  assert.equal(work.calls.some(call => call.url.includes("/logs?") || call.method !== "GET"), false);
 });
 
 test("owner keys are scoped before issue, disclosed once, and cleared on Back", async () => {
