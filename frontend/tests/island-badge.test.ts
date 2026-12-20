@@ -42,3 +42,8 @@ test("the role is translated and not shown in namespace grouping", () => {
   assert.match(translated, />Mặt phẳng điều khiển<\/span>/);
   assert.doesNotMatch(render("en", "namespace"), /island-badge-role/);
 });
+
+test("Pod-name control uses localized labels and help text", () => {
+  assert.match(render("en", "node"), /title="Show Pod names when there is enough space"[^>]*>Pod names<\/button>/);
+  assert.match(render("vi", "node"), /title="Hiện tên Pod khi đủ chỗ"[^>]*>Tên Pod<\/button>/);
+});
