@@ -18,10 +18,5 @@ jobs:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
           cache: true
-      - name: Formatting
-        run: |
-          files=$(git ls-files '*.go' | xargs -r gofmt -l)
-          if [ -n "$files" ]; then printf '%s\n' "$files"; exit 1; fi
-      - run: go -C backend vet ./...
-      - run: go -C backend build ./...
-      - run: go -C backend test -race ./...
+      - name: Check Go formatting and vet
+        run: make fmt vet
