@@ -9,6 +9,9 @@ import { readyBackendAssets } from "../src/service-display";
 import { MapDisplayEditor } from "../src/MapDisplayEditor";
 import { applyDisplayConfig, defaultDisplayConfig, displayConfigDraft, DISPLAY_CONFIG_KEY, MAX_DISPLAY_CONFIG_CHARS, parseDisplayConfig } from "../src/map-display-config";
 import { ASSET_STYLE_KEY, type AssetStyle } from "../src/asset-style";
+import { IncidentList } from "../src/IncidentList";
+import { collectIncidents, incidentFreshness, incidentTarget, type Incident } from "../src/incidents";
+import { useDiscoveryReady } from "../src/useDiscoveryReady";
 import { NodeDirectory } from "../src/NodeDirectory";
 import { useCluster } from "../src/useCluster";
 import { useCatalogPreview } from "../src/useCatalogPreview";
@@ -24,11 +27,12 @@ const preferenceSuffix = publicPath ? ":preview" : "";
 
 const City = dynamic<CityProps>(() => import("../src/City"), { ssr: false });
 
-type TabKey = "topology" | "inventory" | "flows" | "agents";
+type TabKey = "topology" | "inventory" | "flows" | "agents" | "incidents";
 
 const TABS: { key: TabKey; label: string }[] = [
   { key: "topology", label: "Topology" },
   { key: "inventory", label: "Inventory" },
+  { key: "incidents", label: "Incidents" },
   { key: "flows", label: "Flows" },
   { key: "agents", label: "Agents" },
 ];
@@ -334,6 +338,10 @@ export default function HomePage() {
   const [entityPage, setEntityPage] = useState(0);
   const [flowPage, setFlowPage] = useState(0);
   const [agentPage, setAgentPage] = useState(0);
+  const [incidentPage, setIncidentPage] = useState(0);
+  const sample = rollout.enabled || Boolean(publicPath);
+  const discoveryReady = useDiscoveryReady(!sample && status === "live");
+  const freshness = incidentFreshness(sample, Boolean(snapshot), status, discoveryReady);
   const [recent, setRecent] = useState<FlowActivity[]>([]);
   const seenObservations = useRef(observations);
   const recentScope = useRef<string | null>(null);
@@ -350,6 +358,7 @@ export default function HomePage() {
     setEntityPage(0);
     setFlowPage(0);
     setAgentPage(0);
+    setIncidentPage(0);
   };
 
   const handleNamespaceChange = (nextNamespace: string) => {
@@ -467,6 +476,7 @@ export default function HomePage() {
         .sort(compareEntities),
     [entities, activeNamespace, query],
   );
+  const incidents = useMemo(() => collectIncidents(filteredEntities), [filteredEntities]);
   const cityEntities = useMemo(() => scopeCityEntities(filteredEntities, entities, activeNamespace, Boolean(query)), [filteredEntities, entities, activeNamespace, query]);
   const resourceChoices = useMemo(() => {
     const choices = new Map<string, string>(PRIMARY_RESOURCE_KINDS);
@@ -574,6 +584,20 @@ export default function HomePage() {
     setTab("topology");
   };
 
+  const openIncident = ({ entity }: Incident) => {
+    const kind = normalizeKind(entity);
+    const target = applyDisplayConfig([entity], displayConfig, assetStyle).length ? incidentTarget(entity) : "inventory";
+    const resources = kind === "node" ? cityEntities : filteredEntities;
+    const index = resources.filter(item => normalizeKind(item) === kind).findIndex(item => item.uid === entity.uid);
+    setResourceKind(kind);
+    setEntityPage(Math.floor(Math.max(0, index) / MAX_ROWS));
+    setSelectedUid(entity.uid);
+    setTab(target);
+    if (embedded && entity.kind === "Pod") {
+      window.parent.postMessage({ type: "clusterium:pod-selected", uid: entity.uid, namespace: entity.namespace ?? "" }, window.location.origin);
+    }
+  };
+
   const pagedEntities = useMemo(() => paginate(inventoryResources, entityPage), [inventoryResources, entityPage]);
   const pagedFlows = useMemo(() => paginate(filteredFlows, flowPage), [filteredFlows, flowPage]);
   const pagedAgents = useMemo(() => paginate(filteredAgents, agentPage), [filteredAgents, agentPage]);
@@ -594,9 +618,9 @@ export default function HomePage() {
           <span className="wordmark">Cluster<span>ium</span></span>
         </div>
         <nav className="tabs" aria-label="Primary views">
-          {TABS.map((t) => (
-            <button key={t.key} type="button" className={tab === t.key ? "tab active" : "tab"} aria-pressed={tab === t.key} onClick={() => setTab(t.key)}>
-              {t.label}
+          {TABS.map((item) => (
+            <button key={item.key} type="button" className={tab === item.key ? "tab active" : "tab"} aria-pressed={tab === item.key} onClick={() => setTab(item.key)}>
+              {t(item.label)}{item.key === "incidents" && freshness === "current" ? ` (${incidents.length})` : ""}
             </button>
           ))}
         </nav>
@@ -621,9 +645,10 @@ export default function HomePage() {
         </span>
       </section>}
       <section className="toolbar" aria-label={t("Filters and cluster counts")}>
-        <select className="namespace-select" aria-label={t("Resource kind")} value={resourceKind} onChange={(e) => selectResource(e.target.value)}>
+        {embedded && <button type="button" className="reset-btn" aria-pressed={tab === "incidents"} onClick={() => setTab(tab === "incidents" ? "topology" : "incidents")}>{t(tab === "incidents" ? "Topology" : "Incidents")}</button>}
+        {tab !== "incidents" && <select className="namespace-select" aria-label={t("Resource kind")} value={resourceKind} onChange={(e) => selectResource(e.target.value)}>
           {resourceChoices.map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}
-        </select>
+        </select>}
         {tab === "topology" && resourceHasMap(resourceKind) && (
           <select className="namespace-select" aria-label={t("Group map by")} value={groupModeForResource(resourceKind, groupMode)} disabled={resourceKind !== "pod"} onChange={(e) => setGroupMode(e.target.value === "namespace" ? "namespace" : "node")}>
             <option value="node">{t("By node")}</option>
@@ -659,6 +684,8 @@ export default function HomePage() {
             }} filterKey={JSON.stringify([resourceKind, activeNamespace, query])} />
           </section>
         )}
+
+        {tab === "incidents" && <IncidentList incidents={incidents} freshness={freshness} language={language} page={incidentPage} onPageChange={setIncidentPage} onSelect={openIncident} />}
 
         {tab === "inventory" && (
           <section className="list-panel" aria-label="Cluster inventory">

@@ -1129,3 +1129,10 @@ select:focus-visible {
 [data-map-theme]:not([data-map-theme="console"]) .namespace-select:hover,
 [data-map-theme]:not([data-map-theme="console"]) .search-input:hover { border-color: var(--cyan-600); }
 [data-map-theme="contrast"] :focus-visible { outline: 3px solid var(--cyan-500); }
+
+.incident-notice { padding: 10px 12px; border: 1px solid #d6a04b; border-radius: var(--radius-sm); color: var(--text-primary); background: var(--surface-subtle); }
+.incident-row { min-height: 52px; }
+.incident-severity { flex: 0 0 auto; font-weight: 700; font-size: 11px; border-radius: 4px; padding: 3px 6px; background: #fff7ed; color: #9a3412; }
+.incident-severity[data-severity="error"] { background: #fef2f2; color: #991b1b; }
+.incident-resource { display: grid; gap: 4px; flex: 1; min-width: 0; }
+.incident-resource .panel-meta { overflow: hidden; text-overflow: ellipsis; }
