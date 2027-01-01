@@ -663,7 +663,7 @@ export default function HomePage() {
         </select>
         {!embedded && scope.unavailable && <span role="status">Namespace unavailable in this snapshot; showing all.</span>}
         <input className="search-input" type="search" aria-label={t("Search entities, flows, or agents")} placeholder={t("Search name, UID, IP, node...")} value={search} onChange={(e) => handleSearchChange(e.target.value)} />
-        {!hostSettings && <MapDisplayEditor language={language} selectedUid={selectedUid} config={displayConfig}
+        {tab !== "incidents" && !hostSettings && <MapDisplayEditor language={language} selectedUid={selectedUid} config={displayConfig}
           inventory={settingsInventory} style={assetStyle} onStyle={commitAssetStyle} onChange={commitMapConfig} />}
         <div className="counts">
           <span className="count-item">Nodes {snapshot ? counts.nodes : "–"}</span>
@@ -759,7 +759,7 @@ export default function HomePage() {
           </section>
         )}
 
-        <aside className="inspector" aria-label="Entity inspector">
+        {tab !== "incidents" && <aside className="inspector" aria-label="Entity inspector">
           {selectedEntity ? (
             <div>
             <div className="panel-meta">
@@ -821,7 +821,7 @@ export default function HomePage() {
               />
             </div>
           )}
-        </aside>
+        </aside>}
       </main>
     </div>
   );

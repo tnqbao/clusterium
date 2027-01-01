@@ -47,3 +47,14 @@ test("view distinguishes no incidents, sample, missing and stale observations", 
   assert.match(view("stale"), /Discovery not confirmed/);
   assert.doesNotMatch(view("stale"), /No matching incidents|0 Errors/);
 });
+
+test("incident triage presents the severity controls, resource condition and locate action", () => {
+  const items = collectIncidents([entity("api", { pod_failure: "CrashLoopBackOff", namespace: "production" })]);
+  const markup = renderToStaticMarkup(createElement(IncidentList, { incidents: items, freshness: "current", language: "en", page: 0, onPageChange: () => {}, onSelect: () => {} }));
+  assert.match(markup, /Incident Center/);
+  assert.match(markup, /aria-pressed="true"/);
+  assert.match(markup, /Discovery ready/);
+  assert.match(markup, /Pod · production/);
+  assert.match(markup, /CrashLoopBackOff/);
+  assert.match(markup, /Locate/);
+});
