@@ -70,3 +70,7 @@ spec:
           - path: /api/v1/stream
             pathType: Exact
             backend: *core
+          # Incident Center checks discovery readiness independently of the socket.
+          - path: /readyz
+            pathType: Exact
+            backend: *core

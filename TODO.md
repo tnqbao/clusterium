@@ -61,3 +61,5 @@ Historical single-node Kind/eBPF/Helm evidence is retained in [telemetry limitat
 - [ ] **Live dashboard**: Verify the packaged UI via port-forward on the current integrated revision; check live WebSocket snapshots/deltas and reconcile UI counts against the API.
 - [ ] **Optional console rollout**: Verify the packaged browser console behind the trusted HTTPS gateway with existing Viewer credentials, scoped server-side authorization, and restart/scale disabled unless explicitly configured. Verify host-side key provisioning and rotation on a dedicated test console.
 - [ ] **Live browser performance**: Measure render calls, responsiveness, memory, and update cost on realistic topologies. Unit caps are not browser or production performance guarantees.
+
+- [ ] **Incident Center**: Verify in an actual browser and a disposable live cluster, including current failure, recovery, off-map selection and unready discovery while WebSocket stays connected.

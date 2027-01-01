@@ -38,7 +38,7 @@ class IngressTest(unittest.TestCase):
                     paths.extend(p["path"] for p in route["rules"][0]["http"]["paths"])
                 self.assertCountEqual(paths, [
                     "/", "/settings", "/settings/access", "/sign-in", "/ops", "/__map", "/_next/static", "/models", "/clusterium-icon.png",
-                    "/api/v1/topology", "/api/v1/stream",
+                    "/api/v1/topology", "/api/v1/stream", "/readyz",
                 ])
                 console_paths = {
                     "/": "Exact", "/settings": "Exact", "/settings/access": "Exact",
@@ -46,7 +46,7 @@ class IngressTest(unittest.TestCase):
                 }
                 core_paths = {
                     "/__map": "Exact", "/_next/static": "Prefix", "/models": "Prefix",
-                    "/clusterium-icon.png": "Exact", "/api/v1/topology": "Exact", "/api/v1/stream": "Exact",
+                    "/clusterium-icon.png": "Exact", "/api/v1/topology": "Exact", "/api/v1/stream": "Exact", "/readyz": "Exact",
                 }
                 for route in routes:
                     for page in route["rules"][0]["http"]["paths"]:
